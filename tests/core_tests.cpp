@@ -580,6 +580,25 @@ static void testOverflowChoices()
     }
 }
 
+static void testDynamicsSetStartingVelocity()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+    auto& es = s.staves[0].measures[0].layers[0];
+    es[2].velocity = 101; // hand-set in the lane
+    ed.setCursor ({ 0, 0, 1, 30 });
+    ed.perform (Command::SetDynamic, 4); // p from the second note
+    CHECK (es[2].velocity == 0);         // follows the new dynamic again
+    auto v = computeVelocities (s);
+    CHECK (v[0][0][0][2] == s.playback.dynamicVelocity[3]);
+    es[3].velocity = 33; // and can still be changed afterwards
+    v = computeVelocities (s);
+    CHECK (v[0][0][0][3] == 33);
+    CHECK (v[0][0][0][0] == s.playback.velocity); // before the mark: unchanged
+}
+
 int main()
 {
     testPitch();
@@ -600,6 +619,7 @@ int main()
     testGrandStaffSplitAndMove();
     testChordAndDeleteKeys();
     testOverflowChoices();
+    testDynamicsSetStartingVelocity();
     if (failures == 0) std::printf ("all core tests passed\n");
     return failures == 0 ? 0 : 1;
 }

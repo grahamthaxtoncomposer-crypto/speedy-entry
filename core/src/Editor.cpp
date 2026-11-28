@@ -1,5 +1,7 @@
 #include "staffpaper/Editor.h"
 
+#include <limits>
+
 #include "staffpaper/Layout.h"
 
 #include <algorithm>
@@ -1219,7 +1221,7 @@ bool Editor::setDynamic (int d)
             Tick t = score.measureStart (m);
             for (auto& e : es)
             {
-                if (t >= sel.start) { e.dynamic = dyn; break; }
+                if (t >= sel.start) { e.dynamic = dyn; resetVelocitiesFrom (st, t); break; }
                 t += e.duration();
             }
         }
@@ -1232,6 +1234,7 @@ bool Editor::setDynamic (int d)
     auto& e = entriesAt (r)[r.entry];
     if (e.dynamic && *e.dynamic == dyn) e.dynamic.reset();
     else e.dynamic = dyn;
+    resetVelocitiesFrom (r.staff, score.measureStart (r.measure) + score.onsetOf (r.staff, r.measure, r.layer, r.entry));
     message = std::string ("Dynamic ") + dynamicName (dyn);
     changed();
     return true;
@@ -1242,6 +1245,36 @@ bool Editor::setDynamic (int d)
 
 namespace staffpaper
 {
+
+void Editor::resetVelocitiesFrom (int staff, Tick from)
+{
+    // A new dynamic sets the starting velocity of the notes it governs: hand-set
+    // velocities up to the next dynamic go back to following it (they can be
+    // changed again afterwards in the velocity lane).
+    Tick until = std::numeric_limits<Tick>::max();
+    const auto& st = score.staves[(size_t) staff];
+    for (int m = 0; m < score.numMeasures(); ++m)
+        for (int l = 0; l < kLayers; ++l)
+        {
+            Tick t = score.measureStart (m);
+            for (const auto& e : st.measures[(size_t) m].layers[(size_t) l])
+            {
+                if (e.dynamic && t > from) until = std::min (until, t);
+                t += e.duration();
+            }
+        }
+    auto& stw = score.staves[(size_t) staff];
+    for (int m = 0; m < score.numMeasures(); ++m)
+        for (int l = 0; l < kLayers; ++l)
+        {
+            Tick t = score.measureStart (m);
+            for (auto& e : stw.measures[(size_t) m].layers[(size_t) l])
+            {
+                if (t >= from && t < until) e.velocity = 0;
+                t += e.duration();
+            }
+        }
+}
 
 void Editor::makeRest (Entry& e)
 {

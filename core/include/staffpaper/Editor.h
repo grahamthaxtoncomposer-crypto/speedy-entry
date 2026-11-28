@@ -169,6 +169,7 @@ private:
     void ensureMeasure (int index);
     void placeNotes (int staff, int preferredLayer, Tick at, const Entry& rhythm, const std::vector<Note>& notes);
     static void makeRest (Entry& e);
+    void resetVelocitiesFrom (int staff, Tick from);
     void clampCursor();
     void changed();
     void navigated() { last.valid = false; }
