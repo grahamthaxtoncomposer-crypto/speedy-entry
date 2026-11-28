@@ -597,6 +597,14 @@ static void testDynamicsSetStartingVelocity()
     v = computeVelocities (s);
     CHECK (v[0][0][0][3] == 33);
     CHECK (v[0][0][0][0] == s.playback.velocity); // before the mark: unchanged
+
+    // dynamics belong to notes: not on a rest, and they move on when their note becomes a rest
+    ed.setCursor ({ 0, 0, 1, 30 });
+    ed.perform (Command::ClearToRest);
+    CHECK (! es[1].dynamic && es[2].dynamic && *es[2].dynamic == Dynamic::p);
+    ed.setCursor ({ 0, 0, 1, 30 });
+    CHECK (! ed.perform (Command::SetDynamic, 8));
+    CHECK (! es[1].dynamic);
 }
 
 int main()

@@ -102,6 +102,27 @@ void Editor::clearHistory()
 
 void Editor::changed()
 {
+    // Every dynamic belongs to a note: one left on a rest moves on to the next
+    // note in that layer (or goes, if none follows).
+    for (auto& st : score.staves)
+        for (int l = 0; l < kLayers; ++l)
+        {
+            std::optional<Dynamic> carry;
+            for (auto& sm : st.measures)
+                for (auto& e : sm.layers[(size_t) l])
+                {
+                    if (e.rest && e.dynamic)
+                    {
+                        carry = e.dynamic;
+                        e.dynamic.reset();
+                    }
+                    else if (! e.rest && carry)
+                    {
+                        if (! e.dynamic) e.dynamic = carry;
+                        carry.reset();
+                    }
+                }
+        }
     clampCursor();
     if (onChange) onChange();
 }
@@ -678,7 +699,10 @@ bool Editor::perform (Command cmd, int arg)
             if (! targetRef (r)) return false;
             checkpoint();
             auto& es = entriesAt (r);
+            const auto dyn = es[(size_t) r.entry].dynamic;
             es.erase (es.begin() + r.entry);
+            // its dynamic moves on to the next note
+            if (dyn && r.entry < (int) es.size() && ! es[(size_t) r.entry].dynamic) es[(size_t) r.entry].dynamic = dyn;
             if (r.staff == cur.staff && r.measure == cur.measure && r.entry < cur.entry) cur.entry--;
             last.valid = false;
             changed();
@@ -1221,7 +1245,7 @@ bool Editor::setDynamic (int d)
             Tick t = score.measureStart (m);
             for (auto& e : es)
             {
-                if (t >= sel.start) { e.dynamic = dyn; resetVelocitiesFrom (st, t); break; }
+                if (t >= sel.start && ! e.rest) { e.dynamic = dyn; resetVelocitiesFrom (st, t); break; }
                 t += e.duration();
             }
         }
@@ -1232,6 +1256,13 @@ bool Editor::setDynamic (int d)
     if (! targetRef (r)) return false;
     checkpoint();
     auto& e = entriesAt (r)[r.entry];
+    if (e.rest)
+    {
+        undoStack.pop_back();
+        message = "A dynamic goes on a note, not a rest";
+        if (onChange) onChange();
+        return false;
+    }
     if (e.dynamic && *e.dynamic == dyn) e.dynamic.reset();
     else e.dynamic = dyn;
     resetVelocitiesFrom (r.staff, score.measureStart (r.measure) + score.onsetOf (r.staff, r.measure, r.layer, r.entry));
