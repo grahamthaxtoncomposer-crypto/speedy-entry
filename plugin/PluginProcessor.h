@@ -4,6 +4,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "ClipBus.h"
 #include "staffpaper/KeyMap.h"
 #include "staffpaper/Playback.h"
 #include "staffpaper/Project.h"
@@ -11,8 +12,9 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <set>
 
-class StaffPaperProcessor : public juce::AudioProcessor
+class StaffPaperProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     StaffPaperProcessor();
@@ -88,6 +90,16 @@ public:
     std::function<void()> onTrackInfo; // message thread
     void updateTrackProperties (const TrackProperties&) override;
 
+    // ---- the score of all tracks (message thread)
+    ClipBus bus;
+    uint64_t scoreUid = 0;   // this instance on the clip board (kept in the state)
+    int64_t scoreRank = 0;   // its place in the score: lower is higher up
+    std::set<uint64_t> hiddenStaves; // other tracks this window doesn't show
+    void moveStaff (uint64_t uid, int64_t rank);
+    void setStaffHidden (uint64_t uid, bool hidden);
+    std::function<void (int clip)> onRemoteEdit; // another window changed one of our clips
+    std::function<void()> onScoreOrder;          // another window moved our staff
+
     // Called on the message thread when the host loaded a new state.
     std::function<void()> onProjectReplaced;
 
@@ -132,6 +144,11 @@ private:
     int auditionCount = 0;
     int auditionSamplesLeft = 0;
     std::atomic<bool> midiThru { false };
+
+    bool projectDirty = true;
+    void timerCallback() override;
+    void publishProject();
+    void cacheState();
 
     juce::CriticalSection stateLock;
     juce::String cachedState;

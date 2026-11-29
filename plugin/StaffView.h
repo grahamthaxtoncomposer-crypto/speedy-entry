@@ -41,6 +41,21 @@ public:
 
     void setShowVelocityLane (bool on) { showLane = on; repaint(); }
 
+    // Other tracks' staves, drawn with this score like a full score. Their
+    // measures line up with this score's; they can't be edited here.
+    struct OtherStaves
+    {
+        uint64_t key = 0;
+        juce::String label;
+        std::vector<staffpaper::Staff> staves;
+        int64_t rank = 0; // lower is higher up
+    };
+    void setOthers (std::vector<OtherStaves> others, uint64_t ownKey, const juce::String& ownLabel, int64_t ownRank);
+    // A click on another track's staff (to edit it here).
+    std::function<void (uint64_t key)> onOtherClicked;
+    // A click on a staff's name (screen area of the name).
+    std::function<void (uint64_t key, juce::Rectangle<int>)> onStaffLabel;
+
     struct Theme
     {
         juce::Colour paper, ink, hidden, panel, line, muted, accent, playhead;
@@ -81,6 +96,29 @@ public:
 private:
     staffpaper::Score* score = nullptr;
     staffpaper::Editor* editor = nullptr;
+
+    // the full score: others' staves sit after ours in score->staves while laying out and painting
+    std::vector<OtherStaves> others;
+    uint64_t ownKey = 0;
+    juce::String ownLabel;
+    int64_t ownRank = 0;
+    int ownCount = 1;            // our staves (the first ownCount in score->staves)
+    std::vector<int> rows;       // staff indices, top to bottom
+    std::vector<int> groupOf;    // per staff index: -1 ours, else the index in `others`
+    struct LabelHit { uint64_t key; juce::Rectangle<float> area; };
+    std::vector<LabelHit> labelHits;
+    float labelWidth = 0;
+    bool othersIn = false;
+    struct OthersIn;
+    bool isOther (int s) const { return s >= ownCount; }
+    int otherAt (juce::Point<float> p) const; // group index of another track's staff under p, or -1
+    float rowTop() const { return middleY.empty() ? 0.0f : mid (rows.empty() ? 0 : rows.front()); }
+    float rowBottom() const { return middleY.empty() ? 0.0f : mid (rows.empty() ? (int) middleY.size() - 1 : rows.back()); }
+    float ownTop() const;
+    float ownBottom() const;
+    juce::Colour staffInk (int s) const;
+    void drawLabels (juce::Graphics&);
+    void computeLayoutInner();
     const staffpaper::KeyMap* keyMap = nullptr;
     Theme theme = Theme::light (juce::Colour (0xffccff66));
     float space = 9.0f;

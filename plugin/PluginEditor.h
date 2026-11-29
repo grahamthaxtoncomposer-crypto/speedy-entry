@@ -8,6 +8,7 @@
 #include "StaffView.h"
 #include "Widgets.h"
 
+#include <map>
 #include <memory>
 
 class StaffPaperEditor : public juce::AudioProcessorEditor, private juce::Timer
@@ -24,6 +25,7 @@ private:
     StaffPaperProcessor& proc;
     std::unique_ptr<staffpaper::Editor> editor;
     int editorClip = -1;
+    uint64_t editorUid = 0; // 0: the editor is on one of our clips, else on that track's clip
 
     HouseLook look;
     juce::TooltipWindow tooltips { this, 600 };
@@ -56,6 +58,7 @@ private:
     IconButton layerButtons[staffpaper::kLayers];
     juce::Label layerCaption;
     IconButton clefButton, grandStaffButton { Icon::None, "Grand staff" };
+    IconButton scoreButton { Icon::Bars, "Tracks" };
     IconButton staffUpButton { Icon::StaffUp }, staffDownButton { Icon::StaffDown };
     juce::ComboBox gridBox;
 
@@ -88,6 +91,44 @@ private:
     uint32_t shownTrackColour = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 
+    // ---- the full score: other tracks' staves, and editing another track's clip here
+    struct PeerProject
+    {
+        uint32_t gen = 0;
+        staffpaper::Project project;
+        bool ok = false;
+    };
+    std::map<uint64_t, PeerProject> peerProjects;
+    std::vector<ClipBus::Peer> peerList;
+    struct Remote
+    {
+        bool active = false;
+        uint64_t uid = 0;     // the track whose clip we are editing
+        int clip = 0;
+        juce::String label, clipName;
+        staffpaper::Score score; // our copy; every edit is sent to its track
+        std::string sent;
+        bool pending = false;
+        int64_t lastSend = 0;
+        uint32_t seenGen = 0;
+    } remote;
+    juce::String othersSignature;
+    int timerTicks = 0;
+
+    staffpaper::Score& shownScore();
+    juce::String ownLabel() const;
+    static int shownClipOf (const staffpaper::Project&, const ClipBus::Status&);
+    void refreshPeers();
+    void refreshOthers (bool force = false);
+    void editTrack (uint64_t uid, int clip);
+    void editOwnTrack();
+    void sendRemote();
+    void showStaffMenu (uint64_t key, juce::Rectangle<int> area);
+    void showTracksMenu();
+    struct Row { uint64_t key; juce::String label; int64_t rank; };
+    std::vector<Row> scoreRows() const; // shown tracks, top to bottom
+    void moveStaff (uint64_t key, int dir);
+
     void bindEditor();
     void selectClip (int index);
     void edited();
@@ -109,6 +150,7 @@ private:
     juce::File writeMidiFile (int clipIndex);
     void timerCallback() override;
     double writtenTickFromPerformance (int clip, double tick) const;
+    static double writtenTick (const staffpaper::Score&, double tick);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StaffPaperEditor)
 };

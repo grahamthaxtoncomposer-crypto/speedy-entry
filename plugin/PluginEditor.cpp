@@ -5,6 +5,8 @@
 #include "staffpaper/Layout.h"
 #include "staffpaper/MusicXml.h"
 
+#include <set>
+
 using namespace staffpaper;
 
 namespace
@@ -434,7 +436,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     std::vector<juce::Button*> all { &newClip, &dupClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
                                      &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &speedyTool, &selectTool,
-                                     &insertButton, &clefButton, &grandStaffButton, &staffUpButton, &staffDownButton };
+                                     &insertButton, &clefButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
     {
@@ -457,7 +459,10 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     tempoSlider.setWantsKeyboardFocus (false);
 
     // header: the clip and what to do with it
-    title.onClick = [this] { clips.startRename (proc.project.selectedClip); };
+    title.onClick = [this] {
+        if (remote.active) editOwnTrack();
+        else clips.startRename (proc.project.selectedClip);
+    };
     newClip.setTooltip ("New clip");
     dupClip.setTooltip ("Duplicate this clip");
     delClip.setTooltip ("Delete this clip");
@@ -580,6 +585,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     grandStaffButton.setTooltip (tipFor ("Grand staff: splits the music at middle C (middle C goes on the top staff). Off: back to one staff.",
                                          Command::GrandStaff));
     grandStaffButton.onClick = [this] { runCommand (Command::GrandStaff); };
+    scoreButton.setTooltip ("The other tracks with this plug-in, shown as a score: show or hide them, change their order. Click another track's staff to edit it here.");
+    scoreButton.onClick = [this] { showTracksMenu(); };
     staffUpButton.setTooltip (tipFor ("Move the note (or the selected notes) to the staff above", Command::MoveToStaffAbove));
     staffDownButton.setTooltip (tipFor ("Move the note (or the selected notes) to the staff below", Command::MoveToStaffBelow));
     staffUpButton.onClick = [this] { runCommand (Command::MoveToStaffAbove); };
@@ -616,7 +623,25 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     clips.onStop = [this] { proc.stopClips(); };
     clips.onSong = [this] { proc.returnToSong(); };
     clips.onSelect = [this] (int i) { selectClip (i); };
-    clips.onProjectEdited = [this] { bindEditor(); edited(); };
+    clips.onProjectEdited = [this] { remote.active = false; bindEditor(); edited(); };
+    staff.onOtherClicked = [this] (uint64_t key) {
+        if (key == proc.scoreUid) { editOwnTrack(); return; }
+        for (const auto& p : peerList)
+            if (p.uid == key)
+            {
+                const auto it = peerProjects.find (key);
+                if (it != peerProjects.end() && it->second.ok) editTrack (key, shownClipOf (it->second.project, p.status));
+            }
+    };
+    staff.onStaffLabel = [this] (uint64_t key, juce::Rectangle<int> area) { showStaffMenu (key, area); };
+    proc.onRemoteEdit = [this] (int clip) {
+        // another window changed one of our clips
+        if (! remote.active && clip == proc.project.selectedClip) bindEditor();
+        staff.repaint();
+        clips.repaint();
+        refreshToolbar();
+    };
+    proc.onScoreOrder = [this] { refreshOthers (true); };
     clips.onDragOut = [this] (int i, const juce::MouseEvent&) { startMidiDrag (i); };
 
     proc.onProjectReplaced = [this] {
@@ -649,6 +674,8 @@ StaffPaperEditor::~StaffPaperEditor()
 {
     proc.onProjectReplaced = nullptr;
     proc.onTrackInfo = nullptr;
+    proc.onRemoteEdit = nullptr;
+    proc.onScoreOrder = nullptr;
     staff.setScore (nullptr, nullptr);
     setLookAndFeel (nullptr);
 }
@@ -660,11 +687,14 @@ void StaffPaperEditor::bindEditor()
     prj.selectedClip = juce::jlimit (0, (int) prj.clips.size() - 1, prj.selectedClip);
     const bool midiEntry = editor ? editor->midiEntry : false;
     const Cursor oldCursor = editor ? editor->cursor() : Cursor {};
-    const bool sameClip = editorClip == prj.selectedClip && editor != nullptr;
-    editor = std::make_unique<Editor> (prj.current().score);
+    const uint64_t uidNow = remote.active ? remote.uid : 0;
+    const int clipNow = remote.active ? remote.clip : prj.selectedClip;
+    const bool sameClip = editor != nullptr && editorClip == clipNow && editorUid == uidNow;
+    editor = std::make_unique<Editor> (shownScore());
     if (sameClip) editor->setCursor (oldCursor);
     if (proc.tool == 1) editor->setFrameActive (false);
-    editorClip = prj.selectedClip;
+    editorClip = clipNow;
+    editorUid = uidNow;
     editor->midiEntry = midiEntry;
     editor->heldMidiNotes = [this] { return proc.heldNotes(); };
     editor->onChange = [this] { edited(); };
@@ -674,9 +704,11 @@ void StaffPaperEditor::bindEditor()
         juce::MessageManager::callAsync ([safe] { if (safe) safe->showOverflowWindow(); });
     };
     editor->onAudition = [this] (const std::vector<int>& notes, int channel) {
-        if (proc.project.audition) proc.audition (notes, channel);
+        // another track's notes would sound on this track's instrument, so they stay quiet
+        if (proc.project.audition && ! remote.active) proc.audition (notes, channel);
     };
-    staff.setScore (&prj.current().score, editor.get());
+    staff.setScore (&shownScore(), editor.get());
+    refreshOthers (true);
     clips.scrollToSelected();
 }
 
@@ -684,7 +716,14 @@ void StaffPaperEditor::selectClip (int index)
 {
     auto& prj = proc.project;
     if (index < 0 || index >= (int) prj.clips.size()) return;
-    if (index != prj.selectedClip)
+    if (remote.active)
+    {
+        remote.active = false;
+        prj.selectedClip = index;
+        bindEditor();
+        refreshToolbar();
+    }
+    else if (index != prj.selectedClip)
     {
         prj.selectedClip = index;
         bindEditor();
@@ -696,6 +735,15 @@ void StaffPaperEditor::selectClip (int index)
 
 void StaffPaperEditor::edited()
 {
+    if (remote.active)
+    {
+        // the clip belongs to another track: send it there
+        remote.pending = true;
+        sendRemote();
+        staff.repaint();
+        refreshToolbar();
+        return;
+    }
     proc.projectChanged();
     staff.repaint();
     clips.repaint();
@@ -743,9 +791,11 @@ void StaffPaperEditor::refreshToolbar()
 
     auto& prj = proc.project;
     const int sel = prj.selectedClip;
-    title.number = juce::String (sel + 1);
-    title.name = clips.displayName (sel);
-    title.colour = clips.clipColour (sel);
+    title.number = juce::String (remote.active ? remote.clip + 1 : sel + 1);
+    title.name = remote.active ? remote.label + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + remote.clipName
+                                     + juce::String (juce::CharPointer_UTF8 ("   \xe2\x86\x90 back to ")) + ownLabel()
+                               : clips.displayName (sel);
+    title.colour = remote.active ? look.palette().muted : clips.clipColour (sel);
     title.ink = look.palette().ink;
     title.muted = look.palette().muted;
     title.repaint();
@@ -759,7 +809,7 @@ void StaffPaperEditor::refreshToolbar()
         insertButton.setToggleState (editor->insertMode(), juce::dontSendNotification);
         for (int l = 0; l < kLayers; ++l)
             layerButtons[l].setToggleState (editor->cursor().layer == l, juce::dontSendNotification);
-        const auto& sc = prj.current().score;
+        const auto& sc = shownScore();
         const auto& c = editor->cursor();
         const auto clef = sc.clefAtEntry (c.staff, c.measure, c.entry, c.layer);
         juce::juce_wchar g = Glyph::gClef;
@@ -1284,7 +1334,7 @@ void StaffPaperEditor::resized()
         for (int l = 0; l < kLayers; ++l) layers.push_back ({ &layerButtons[l], 34, 0 });
         groups.push_back (layers);
         groups.push_back ({ { &clefButton, std::max (100, fit (clefButton)), 8 }, { &grandStaffButton, fit (grandStaffButton), 8 },
-                            { &staffUpButton, 38, 0 }, { &staffDownButton, 38, 0 } });
+                            { &staffUpButton, 38, 0 }, { &staffDownButton, 38, 8 }, { &scoreButton, fit (scoreButton), 0 } });
         groups.push_back ({ { &gridBox, 150, 0 } });
         layoutRow (b, groups, separators, false);
     }
@@ -1321,7 +1371,12 @@ void StaffPaperEditor::resized()
 double StaffPaperEditor::writtenTickFromPerformance (int clip, double tick) const
 {
     if (clip < 0 || clip >= (int) proc.project.clips.size() || tick < 0) return -1;
-    const auto& s = proc.project.clips[(size_t) clip].score;
+    return writtenTick (proc.project.clips[(size_t) clip].score, tick);
+}
+
+double StaffPaperEditor::writtenTick (const Score& s, double tick)
+{
+    if (tick < 0) return -1;
     double acc = 0;
     for (int mi : playbackOrder (s))
     {
@@ -1353,7 +1408,17 @@ void StaffPaperEditor::timerCallback()
 
     const int pc = proc.playheadClip.load();
     const double t = proc.playheadTick.load();
-    staff.setPlayheadTick (pc == proc.project.selectedClip ? writtenTickFromPerformance (pc, t) : -1.0);
+    if (++timerTicks % 3 == 0) refreshPeers();
+    if (remote.pending) sendRemote(); // also after leaving the other track, until it arrives
+    if (remote.active)
+    {
+        double rt = -1;
+        for (const auto& p : peerList)
+            if (p.uid == remote.uid && p.status.playClip == remote.clip) rt = writtenTick (remote.score, p.status.playTick);
+        staff.setPlayheadTick (rt);
+    }
+    else
+        staff.setPlayheadTick (pc == proc.project.selectedClip ? writtenTickFromPerformance (pc, t) : -1.0);
     double progress = 0;
     const int playingClip = proc.playingClip.load();
     if (playingClip >= 0 && playingClip < (int) proc.project.clips.size() && pc == playingClip && t >= 0)
@@ -1368,6 +1433,312 @@ void StaffPaperEditor::timerCallback()
 
     static int tick = 0;
     if (++tick % 10 == 0) repaint (getLocalBounds().removeFromBottom (kStatusH));
+}
+
+// --------------------------------------------------------------------------- the full score
+
+Score& StaffPaperEditor::shownScore()
+{
+    return remote.active ? remote.score : proc.project.current().score;
+}
+
+juce::String StaffPaperEditor::ownLabel() const
+{
+    return proc.trackName.isNotEmpty() ? proc.trackName : juce::String ("This track");
+}
+
+int StaffPaperEditor::shownClipOf (const Project& p, const ClipBus::Status& st)
+{
+    // the clip that is playing, else the one that follows the song, else the one open in its window
+    const int n = (int) p.clips.size();
+    if (st.playTick >= 0 && st.playClip >= 0 && st.playClip < n) return st.playClip;
+    if (p.songClip >= 0 && p.songClip < n) return p.songClip;
+    return juce::jlimit (0, std::max (0, n - 1), p.selectedClip);
+}
+
+void StaffPaperEditor::refreshPeers()
+{
+    peerList = proc.bus.peers();
+    std::set<uint64_t> live;
+    for (const auto& p : peerList)
+    {
+        live.insert (p.uid);
+        auto& pp = peerProjects[p.uid];
+        if (pp.ok && pp.gen == p.gen) continue;
+        uint32_t gen = 0;
+        std::string text;
+        if (proc.bus.readProject (p.uid, gen, text))
+        {
+            Project prj;
+            if (Project::fromText (text, prj))
+            {
+                pp.project = std::move (prj);
+                pp.ok = true;
+                pp.gen = gen;
+            }
+        }
+    }
+    for (auto it = peerProjects.begin(); it != peerProjects.end();)
+        it = live.count (it->first) ? std::next (it) : peerProjects.erase (it);
+
+    if (remote.pending && ! live.count (remote.uid)) remote.pending = false;
+    if (remote.active)
+    {
+        const auto it = peerProjects.find (remote.uid);
+        if (it == peerProjects.end())
+        {
+            editOwnTrack(); // that track's plug-in went away
+            lastCommand = "The other track closed";
+            return;
+        }
+        // its own window (or a third one) changed the clip: take the new version,
+        // but not while our latest edit may still be on its way
+        auto& pp = it->second;
+        const bool settled = ! remote.pending && ClipBus::nowMs() - remote.lastSend > 500;
+        if (pp.ok && pp.gen != remote.seenGen && settled)
+        {
+            remote.seenGen = pp.gen;
+            if (remote.clip < (int) pp.project.clips.size())
+            {
+                const auto theirs = scoreToText (pp.project.clips[(size_t) remote.clip].score);
+                if (theirs != remote.sent && theirs != scoreToText (remote.score))
+                {
+                    Score sc;
+                    if (scoreFromText (theirs, sc))
+                    {
+                        remote.score = std::move (sc);
+                        remote.sent = theirs;
+                        bindEditor();
+                        refreshToolbar();
+                    }
+                }
+            }
+        }
+    }
+    refreshOthers();
+}
+
+void StaffPaperEditor::refreshOthers (bool force)
+{
+    auto& target = shownScore();
+    // song clips line up by where they sit in Bitwig's timeline
+    const Project* targetPrj = &proc.project;
+    int targetClip = proc.project.selectedClip;
+    int64_t targetRank = proc.scoreRank;
+    if (remote.active)
+    {
+        const auto it = peerProjects.find (remote.uid);
+        targetPrj = it != peerProjects.end() && it->second.ok ? &it->second.project : nullptr;
+        targetClip = remote.clip;
+        for (const auto& p : peerList)
+            if (p.uid == remote.uid) targetRank = p.rank;
+    }
+    const bool targetIsSong = targetPrj != nullptr && targetPrj->songClip == targetClip;
+    const double targetOffset = targetPrj != nullptr ? targetPrj->offsetBars : 0.0;
+
+    struct Source
+    {
+        uint64_t key;
+        juce::String label;
+        int64_t rank;
+        const Project* prj;
+        int clip;
+        juce::int64 version;
+    };
+    std::vector<Source> sources;
+    if (remote.active && ! proc.project.clips.empty())
+        sources.push_back ({ proc.scoreUid, ownLabel(), proc.scoreRank, &proc.project, proc.project.selectedClip,
+                             juce::String (scoreToText (proc.project.current().score)).hashCode64() });
+    for (const auto& p : peerList)
+    {
+        if (remote.active && p.uid == remote.uid) continue;
+        if (proc.hiddenStaves.count (p.uid)) continue;
+        const auto it = peerProjects.find (p.uid);
+        if (it == peerProjects.end() || ! it->second.ok || it->second.project.clips.empty()) continue;
+        sources.push_back ({ p.uid, p.status.trackName, p.rank, &it->second.project, shownClipOf (it->second.project, p.status),
+                             (juce::int64) it->second.gen });
+    }
+
+    juce::String sig;
+    sig << target.numMeasures() << "|" << (juce::int64) editorUid << "|" << targetClip << "|" << (juce::int64) targetRank << "|"
+        << ownLabel() << "|" << (targetIsSong ? 1 : 0) << "|" << targetOffset;
+    for (const auto& src : sources)
+        sig << ";" << (juce::int64) src.key << "," << src.label << "," << (juce::int64) src.rank << "," << src.clip << "," << src.version;
+    if (! force && sig == othersSignature) return;
+    othersSignature = sig;
+
+    std::vector<StaffView::OtherStaves> out;
+    const int n = target.numMeasures();
+    for (const auto& src : sources)
+    {
+        const auto& sc = src.prj->clips[(size_t) juce::jlimit (0, (int) src.prj->clips.size() - 1, src.clip)].score;
+        int shift = 0; // their measure for our measure m is m + shift
+        if (targetIsSong && src.prj->songClip == src.clip) shift = (int) std::lround (targetOffset - src.prj->offsetBars);
+        StaffView::OtherStaves o;
+        o.key = src.key;
+        o.label = src.label.isNotEmpty() ? src.label : juce::String ("Track");
+        o.rank = src.rank;
+        for (int s = 0; s < (int) sc.staves.size(); ++s)
+        {
+            Staff st;
+            st.midiChannel = sc.staves[(size_t) s].midiChannel;
+            st.clef = sc.numMeasures() > 0 ? sc.clefAt (s, juce::jlimit (0, sc.numMeasures() - 1, shift)) : sc.staves[(size_t) s].clef;
+            st.measures.resize ((size_t) n);
+            for (int m = 0; m < n; ++m)
+            {
+                const int k = m + shift;
+                if (k >= 0 && k < sc.numMeasures()) st.measures[(size_t) m] = sc.staves[(size_t) s].measures[(size_t) k];
+            }
+            if (! st.measures.empty()) st.measures.front().clefChange.reset();
+            o.staves.push_back (std::move (st));
+        }
+        out.push_back (std::move (o));
+    }
+    staff.setOthers (std::move (out), remote.active ? remote.uid : proc.scoreUid, remote.active ? remote.label : ownLabel(), targetRank);
+    scoreButton.setText (peerList.empty() ? juce::String ("Tracks") : "Tracks (" + juce::String ((int) peerList.size() + 1) + ")");
+}
+
+void StaffPaperEditor::editTrack (uint64_t uid, int clip)
+{
+    const auto it = peerProjects.find (uid);
+    if (it == peerProjects.end() || ! it->second.ok) return;
+    const auto& prj = it->second.project;
+    if (clip < 0 || clip >= (int) prj.clips.size()) return;
+    if (remote.pending) sendRemote();
+    remote.active = true;
+    remote.uid = uid;
+    remote.clip = clip;
+    remote.score = prj.clips[(size_t) clip].score;
+    remote.sent = scoreToText (remote.score);
+    remote.pending = false;
+    remote.seenGen = it->second.gen;
+    remote.clipName = juce::String (prj.clips[(size_t) clip].name);
+    remote.label = "Track";
+    for (const auto& p : peerList)
+        if (p.uid == uid && p.status.trackName.isNotEmpty()) remote.label = p.status.trackName;
+    bindEditor();
+    refreshToolbar();
+    staff.grabKeyboardFocus();
+}
+
+void StaffPaperEditor::editOwnTrack()
+{
+    if (! remote.active) return;
+    if (remote.pending) sendRemote();
+    remote.active = false;
+    bindEditor();
+    refreshToolbar();
+    staff.grabKeyboardFocus();
+}
+
+void StaffPaperEditor::sendRemote()
+{
+    const auto text = scoreToText (remote.score);
+    if (text == remote.sent)
+    {
+        remote.pending = false;
+        return;
+    }
+    if (proc.bus.sendEdit (remote.uid, remote.clip, text))
+    {
+        remote.sent = text;
+        remote.pending = false;
+        remote.lastSend = ClipBus::nowMs();
+    }
+}
+
+std::vector<StaffPaperEditor::Row> StaffPaperEditor::scoreRows() const
+{
+    std::vector<Row> rows;
+    rows.push_back ({ proc.scoreUid, ownLabel(), proc.scoreRank });
+    for (const auto& p : peerList)
+        rows.push_back ({ p.uid, p.status.trackName.isNotEmpty() ? p.status.trackName : juce::String ("Track"), p.rank });
+    std::stable_sort (rows.begin(), rows.end(), [] (const Row& a, const Row& b) { return a.rank < b.rank; });
+    return rows;
+}
+
+void StaffPaperEditor::moveStaff (uint64_t key, int dir)
+{
+    std::vector<Row> shown;
+    for (const auto& r : scoreRows())
+        if (! proc.hiddenStaves.count (r.key)) shown.push_back (r);
+    int i = -1;
+    for (int k = 0; k < (int) shown.size(); ++k)
+        if (shown[(size_t) k].key == key) i = k;
+    const int j = i + dir;
+    if (i < 0 || j < 0 || j >= (int) shown.size()) return;
+    // swap places with the neighbour (every window sees the new order)
+    int64_t a = shown[(size_t) i].rank, b = shown[(size_t) j].rank;
+    if (a == b) b = a + dir;
+    proc.moveStaff (shown[(size_t) i].key, b);
+    proc.moveStaff (shown[(size_t) j].key, a);
+    refreshPeers();
+    refreshOthers (true);
+}
+
+void StaffPaperEditor::showStaffMenu (uint64_t key, juce::Rectangle<int> area)
+{
+    const bool own = key == proc.scoreUid;
+    const bool shownHere = remote.active ? key == remote.uid : own; // the staff being edited
+    juce::PopupMenu m;
+    if (! shownHere) m.addItem (1, own ? "Edit this track here" : "Edit this track's clip here");
+    m.addItem (2, "Move up");
+    m.addItem (3, "Move down");
+    if (! own && ! shownHere) m.addItem (4, "Hide this staff");
+    juce::Component::SafePointer<StaffPaperEditor> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (staff.localAreaToGlobal (area)), [safe, key, own] (int r) {
+        if (! safe) return;
+        if (r == 1)
+        {
+            if (own) safe->editOwnTrack();
+            else if (safe->staff.onOtherClicked) safe->staff.onOtherClicked (key);
+        }
+        if (r == 2 || r == 3) safe->moveStaff (key, r == 2 ? -1 : 1);
+        if (r == 4)
+        {
+            safe->proc.setStaffHidden (key, true);
+            safe->refreshOthers (true);
+        }
+        safe->staff.grabKeyboardFocus();
+    });
+}
+
+void StaffPaperEditor::showTracksMenu()
+{
+    refreshPeers();
+    juce::PopupMenu m;
+    m.addSectionHeader ("Staves in this window");
+    const auto rows = scoreRows();
+    std::vector<uint64_t> keys;
+    for (const auto& r : rows)
+    {
+        const bool own = r.key == proc.scoreUid;
+        const bool editing = remote.active && r.key == remote.uid;
+        keys.push_back (r.key);
+        m.addItem ((int) keys.size(), r.label + (own ? "  (this track)" : editing ? "  (editing)" : ""), ! own && ! editing,
+                   own || editing || ! proc.hiddenStaves.count (r.key));
+    }
+    if (rows.size() <= 1)
+        m.addItem (-1, "No other track has this plug-in yet", false, false);
+    else
+    {
+        m.addSeparator();
+        m.addItem (1000, "Show all", ! proc.hiddenStaves.empty());
+    }
+    juce::Component::SafePointer<StaffPaperEditor> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scoreButton), [safe, keys] (int r) {
+        if (! safe) return;
+        auto& p = safe->proc;
+        if (r >= 1 && r <= (int) keys.size())
+        {
+            const auto k = keys[(size_t) r - 1];
+            p.setStaffHidden (k, ! p.hiddenStaves.count (k));
+        }
+        if (r == 1000)
+            for (auto k : std::set<uint64_t> (p.hiddenStaves)) p.setStaffHidden (k, false);
+        safe->refreshOthers (true);
+        safe->staff.grabKeyboardFocus();
+    });
 }
 
 // --------------------------------------------------------------------------- export

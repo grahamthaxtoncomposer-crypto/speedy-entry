@@ -134,6 +134,102 @@ void StaffView::setScore (Score* s, Editor* e)
     repaint();
 }
 
+// Lends the other tracks' staves to the score while laying out and painting,
+// and works out the order of the rows.
+struct StaffView::OthersIn
+{
+    StaffView& v;
+    size_t own = 0;
+    bool active = false;
+
+    explicit OthersIn (StaffView& view) : v (view)
+    {
+        if (v.othersIn || ! v.score) return;
+        active = true;
+        v.othersIn = true;
+        auto& staves = v.score->staves;
+        own = staves.size();
+        v.ownCount = (int) own;
+        v.groupOf.assign (own, -1);
+        for (size_t g = 0; g < v.others.size(); ++g)
+            for (auto& st : v.others[g].staves)
+            {
+                st.measures.resize ((size_t) v.score->numMeasures()); // the score may have grown since
+                staves.push_back (std::move (st));
+                v.groupOf.push_back ((int) g);
+            }
+        // rows: whole groups by rank (oldest track on top), staves in order within a group
+        std::vector<int> order;
+        order.push_back (-1);
+        for (int g = 0; g < (int) v.others.size(); ++g) order.push_back (g);
+        auto rankOf = [&] (int g) { return g < 0 ? v.ownRank : v.others[(size_t) g].rank; };
+        std::stable_sort (order.begin(), order.end(), [&] (int a, int b) { return rankOf (a) < rankOf (b); });
+        v.rows.clear();
+        for (int g : order)
+            for (int s = 0; s < (int) v.groupOf.size(); ++s)
+                if (v.groupOf[(size_t) s] == g) v.rows.push_back (s);
+    }
+
+    ~OthersIn()
+    {
+        if (! active) return;
+        auto& staves = v.score->staves;
+        size_t k = own;
+        for (auto& o : v.others)
+            for (auto& st : o.staves)
+                if (k < staves.size()) st = std::move (staves[k++]);
+        staves.resize (own);
+        v.othersIn = false;
+    }
+};
+
+void StaffView::setOthers (std::vector<OtherStaves> o, uint64_t key, const juce::String& label, int64_t rank)
+{
+    jassert (! othersIn);
+    size_t before = 0, after = 0;
+    for (auto& x : others) before += x.staves.size();
+    for (auto& x : o) after += x.staves.size();
+    bool orderChanged = rank != ownRank || o.size() != others.size();
+    for (size_t i = 0; ! orderChanged && i < o.size(); ++i)
+        orderChanged = o[i].key != others[i].key || o[i].rank != others[i].rank;
+    others = std::move (o);
+    ownKey = key;
+    ownLabel = label;
+    ownRank = rank;
+    if (before != after || orderChanged) spacingDirty = true;
+    repaint();
+}
+
+float StaffView::ownTop() const
+{
+    float y = 1e9f;
+    for (int s = 0; s < std::min (ownCount, (int) middleY.size()); ++s) y = std::min (y, mid (s));
+    return y < 1e8f ? y : 0.0f;
+}
+
+float StaffView::ownBottom() const
+{
+    float y = -1e9f;
+    for (int s = 0; s < std::min (ownCount, (int) middleY.size()); ++s) y = std::max (y, mid (s));
+    return y > -1e8f ? y : 0.0f;
+}
+
+juce::Colour StaffView::staffInk (int s) const
+{
+    return isOther (s) ? theme.ink.withAlpha (0.45f) : theme.ink;
+}
+
+int StaffView::otherAt (juce::Point<float> p) const
+{
+    const float y = p.y + scrollY;
+    int best = -1;
+    float bestD = space * 5.5f;
+    for (int s = 0; s < (int) middleY.size() && s < (int) groupOf.size(); ++s)
+        if (std::abs (y - mid (s)) < bestD) { bestD = std::abs (y - mid (s)); best = s; }
+    if (best < 0 || groupOf[(size_t) best] < 0) return -1;
+    return groupOf[(size_t) best];
+}
+
 void StaffView::setPlayheadTick (double t)
 {
     if (std::abs (t - playheadTick) < 1.0) return;
@@ -323,18 +419,27 @@ void StaffView::computeSpacing()
         below[(size_t) c.staff] = std::max (below[(size_t) c.staff], -pos + 2);
     }
 
-    middleY.assign ((size_t) nStaves, 0.0f);
-    const float top = space * 4.0f + std::max (8.0f, (float) above[0] * 0.5f + 2.0f) * space * 0.5f + space * 2.5f;
-    middleY[0] = top;
-    for (int s = 1; s < nStaves; ++s)
+    // rows top to bottom (others' staves are ordered by rank; see OthersIn)
+    std::vector<int> order = rows;
+    if ((int) order.size() != nStaves)
     {
-        const float need = ((float) below[(size_t) s - 1] + (float) above[(size_t) s]) * 0.5f * space + space * (dyn[(size_t) s - 1] ? 5.0f : 3.0f);
-        middleY[(size_t) s] = middleY[(size_t) s - 1] + std::max (space * 13.0f, need);
+        order.clear();
+        for (int s = 0; s < nStaves; ++s) order.push_back (s);
     }
-    stavesBottom = middleY.back() + std::max (space * 6.0f, (float) below.back() * 0.5f * space + space * (dyn.back() ? 5.5f : 3.0f));
+    const int first = order.front(), lastRow = order.back();
+    middleY.assign ((size_t) nStaves, 0.0f);
+    const float top = space * 4.0f + std::max (8.0f, (float) above[(size_t) first] * 0.5f + 2.0f) * space * 0.5f + space * 2.5f;
+    middleY[(size_t) first] = top;
+    for (size_t k = 1; k < order.size(); ++k)
+    {
+        const int s = order[k], p = order[k - 1];
+        const float need = ((float) below[(size_t) p] + (float) above[(size_t) s]) * 0.5f * space + space * (dyn[(size_t) p] ? 5.0f : 3.0f);
+        middleY[(size_t) s] = middleY[(size_t) p] + std::max (space * 13.0f, need);
+    }
+    stavesBottom = middleY[(size_t) lastRow] + std::max (space * 6.0f, (float) below[(size_t) lastRow] * 0.5f * space + space * (dyn[(size_t) lastRow] ? 5.5f : 3.0f));
     // centre the staves in the room above the velocity lane, so the margins match
     const float room = (float) getHeight() - laneHeight();
-    const float topInk = middleY.front() - std::max (8.0f, (float) above[0] * 0.5f + 2.0f) * space * 0.5f - space * 2.5f;
+    const float topInk = middleY[(size_t) first] - std::max (8.0f, (float) above[(size_t) first] * 0.5f + 2.0f) * space * 0.5f - space * 2.5f;
     const float shift = (room - (stavesBottom - topInk)) * 0.5f - topInk;
     if (shift > 0)
     {
@@ -348,6 +453,12 @@ void StaffView::computeSpacing()
 
 void StaffView::computeLayout()
 {
+    OthersIn in (*this);
+    computeLayoutInner();
+}
+
+void StaffView::computeLayoutInner()
+{
     geo = {};
     if (! score) return;
     const int nStaves = (int) score->staves.size();
@@ -358,7 +469,17 @@ void StaffView::computeLayout()
     if (spacingDirty || (int) middleY.size() != nStaves || measureNow != spacingMeasure || frameNow != spacingFrame)
         computeSpacing();
 
-    const float left = space * (nStaves > 1 ? 3.0f : 1.5f);
+    // staff names on the left when there is more than one track
+    labelWidth = 0;
+    if (! others.empty())
+    {
+        const juce::Font f (juce::FontOptions (12.0f, juce::Font::bold));
+        auto w = [&] (const juce::String& t) { return juce::GlyphArrangement::getStringWidth (f, t); };
+        labelWidth = w (ownLabel);
+        for (auto& o : others) labelWidth = std::max (labelWidth, w (o.label));
+        labelWidth = juce::jlimit (40.0f, 150.0f, labelWidth + 16.0f);
+    }
+    const float left = labelWidth + space * (nStaves > 1 ? 3.0f : 1.5f);
     // Short music is spread out to fill the width, with the same margin on both sides.
     float x = left;
     for (int pass = 0; pass < 2; ++pass)
@@ -486,9 +607,9 @@ void StaffView::paint (juce::Graphics& g)
 {
     g.fillAll (theme.paper);
     if (! score) return;
+    OthersIn in (*this);
     computeLayout();
     if (followCursor) ensureCursorVisible();
-    const int last = (int) middleY.size() - 1;
 
     g.saveState();
     g.reduceClipRegion (getLocalBounds().withTrimmedBottom ((int) laneHeight()));
@@ -499,8 +620,8 @@ void StaffView::paint (juce::Graphics& g)
     {
         const int cm = editor->cursor().measure;
         const auto& mg = geo.measures[(size_t) cm];
-        const float top = mid (0) - space * 6.0f;
-        const float bottom = mid (last) + space * 6.0f;
+        const float top = ownTop() - space * 6.0f;
+        const float bottom = ownBottom() + space * 6.0f;
         g.setColour (theme.mark().withAlpha (0.07f));
         g.fillRoundedRectangle (juce::Rectangle<float> (mg.x, top, mg.width, bottom - top), space * 0.6f);
         g.setColour (theme.mark());
@@ -512,21 +633,31 @@ void StaffView::paint (juce::Graphics& g)
     if (! geo.measures.empty())
     {
         const float x0 = geo.measures.front().x, x1 = geo.measures.back().x + geo.measures.back().width;
-        g.setColour (theme.ink);
         drawStaffLines (g, x0, x1);
-        const float top = mid (0) - space * 2.0f;
-        const float bottom = mid (last) + space * 2.0f;
+        g.setColour (theme.ink);
+        const float top = rowTop() - space * 2.0f;
+        const float bottom = rowBottom() + space * 2.0f;
         g.fillRect (juce::Rectangle<float> (x0 - space * 0.08f, top, space * 0.16f, bottom - top));
-        if (score->staves.size() > 1)
+        // a brace for each track that has more than one staff
+        for (int grp = -1; grp < (int) others.size(); ++grp)
         {
-            // the brace glyph is one staff tall: stretch it vertically to span the system
-            const float k = (bottom - top) / (space * 4.0f);
+            float bt = 1e9f, bb = -1e9f;
+            int count = 0;
+            for (int s = 0; s < (int) groupOf.size() && s < (int) middleY.size(); ++s)
+                if (groupOf[(size_t) s] == grp) { bt = std::min (bt, mid (s)); bb = std::max (bb, mid (s)); ++count; }
+            if (count < 2) continue;
+            bt -= space * 2.0f;
+            bb += space * 2.0f;
+            // the brace glyph is one staff tall: stretch it vertically to span the staves
+            const float k = (bb - bt) / (space * 4.0f);
             const float bx = x0 - space * 1.3f;
+            g.setColour (grp < 0 ? theme.ink : theme.ink.withAlpha (0.45f));
             g.saveState();
-            g.addTransform (juce::AffineTransform::scale (0.6f + 0.4f * k, k, bx + space, bottom));
-            glyph (g, Glyph::brace, bx, bottom);
+            g.addTransform (juce::AffineTransform::scale (0.6f + 0.4f * k, k, bx + space, bb));
+            glyph (g, Glyph::brace, bx, bb);
             g.restoreState();
         }
+        g.setColour (theme.ink);
         for (int m = 0; m < (int) geo.measures.size(); ++m)
         {
             const auto& mg = geo.measures[(size_t) m];
@@ -547,6 +678,7 @@ void StaffView::paint (juce::Graphics& g)
         g.drawRect (r, 1.0f);
     }
     g.restoreState();
+    drawLabels (g);
 
     if (! (editor && editor->frameActive()))
     {
@@ -564,6 +696,7 @@ void StaffView::drawStaffLines (juce::Graphics& g, float x0, float x1)
     for (size_t s = 0; s < middleY.size(); ++s)
         for (int l = -2; l <= 2; ++l)
         {
+            g.setColour (staffInk ((int) s));
             const float y = mid ((int) s) - (float) l * space;
             g.fillRect (juce::Rectangle<float> (x0, y - t * 0.5f, x1 - x0, t));
         }
@@ -610,8 +743,8 @@ void StaffView::drawTimeSig (juce::Graphics& g, const TimeSig& t, int staff, flo
 void StaffView::drawBarline (juce::Graphics& g, int m, float x)
 {
     const auto& info = score->measures[(size_t) m];
-    const float top = mid (0) - space * 2.0f;
-    const float bottom = mid ((int) middleY.size() - 1) + space * 2.0f;
+    const float top = rowTop() - space * 2.0f;
+    const float bottom = rowBottom() + space * 2.0f;
     const float thin = std::max (1.0f, space * 0.16f), thick = space * 0.5f;
 
     auto line = [&] (float lx, float w) { g.fillRect (juce::Rectangle<float> (lx - w, top, w, bottom - top)); };
@@ -656,7 +789,7 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
     // measure number
     g.setColour (theme.muted);
     g.setFont (juce::FontOptions (space * 1.2f));
-    g.drawText (juce::String (m + 1), juce::Rectangle<float> (mg.x + 2, mid (0) - space * 5.0f, space * 4, space * 1.5f),
+    g.drawText (juce::String (m + 1), juce::Rectangle<float> (mg.x + 2, rowTop() - space * 5.0f, space * 4, space * 1.5f),
                 juce::Justification::centredLeft);
     g.setColour (theme.ink);
 
@@ -670,25 +803,35 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
     {
         for (int s = 0; s < nStaves; ++s)
             if (sysStart || score->staves[(size_t) s].measures[(size_t) m].clefChange)
+            {
+                g.setColour (staffInk (s));
                 drawClef (g, score->clefAt (s, m), s, hx, ! sysStart);
+            }
         hx += (sysStart ? clefWidth() : space * 2.8f);
     }
     if ((sysStart && score->keyAt (m) != 0) || info.keyFifths)
     {
         const int k = score->keyAt (m);
         for (int s = 0; s < nStaves; ++s)
+        {
+            g.setColour (staffInk (s));
             drawKeySig (g, k, score->clefAt (s, m), s, hx);
+        }
         hx += (float) std::abs (k) * space * 1.0f + (k != 0 ? space * 0.6f : 0.0f);
     }
     if ((m == 0) || info.timeSig)
     {
         for (int s = 0; s < nStaves; ++s)
+        {
+            g.setColour (staffInk (s));
             drawTimeSig (g, score->timeSigAt (m), s, hx);
+        }
         hx += space * 2.8f;
     }
+    g.setColour (theme.ink);
     if (info.repeatStart)
     {
-        const float top = mid (0) - space * 2.0f, bottom = mid ((int) middleY.size() - 1) + space * 2.0f;
+        const float top = rowTop() - space * 2.0f, bottom = rowBottom() + space * 2.0f;
         g.fillRect (juce::Rectangle<float> (hx - space * 0.6f, top, space * 0.5f, bottom - top));
         g.fillRect (juce::Rectangle<float> (hx + space * 0.2f, top, std::max (1.0f, space * 0.16f), bottom - top));
         for (int s = 0; s < nStaves; ++s)
@@ -699,7 +842,7 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
     // ending bracket
     if (info.endingMask != 0)
     {
-        const float y = mid (0) - space * 6.5f;
+        const float y = rowTop() - space * 6.5f;
         juce::String label;
         for (int b = 0; b < 8; ++b)
             if (info.endingMask & (1u << b)) label << (label.isEmpty() ? "" : ", ") << (b + 1);
@@ -723,7 +866,7 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
         }
 
     // overfull measure warning
-    for (int s = 0; s < nStaves; ++s)
+    for (int s = 0; s < std::min (nStaves, ownCount); ++s)
         for (int l = 0; l < kLayers; ++l)
             if (score->contentLength (s, m, l) > score->measureCapacity (m))
             {
@@ -737,6 +880,7 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
 
 juce::Colour StaffView::entryColour (int s, int m, int l, int i, const Entry& e) const
 {
+    if (isOther (s)) return e.hidden ? theme.hidden.withAlpha (0.4f) : theme.ink.withAlpha (0.45f);
     if (editor && editor->selection().active)
     {
         const Tick t = score->measureStart (m) + score->onsetOf (s, m, l, i);
@@ -1099,7 +1243,7 @@ void StaffView::drawSelection (juce::Graphics& g)
     if (! editor || ! editor->selection().active || geo.measures.empty()) return;
     const auto& sel = editor->selection();
     const float top = mid (sel.staffFrom) - space * 3.0f;
-    const float bottom = mid (std::min (sel.staffTo, (int) middleY.size() - 1)) + space * 3.0f;
+    const float bottom = mid (std::min (sel.staffTo, (int) score->staves.size() - 1)) + space * 3.0f;
     for (int m = 0; m < (int) geo.measures.size(); ++m)
     {
         const Tick ms = score->measureStart (m), cap = score->measureCapacity (m);
@@ -1159,7 +1303,7 @@ void StaffView::drawCursor (juce::Graphics& g)
     if (editor->insertMode()) mode << "  INSERT";
     if (editor->pendingTuplet().active())
         mode << "  " << editor->pendingTuplet().actual << ":" << editor->pendingTuplet().normal;
-    g.drawText (mode, juce::Rectangle<float> (mg.x + space * 0.4f, mid ((int) middleY.size() - 1) + space * 4.2f, mg.width + space * 10, space * 1.6f),
+    g.drawText (mode, juce::Rectangle<float> (mg.x + space * 0.4f, mid (std::max (0, ownCount - 1)) + space * 4.2f, mg.width + space * 10, space * 1.6f),
                 juce::Justification::centredLeft);
 }
 
@@ -1174,10 +1318,41 @@ void StaffView::drawPlayhead (juce::Graphics& g)
         {
             const float x = xForTick (m, (Tick) t);
             g.setColour (theme.playhead);
-            g.fillRect (juce::Rectangle<float> (x, mid (0) - space * 4, 2.0f, mid ((int) middleY.size() - 1) - mid (0) + space * 8));
+            g.fillRect (juce::Rectangle<float> (x, rowTop() - space * 4, 2.0f, rowBottom() - rowTop() + space * 8));
             return;
         }
         t -= (double) cap;
+    }
+}
+
+void StaffView::drawLabels (juce::Graphics& g)
+{
+    labelHits.clear();
+    if (others.empty() || middleY.empty()) return;
+    // the names stay at the left edge, like a score's instrument names
+    const float w = labelWidth;
+    for (int grp = -1; grp < (int) others.size(); ++grp)
+    {
+        float top = 1e9f, bottom = -1e9f;
+        for (int s = 0; s < (int) groupOf.size() && s < (int) middleY.size(); ++s)
+            if (groupOf[(size_t) s] == grp) { top = std::min (top, mid (s)); bottom = std::max (bottom, mid (s)); }
+        if (top > bottom) continue;
+        const float cy = (top + bottom) * 0.5f - scrollY;
+        const auto r = juce::Rectangle<float> (4.0f, cy - 11.0f, w - 6.0f, 22.0f);
+        if (r.getBottom() < 0 || r.getY() > (float) getHeight() - laneHeight()) continue;
+        if (scrollX > 0)
+        {
+            g.setColour (theme.paper.withAlpha (0.92f));
+            g.fillRect (juce::Rectangle<float> (0.0f, top - space * 3 - scrollY, w + 2.0f, bottom - top + space * 6));
+        }
+        const bool ours = grp < 0;
+        const auto& text = ours ? ownLabel : others[(size_t) grp].label;
+        g.setColour (ours ? theme.mark().withAlpha (0.16f) : theme.line.withAlpha (0.35f));
+        g.fillRoundedRectangle (r, 5.0f);
+        g.setColour (ours ? theme.mark() : theme.ink.withAlpha (0.7f));
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawFittedText (text, r.reduced (6, 0).toNearestInt(), juce::Justification::centredRight, 1, 0.8f);
+        labelHits.push_back ({ ours ? ownKey : others[(size_t) grp].key, r });
     }
 }
 
@@ -1212,7 +1387,7 @@ void StaffView::drawLane (juce::Graphics& g)
         if (mg.x + mg.width - scrollX < 0 || mg.x - scrollX > (float) getWidth()) continue;
         g.setColour (theme.line.withAlpha (0.5f));
         g.fillRect (juce::Rectangle<float> (mg.x + mg.width - scrollX, area.getY(), 1.0f, area.getHeight()));
-        for (int s = 0; s < (int) score->staves.size(); ++s)
+        for (int s = 0; s < std::min ((int) score->staves.size(), ownCount); ++s)
             for (int l = 0; l < kLayers; ++l)
             {
                 const auto& es = score->staves[(size_t) s].measures[(size_t) m].layers[(size_t) l];
@@ -1391,7 +1566,7 @@ bool StaffView::hitTest (juce::Point<float> p, int& staff, int& measure, int& en
     const float x = p.x + scrollX, y = p.y + scrollY;
     staff = 0;
     float best = 1e9f;
-    for (int s = 0; s < (int) middleY.size(); ++s)
+    for (int s = 0; s < std::min ((int) middleY.size(), (int) score->staves.size()); ++s)
         if (std::abs (y - mid (s)) < best) { best = std::abs (y - mid (s)); staff = s; }
     measure = -1;
     for (int m = 0; m < (int) geo.measures.size(); ++m)
@@ -1414,12 +1589,13 @@ void StaffView::selectRange (juce::Point<float> a, juce::Point<float> b, bool ex
     const float xa = std::min (a.x, b.x) + scrollX, xb = std::max (a.x, b.x) + scrollX;
     // staves the rectangle touches (or the nearest one)
     int s0 = -1, s1 = -1;
-    for (int s = 0; s < (int) middleY.size(); ++s)
+    const int nOwn = std::min ((int) middleY.size(), (int) score->staves.size());
+    for (int s = 0; s < nOwn; ++s)
         if (yb >= mid (s) - space * 6 && ya <= mid (s) + space * 6) { if (s0 < 0) s0 = s; s1 = s; }
     if (s0 < 0)
     {
         float best = 1e9f;
-        for (int s = 0; s < (int) middleY.size(); ++s)
+        for (int s = 0; s < nOwn; ++s)
             if (std::abs ((ya + yb) * 0.5f - mid (s)) < best) { best = std::abs ((ya + yb) * 0.5f - mid (s)); s0 = s1 = s; }
     }
     double t0 = tickAtX (xa), t1 = tickAtX (xb);
@@ -1488,6 +1664,20 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
     if (! score || ! editor) return;
     dragStart = dragNow = e.position;
     drag = Drag::None;
+
+    // the full score: a staff's name, or another track's staff
+    for (const auto& h : labelHits)
+        if (h.area.contains (e.position))
+        {
+            if (onStaffLabel) onStaffLabel (h.key, h.area.toNearestInt());
+            return;
+        }
+    if (! (showLane && laneArea().contains (e.position)))
+        if (const int grp = otherAt (e.position); grp >= 0 && grp < (int) others.size())
+        {
+            if (onOtherClicked) onOtherClicked (others[(size_t) grp].key);
+            return;
+        }
 
     // velocity lane: pick a note, drag to change it (all selected notes move together)
     if (showLane && laneArea().contains (e.position))

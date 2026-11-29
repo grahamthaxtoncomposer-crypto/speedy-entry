@@ -10,11 +10,83 @@ StaffPaperProcessor::StaffPaperProcessor()
     : AudioProcessor (BusesProperties())
 {
     project = Project::makeDefault();
+    // the standalone app has no track: a name can be given for trying the score with several copies
+    if (juce::JUCEApplicationBase::isStandaloneApp())
+        trackName = juce::SystemStats::getEnvironmentVariable ("STAFFPAPER_TRACK", {});
+    scoreUid = bus.uid();
+    scoreRank = bus.sharedRank();
     reloadKeyMap();
     projectChanged();
+    startTimerHz (15);
 }
 
-StaffPaperProcessor::~StaffPaperProcessor() = default;
+StaffPaperProcessor::~StaffPaperProcessor()
+{
+    stopTimer();
+}
+
+// ---------------------------------------------------------------- the clip board (message thread)
+
+void StaffPaperProcessor::timerCallback()
+{
+    // someone may have moved our staff in the score
+    const auto shared = bus.sharedRank();
+    if (shared != scoreRank)
+    {
+        scoreRank = shared;
+        cacheState();
+        if (onScoreOrder) onScoreOrder();
+    }
+
+    ClipBus::Status st;
+    st.trackName = trackName.isNotEmpty() ? trackName : juce::String ("Track");
+    st.colour = trackColour.load();
+    const double tick = playheadTick.load();
+    st.playClip = tick >= 0 ? playheadClip.load() : -1;
+    st.playTick = tick;
+    bus.publishStatus (st);
+
+    // an edit another window made to one of our clips
+    int clip = -1;
+    std::string text;
+    if (bus.peekEdit (clip, text))
+    {
+        staffpaper::Score s;
+        const bool ok = clip >= 0 && clip < (int) project.clips.size() && staffpaper::scoreFromText (text, s);
+        if (ok)
+        {
+            project.clips[(size_t) clip].score = std::move (s);
+            projectChanged();
+        }
+        if (projectDirty) publishProject();
+        bus.finishEdit(); // after publishing, so the sender never sees the older text as new
+        if (ok && onRemoteEdit) onRemoteEdit (clip);
+    }
+    if (projectDirty) publishProject();
+}
+
+void StaffPaperProcessor::publishProject()
+{
+    projectDirty = false;
+    bus.publishProject (project.toText());
+}
+
+void StaffPaperProcessor::moveStaff (uint64_t uid, int64_t rank)
+{
+    bus.setRank (uid, rank);
+    if (uid == scoreUid)
+    {
+        scoreRank = rank;
+        cacheState();
+    }
+}
+
+void StaffPaperProcessor::setStaffHidden (uint64_t uid, bool hidden)
+{
+    if (hidden) hiddenStaves.insert (uid);
+    else hiddenStaves.erase (uid);
+    cacheState();
+}
 
 // ---------------------------------------------------------------- message thread
 
@@ -57,6 +129,12 @@ void StaffPaperProcessor::projectChanged()
     keepIndex = (keepIndex + 1) % keepAlive.size();
     current.store (raw, std::memory_order_release);
 
+    projectDirty = true;
+    cacheState();
+}
+
+void StaffPaperProcessor::cacheState()
+{
     juce::XmlElement xml ("StaffPaper");
     xml.setAttribute ("version", 1);
     xml.setAttribute ("dark", darkMode);
@@ -65,6 +143,11 @@ void StaffPaperProcessor::projectChanged()
     xml.setAttribute ("overflow", overflow);
     xml.setAttribute ("zoom", zoom);
     xml.setAttribute ("tempo", ownTempo.load());
+    xml.setAttribute ("uid", juce::String::toHexString ((juce::int64) scoreUid));
+    xml.setAttribute ("rank", juce::String (scoreRank));
+    juce::StringArray hidden;
+    for (auto h : hiddenStaves) hidden.add (juce::String::toHexString ((juce::int64) h));
+    xml.setAttribute ("hidden", hidden.joinIntoString (","));
     xml.createNewChildElement ("project")->addTextElement (juce::String (project.toText()));
     const juce::ScopedLock sl (stateLock);
     cachedState = xml.toString();
@@ -144,6 +227,21 @@ void StaffPaperProcessor::applyState (const juce::String& text)
     overflow = juce::jlimit (0, 4, xml->getIntAttribute ("overflow", 0));
     zoom = (float) xml->getDoubleAttribute ("zoom", 9.0);
     ownTempo.store (xml->getDoubleAttribute ("tempo", 120.0));
+    if (xml->hasAttribute ("uid"))
+    {
+        const auto uid = (uint64_t) xml->getStringAttribute ("uid").getHexValue64();
+        const auto rank = xml->getStringAttribute ("rank").getLargeIntValue();
+        // a duplicated track arrives with the same id as its original: it becomes a new staff
+        if (uid != 0 && ! bus.uidTakenByOther (uid))
+        {
+            scoreUid = uid;
+            if (rank != 0) scoreRank = rank;
+            bus.setIdentity (scoreUid, scoreRank);
+        }
+    }
+    hiddenStaves.clear();
+    for (auto& h : juce::StringArray::fromTokens (xml->getStringAttribute ("hidden"), ",", ""))
+        if (h.isNotEmpty()) hiddenStaves.insert ((uint64_t) h.getHexValue64());
     project = std::move (p);
     projectChanged();
     if (onProjectReplaced) onProjectReplaced();
