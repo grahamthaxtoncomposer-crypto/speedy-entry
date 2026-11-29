@@ -1449,6 +1449,7 @@ void StaffView::drawOctaveLines (juce::Graphics& g)
                 float y = above ? mid (s) - space * 4.5f : mid (s) + space * 4.5f;
                 juce::Point<float> first, last;
                 bool any = false;
+                bool inSlur = false;
                 for (int m = sp.m0; m <= sp.m1; ++m)
                 {
                     const auto& es = score->staves[(size_t) s].measures[(size_t) m].layers[(size_t) l];
@@ -1461,8 +1462,14 @@ void StaffView::drawOctaveLines (juce::Graphics& g)
                         const Clef c = score->clefAtEntry (s, m, i, l);
                         const float hi = yForPos (s, staffPosition (e.notes.back().pitch.dia, c));
                         const float lo = yForPos (s, staffPosition (e.notes.front().pitch.dia, c));
-                        if (above) y = std::min ({ y, hi - space * 2.2f, eg.stemUp ? eg.stemEndY - space * 1.6f : y });
-                        else y = std::max ({ y, lo + space * 2.2f, ! eg.stemUp ? eg.stemEndY + space * 1.6f : y });
+                        // clear of articulations and slurs on that side too
+                        const int marks = (e.staccato ? 1 : 0) + (e.tenuto ? 1 : 0) + (e.accent ? 1 : 0);
+                        const float extraAbove = (! eg.stemUp ? (float) marks * space : 0.0f) + (inSlur || e.slurStart || e.slurEnd ? space * 1.8f : 0.0f);
+                        const float extraBelow = eg.stemUp ? (float) marks * space : 0.0f;
+                        if (above) y = std::min ({ y, hi - space * 2.2f - extraAbove, eg.stemUp ? eg.stemEndY - space * 1.6f - extraAbove * 0.5f : y });
+                        else y = std::max ({ y, lo + space * 2.2f + extraBelow, ! eg.stemUp ? eg.stemEndY + space * 1.6f : y });
+                        if (e.slurStart) inSlur = true;
+                        if (e.slurEnd) inSlur = false;
                         const juce::Point<float> head (eg.x + hw * 0.5f, above ? hi : lo);
                         if (! any) first = head;
                         last = head;
