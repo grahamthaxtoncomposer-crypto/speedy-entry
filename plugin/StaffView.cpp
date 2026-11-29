@@ -168,11 +168,39 @@ struct StaffView::OthersIn
         for (int g : order)
             for (int s = 0; s < (int) v.groupOf.size(); ++s)
                 if (v.groupOf[(size_t) s] == g) v.rows.push_back (s);
+
+        // octave lines: work them out, then lend the notes to the drawing at their written octave
+        v.octSpans.assign (staves.size(), {});
+        v.octShifts.assign (staves.size(), {});
+        for (int s = 0; s < (int) staves.size(); ++s)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                v.octSpans[(size_t) s][(size_t) l] = octaveSpans (*v.score, s, l);
+                if (v.octSpans[(size_t) s][(size_t) l].empty()) continue;
+                v.octShifts[(size_t) s][(size_t) l] = octaveShifts (*v.score, s, l);
+                transpose (s, l, -1);
+            }
+    }
+
+    void transpose (int s, int l, int sign)
+    {
+        const auto& shifts = v.octShifts[(size_t) s][(size_t) l];
+        auto& ms = v.score->staves[(size_t) s].measures;
+        for (size_t m = 0; m < shifts.size() && m < ms.size(); ++m)
+        {
+            auto& es = ms[m].layers[(size_t) l];
+            for (size_t i = 0; i < shifts[m].size() && i < es.size(); ++i)
+                if (shifts[m][i] != 0)
+                    for (auto& n : es[i].notes) n.pitch.dia += sign * 7 * shifts[m][i];
+        }
     }
 
     ~OthersIn()
     {
         if (! active) return;
+        for (int s = 0; s < (int) v.octShifts.size() && s < (int) v.score->staves.size(); ++s)
+            for (int l = 0; l < kLayers; ++l)
+                if (! v.octShifts[(size_t) s][(size_t) l].empty()) transpose (s, l, +1);
         auto& staves = v.score->staves;
         size_t k = own;
         for (auto& o : v.others)
@@ -409,6 +437,14 @@ void StaffView::computeSpacing()
                     above[(size_t) s] = std::max (above[(size_t) s], hi + (up ? stem : marks) + 1);
                     below[(size_t) s] = std::max (below[(size_t) s], -lo + (up ? marks : stem) + 1);
                 }
+            }
+    for (int s = 0; s < nStaves && s < (int) octSpans.size(); ++s)
+        for (const auto& lay : octSpans[(size_t) s])
+            for (const auto& sp : lay)
+            {
+                if (sp.shift > 0) above[(size_t) s] += 4;
+                else below[(size_t) s] += 4;
+                break;
             }
     if (editor && editor->frameActive())
     {
@@ -666,6 +702,7 @@ void StaffView::paint (juce::Graphics& g)
         }
     }
     drawTiesAndSlurs (g);
+    drawOctaveLines (g);
     drawCursor (g);
     drawPlayhead (g);
 
@@ -1325,6 +1362,105 @@ void StaffView::drawPlayhead (juce::Graphics& g)
     }
 }
 
+const StaffView::LineHit* StaffView::pickedHit() const
+{
+    if (! picked.active) return nullptr;
+    for (const auto& h : lineHits)
+        if (h.staff == picked.staff && h.layer == picked.layer && h.span.m0 == picked.span.m0 && h.span.i0 == picked.span.i0
+            && h.span.m1 == picked.span.m1 && h.span.i1 == picked.span.i1)
+            return &h;
+    return nullptr;
+}
+
+void StaffView::drawOctaveLines (juce::Graphics& g)
+{
+    lineHits.clear();
+    const float hw = headWidth();
+    const float lw = std::max (1.0f, space * 0.12f);
+    for (int s = 0; s < (int) octSpans.size() && s < (int) score->staves.size(); ++s)
+        for (int l = 0; l < kLayers; ++l)
+            for (const auto& sp : octSpans[(size_t) s][(size_t) l])
+            {
+                if (sp.m1 >= (int) geo.measures.size()) continue;
+                const bool above = sp.shift > 0;
+                // clear of the staff, the noteheads and the stems in the line
+                float y = above ? mid (s) - space * 4.5f : mid (s) + space * 4.5f;
+                juce::Point<float> first, last;
+                bool any = false;
+                for (int m = sp.m0; m <= sp.m1; ++m)
+                {
+                    const auto& es = score->staves[(size_t) s].measures[(size_t) m].layers[(size_t) l];
+                    const auto& egs = geo.measures[(size_t) m].entries[(size_t) s][(size_t) l];
+                    for (int i = (m == sp.m0 ? sp.i0 : 0); i < (int) es.size() && i < (int) egs.size() && (m < sp.m1 || i <= sp.i1); ++i)
+                    {
+                        const auto& e = es[(size_t) i];
+                        if (e.rest || e.notes.empty()) continue;
+                        const auto& eg = egs[(size_t) i];
+                        const Clef c = score->clefAtEntry (s, m, i, l);
+                        const float hi = yForPos (s, staffPosition (e.notes.back().pitch.dia, c));
+                        const float lo = yForPos (s, staffPosition (e.notes.front().pitch.dia, c));
+                        if (above) y = std::min ({ y, hi - space * 2.2f, eg.stemUp ? eg.stemEndY - space * 1.6f : y });
+                        else y = std::max ({ y, lo + space * 2.2f, ! eg.stemUp ? eg.stemEndY + space * 1.6f : y });
+                        const juce::Point<float> head (eg.x + hw * 0.5f, above ? hi : lo);
+                        if (! any) first = head;
+                        last = head;
+                        any = true;
+                    }
+                }
+                if (! any) continue;
+                const bool other = isOther (s);
+                const bool sel = ! other && picked.active && picked.staff == s && picked.layer == l && picked.span.m0 == sp.m0
+                                 && picked.span.i0 == sp.i0 && picked.span.m1 == sp.m1 && picked.span.i1 == sp.i1;
+                const auto col = sel ? theme.mark() : staffInk (s);
+                g.setColour (col);
+                static const char* labels[] = { "15mb", "8vb", "", "8va", "15ma" };
+                const juce::String text (labels[juce::jlimit (0, 4, sp.shift + 2)]);
+                const juce::Font f (juce::FontOptions ("Times New Roman", space * 1.7f, juce::Font::bold | juce::Font::italic));
+                g.setFont (f);
+                const float tw = juce::GlyphArrangement::getStringWidth (f, text);
+                const float x0 = first.x - hw * 0.5f;
+                const float x1 = std::max (last.x + hw * 0.8f, x0 + tw + space * 1.5f);
+                const float ty = y - space * 0.85f;
+                g.drawText (text, juce::Rectangle<float> (x0, ty, tw + 2.0f, space * 1.7f), juce::Justification::centredLeft, false);
+                // dashed line and the hook at the end
+                const float lineY = y;
+                for (float x = x0 + tw + space * 0.4f; x < x1; x += space * 1.0f)
+                    g.fillRect (juce::Rectangle<float> (x, lineY - lw * 0.5f, std::min (space * 0.55f, x1 - x), lw));
+                const float hook = above ? space * 1.1f : -space * 1.1f;
+                g.fillRect (juce::Rectangle<float> (x1 - lw, std::min (lineY, lineY + hook), lw, std::abs (hook)));
+
+                LineHit h { s, l, sp, juce::Rectangle<float> (x0 - 4, std::min (ty, lineY + hook) - 4, x1 - x0 + 8, std::abs (hook) + space * 1.7f + 8),
+                            first, last, { x0 + tw * 0.5f, lineY + (above ? space * 0.7f : -space * 0.7f) }, { x1, lineY + hook } };
+                if (! other) lineHits.push_back (h);
+
+                if (sel)
+                {
+                    // dotted lines to the first and last note, with handles to drag them to other notes
+                    auto dotted = [&] (juce::Point<float> a, juce::Point<float> b) {
+                        juce::Path p;
+                        p.startNewSubPath (a);
+                        p.lineTo (b);
+                        juce::Path d;
+                        const float dash[] = { 2.0f, 3.0f };
+                        juce::PathStrokeType (1.2f).createDashedStroke (d, p, dash, 2);
+                        g.fillPath (d);
+                    };
+                    juce::Point<float> endA = first, endB = last;
+                    if (drag == Drag::LineEnd)
+                    {
+                        const auto now = dragNow + juce::Point<float> (scrollX, scrollY);
+                        (draggedEnd == 0 ? endA : endB) = now;
+                    }
+                    dotted (h.startLine, endA);
+                    dotted (h.endLine, endB);
+                    for (auto pt : { endA, endB })
+                    {
+                        g.drawEllipse (juce::Rectangle<float> (space * 1.3f, space * 1.3f).withCentre (pt), 1.6f);
+                    }
+                }
+            }
+}
+
 void StaffView::drawLabels (juce::Graphics& g)
 {
     labelHits.clear();
@@ -1514,6 +1650,21 @@ std::vector<KeyStroke> StaffView::keyCandidates (const juce::KeyPress& kp)
 bool StaffView::keyPressed (const juce::KeyPress& kp)
 {
     if (! editor || ! keyMap) return false;
+    if (picked.active)
+    {
+        // a picked octave line: delete takes it off (the notes go back to concert pitch)
+        const auto p = picked;
+        picked.active = false;
+        repaint();
+        if (kp == juce::KeyPress::deleteKey || kp == juce::KeyPress::backspaceKey)
+        {
+            editor->removeOctaveLine (p.staff, p.layer, p.span);
+            spacingDirty = true;
+            if (onScoreEdited) onScoreEdited();
+            return true;
+        }
+        if (kp == juce::KeyPress::escapeKey) return true;
+    }
     const auto candidates = keyCandidates (kp);
     if (candidates.empty()) return false;
     for (const auto& k : candidates)
@@ -1551,6 +1702,7 @@ bool StaffView::runCommand (Command cmd, int arg)
             return true;
         }
         case Command::GrandStaff: case Command::SetClef: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
+        case Command::OctaveLine:
             spacingDirty = true;
             break;
         default: break;
@@ -1665,6 +1817,30 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
     dragStart = dragNow = e.position;
     drag = Drag::None;
 
+    // octave lines: drag a picked line's end to another note, or pick a line
+    if (const auto* h = pickedHit())
+        for (int end = 0; end < 2; ++end)
+        {
+            const auto pt = (end == 0 ? h->startNote : h->endNote) - juce::Point<float> (scrollX, scrollY);
+            if (pt.getDistanceFrom (e.position) < std::max (9.0f, space * 0.9f))
+            {
+                drag = Drag::LineEnd;
+                draggedEnd = end;
+                return;
+            }
+        }
+    {
+        const auto c = e.position + juce::Point<float> (scrollX, scrollY);
+        for (const auto& h : lineHits)
+            if (h.area.contains (c) && h.staff < (int) score->staves.size())
+            {
+                picked = { true, h.staff, h.layer, h.span };
+                repaint();
+                return;
+            }
+        if (picked.active) { picked.active = false; repaint(); }
+    }
+
     // the full score: a staff's name, or another track's staff
     for (const auto& h : labelHits)
         if (h.area.contains (e.position))
@@ -1753,6 +1929,7 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
 void StaffView::mouseDrag (const juce::MouseEvent& e)
 {
     dragNow = e.position;
+    if (drag == Drag::LineEnd) { repaint(); return; }
     if (drag == Drag::Velocity)
     {
         const float h = laneArea().reduced (0, 10).getHeight();
@@ -1769,6 +1946,42 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
 
 void StaffView::mouseUp (const juce::MouseEvent& e)
 {
+    if (drag == Drag::LineEnd)
+    {
+        drag = Drag::None;
+        // the note nearest the drop, in the line's staff and layer
+        const float x = e.position.x + scrollX;
+        int bm = -1, bi = -1;
+        float best = 1e9f;
+        if (picked.active && picked.staff < (int) score->staves.size())
+            for (int m = 0; m < (int) geo.measures.size(); ++m)
+            {
+                const auto& es = score->staves[(size_t) picked.staff].measures[(size_t) m].layers[(size_t) picked.layer];
+                const auto& egs = geo.measures[(size_t) m].entries[(size_t) picked.staff][(size_t) picked.layer];
+                for (int i = 0; i < (int) es.size() && i < (int) egs.size(); ++i)
+                {
+                    if (es[(size_t) i].rest || es[(size_t) i].notes.empty()) continue;
+                    const float d = std::abs (egs[(size_t) i].x + headWidth() * 0.5f - x);
+                    if (d < best) { best = d; bm = m; bi = i; }
+                }
+            }
+        if (bm >= 0)
+        {
+            auto sp = picked.span;
+            int m0 = sp.m0, i0 = sp.i0, m1 = sp.m1, i1 = sp.i1;
+            if (draggedEnd == 0) { m0 = bm; i0 = bi; }
+            else { m1 = bm; i1 = bi; }
+            if (m1 < m0 || (m1 == m0 && i1 < i0)) { std::swap (m0, m1); std::swap (i0, i1); }
+            if (editor->reshapeOctaveLine (picked.staff, picked.layer, sp, m0, i0, m1, i1))
+            {
+                picked.span = { sp.shift, m0, i0, m1, i1, true };
+                spacingDirty = true;
+                if (onScoreEdited) onScoreEdited();
+            }
+        }
+        repaint();
+        return;
+    }
     if (drag == Drag::Select)
     {
         const bool click = e.getDistanceFromDragStart() < 4;

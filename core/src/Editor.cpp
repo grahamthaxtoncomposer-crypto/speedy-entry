@@ -5,6 +5,7 @@
 #include "staffpaper/Layout.h"
 
 #include <algorithm>
+#include <map>
 #include <cstdlib>
 
 namespace staffpaper
@@ -108,9 +109,27 @@ void Editor::changed()
         for (int l = 0; l < kLayers; ++l)
         {
             std::optional<Dynamic> carry;
+            int carryOctave = 0;
+            Entry* prevNote = nullptr;
             for (auto& sm : st.measures)
                 for (auto& e : sm.layers[(size_t) l])
                 {
+                    // octave line ends belong to notes too
+                    if (e.rest)
+                    {
+                        if (e.octaveStart != 0 && e.octaveEnd) e.octaveStart = 0, e.octaveEnd = false; // a one-note line
+                        if (e.octaveStart != 0) carryOctave = e.octaveStart;
+                        if (e.octaveEnd && prevNote) prevNote->octaveEnd = true;
+                        e.octaveStart = 0;
+                        e.octaveEnd = false;
+                        e.noAutoOctave = false;
+                    }
+                    else
+                    {
+                        if (carryOctave != 0 && e.octaveStart == 0) e.octaveStart = carryOctave;
+                        carryOctave = 0;
+                        prevNote = &e;
+                    }
                     if (e.rest && e.dynamic)
                     {
                         carry = e.dynamic;
@@ -563,7 +582,7 @@ bool Editor::perform (Command cmd, int arg)
         case Command::ToggleFrame: case Command::Undo: case Command::Redo: case Command::Copy: case Command::Cut:
         case Command::Paste: case Command::SelectAll: case Command::ClearSelection: case Command::DeleteEntry:
         case Command::ClearToRest: case Command::SetDynamic: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
-        case Command::GrandStaff: case Command::SetClef:
+        case Command::GrandStaff: case Command::SetClef: case Command::OctaveLine:
             break;
         default:
             if (! frame) return false;
@@ -576,7 +595,7 @@ bool Editor::perform (Command cmd, int arg)
         case Command::Copy: case Command::Cut: case Command::ClearSelection: case Command::DeleteEntry:
         case Command::ClearToRest: case Command::SetDynamic: case Command::Undo: case Command::Redo: case Command::ToggleFrame:
         case Command::Staccato: case Command::Tenuto: case Command::Accent:
-        case Command::MoveToStaffAbove: case Command::MoveToStaffBelow: case Command::SetClef:
+        case Command::MoveToStaffAbove: case Command::MoveToStaffBelow: case Command::SetClef: case Command::OctaveLine:
             break;
         default:
             sel.active = false;
@@ -705,9 +724,14 @@ bool Editor::perform (Command cmd, int arg)
             checkpoint();
             auto& es = entriesAt (r);
             const auto dyn = es[(size_t) r.entry].dynamic;
+            const Entry gone = es[(size_t) r.entry];
             es.erase (es.begin() + r.entry);
             // its dynamic moves on to the next note
             if (dyn && r.entry < (int) es.size() && ! es[(size_t) r.entry].dynamic) es[(size_t) r.entry].dynamic = dyn;
+            // and an octave line's ends move to the neighbours
+            if (r.entry < (int) es.size() && gone.octaveStart != 0 && ! gone.octaveEnd && es[(size_t) r.entry].octaveStart == 0)
+                es[(size_t) r.entry].octaveStart = gone.octaveStart;
+            if (r.entry > 0 && gone.octaveEnd && gone.octaveStart == 0) es[(size_t) r.entry - 1].octaveEnd = true;
             if (r.staff == cur.staff && r.measure == cur.measure && r.entry < cur.entry) cur.entry--;
             last.valid = false;
             changed();
@@ -944,9 +968,11 @@ bool Editor::perform (Command cmd, int arg)
         case Command::GrandStaff: return setGrandStaff (! score.isGrandStaff());
         case Command::SetClef:
         {
-            static const Clef clefs[] = { Clef::Treble, Clef::Bass, Clef::Alto, Clef::Tenor };
-            return setClefAtCursor (clefs[std::clamp (arg, 1, 4) - 1]);
+            static const Clef clefs[] = { Clef::Treble, Clef::Bass, Clef::Alto, Clef::Tenor,
+                                          Clef::Treble8vb, Clef::Treble8va, Clef::Bass8vb, Clef::Bass8va };
+            return setClefAtCursor (clefs[std::clamp (arg, 1, 8) - 1]);
         }
+        case Command::OctaveLine: return setOctaveLine (arg);
 
         case Command::Undo:
             if (undoStack.empty()) return false;
@@ -1645,6 +1671,195 @@ bool Editor::setClefAtCursor (Clef c)
 
 namespace staffpaper
 {
+
+// ---------------------------------------------------------------- octave lines
+
+namespace
+{
+struct FlatRef { int m, i; };
+// The note entries of a staff's layer in written order.
+std::vector<FlatRef> flatNotes (const Score& s, int staff, int layer)
+{
+    std::vector<FlatRef> out;
+    for (int m = 0; m < s.numMeasures(); ++m)
+    {
+        const auto& es = s.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer];
+        for (int i = 0; i < (int) es.size(); ++i)
+            if (! es[(size_t) i].rest && ! es[(size_t) i].notes.empty()) out.push_back ({ m, i });
+    }
+    return out;
+}
+
+bool refLess (int m0, int i0, int m1, int i1) { return m0 < m1 || (m0 == m1 && i0 < i1); }
+
+// The octave shift that keeps a note within kAutoOctaveLedgers ledger lines, if any.
+int autoShiftFor (const Score& s, int staff, int m, int layer, int i, const Entry& e)
+{
+    const Clef c = s.clefAtEntry (staff, m, i, layer);
+    if (c == Clef::Percussion) return 0;
+    const int hi = staffPosition (e.notes.back().pitch.dia, c);
+    const int lo = staffPosition (e.notes.front().pitch.dia, c);
+    const int limit = 4 + 2 * kAutoOctaveLedgers; // the last ledger line we allow
+    int shift = 0;
+    if (hi > limit + 1) shift = hi - 7 > limit + 1 ? 2 : 1;
+    if (lo < -limit - 1) shift = shift != 0 ? 0 : (lo + 7 < -limit - 1 ? -2 : -1); // a chord that is both: leave it
+    return shift;
+}
+} // namespace
+
+std::vector<OctaveSpan> octaveSpans (const Score& s, int staff, int layer)
+{
+    std::vector<OctaveSpan> spans;
+    const auto notes = flatNotes (s, staff, layer);
+    auto at = [&] (const FlatRef& r) -> const Entry& { return s.staves[(size_t) staff].measures[(size_t) r.m].layers[(size_t) layer][(size_t) r.i]; };
+
+    // lines placed by hand
+    std::vector<bool> manual (notes.size(), false);
+    for (size_t k = 0; k < notes.size(); ++k)
+    {
+        const auto& e = at (notes[k]);
+        if (e.octaveStart == 0) continue;
+        size_t end = k;
+        while (end + 1 < notes.size() && ! at (notes[end]).octaveEnd && at (notes[end + 1]).octaveStart == 0) ++end;
+        spans.push_back ({ e.octaveStart, notes[k].m, notes[k].i, notes[end].m, notes[end].i, true });
+        for (size_t j = k; j <= end; ++j) manual[j] = true;
+        k = end;
+    }
+    // automatic ones: runs of notes far off the staff (unless a line was deleted there)
+    for (size_t k = 0; k < notes.size(); ++k)
+    {
+        if (manual[k] || at (notes[k]).noAutoOctave) continue;
+        const int shift = autoShiftFor (s, staff, notes[k].m, layer, notes[k].i, at (notes[k]));
+        if (shift == 0) continue;
+        size_t end = k;
+        while (end + 1 < notes.size() && ! manual[end + 1] && ! at (notes[end + 1]).noAutoOctave
+               && autoShiftFor (s, staff, notes[end + 1].m, layer, notes[end + 1].i, at (notes[end + 1])) == shift)
+            ++end;
+        spans.push_back ({ shift, notes[k].m, notes[k].i, notes[end].m, notes[end].i, false });
+        k = end;
+    }
+    std::sort (spans.begin(), spans.end(), [] (const OctaveSpan& a, const OctaveSpan& b) { return refLess (a.m0, a.i0, b.m0, b.i0); });
+    return spans;
+}
+
+std::vector<std::vector<int>> octaveShifts (const Score& s, int staff, int layer)
+{
+    std::vector<std::vector<int>> out ((size_t) s.numMeasures());
+    for (int m = 0; m < s.numMeasures(); ++m)
+        out[(size_t) m].assign (s.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer].size(), 0);
+    for (const auto& sp : octaveSpans (s, staff, layer))
+        for (int m = sp.m0; m <= sp.m1; ++m)
+        {
+            auto& row = out[(size_t) m];
+            for (int i = (m == sp.m0 ? sp.i0 : 0); i < (int) row.size() && (m < sp.m1 || i <= sp.i1); ++i) row[(size_t) i] = sp.shift;
+        }
+    return out;
+}
+
+bool Editor::setOctaveLine (int kind)
+{
+    // kind: 0 remove (concert pitch), 1 8va, 2 8vb, 3 15ma, 4 15mb, 5 automatic
+    static const int shifts[] = { 0, 1, -1, 2, -2, 0 };
+    kind = std::clamp (kind, 0, 5);
+    std::vector<OctaveTarget> spans;
+    if (sel.active)
+    {
+        for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                OctaveTarget sp { st, l, -1, -1, -1, -1 };
+                for (const auto& r : flatNotes (score, st, l))
+                {
+                    const Tick t = score.measureStart (r.m) + score.onsetOf (st, r.m, l, r.i);
+                    if (t < sel.start || t >= sel.end) continue;
+                    if (sp.m0 < 0) { sp.m0 = r.m; sp.i0 = r.i; }
+                    sp.m1 = r.m;
+                    sp.i1 = r.i;
+                }
+                if (sp.m0 >= 0) spans.push_back (sp);
+            }
+        if (spans.empty())
+        {
+            message = "No notes in the selection";
+            return false;
+        }
+        return setOctaveLineOn (spans, kind);
+    }
+    Ref r;
+    if (! targetRef (r)) return false;
+    const auto& e = entriesAt (r)[(size_t) r.entry];
+    if (e.rest || e.notes.empty())
+    {
+        message = "An octave line goes on notes, not rests";
+        return false;
+    }
+    // on a note under a line: that whole line
+    for (const auto& os : octaveSpans (score, r.staff, r.layer))
+        if (! refLess (r.measure, r.entry, os.m0, os.i0) && ! refLess (os.m1, os.i1, r.measure, r.entry))
+        {
+            spans.push_back ({ r.staff, r.layer, os.m0, os.i0, os.m1, os.i1 });
+            if (os.manual && os.shift == shifts[kind] && kind >= 1 && kind <= 4) kind = 0; // the same button again takes it off
+            return setOctaveLineOn (spans, kind);
+        }
+    spans.push_back ({ r.staff, r.layer, r.measure, r.entry, r.measure, r.entry });
+    return setOctaveLineOn (spans, kind);
+}
+
+bool Editor::removeOctaveLine (int staff, int layer, const OctaveSpan& line)
+{
+    if (staff < 0 || staff >= (int) score.staves.size() || layer < 0 || layer >= kLayers) return false;
+    return setOctaveLineOn ({ { staff, layer, line.m0, line.i0, line.m1, line.i1 } }, 0);
+}
+
+bool Editor::reshapeOctaveLine (int staff, int layer, const OctaveSpan& line, int m0, int i0, int m1, int i1)
+{
+    if (staff < 0 || staff >= (int) score.staves.size() || layer < 0 || layer >= kLayers) return false;
+    if (refLess (m1, i1, m0, i0)) { std::swap (m0, m1); std::swap (i0, i1); }
+    static const std::map<int, int> kinds { { 1, 1 }, { -1, 2 }, { 2, 3 }, { -2, 4 } };
+    const auto k = kinds.find (line.shift);
+    if (k == kinds.end()) return false;
+    // notes the line no longer covers are written at concert pitch (and stay so)
+    if (! setOctaveLineOn ({ { staff, layer, line.m0, line.i0, line.m1, line.i1 } }, 0)) return false;
+    undoStack.pop_back(); // one step for the whole change
+    return setOctaveLineOn ({ { staff, layer, m0, i0, m1, i1 } }, k->second);
+}
+
+bool Editor::setOctaveLineOn (const std::vector<OctaveTarget>& spans, int kind)
+{
+    static const int shifts[] = { 0, 1, -1, 2, -2, 0 };
+    const int shift = shifts[std::clamp (kind, 0, 5)];
+    checkpoint();
+    for (const auto& sp : spans)
+    {
+        const auto notes = flatNotes (score, sp.staff, sp.layer);
+        auto ent = [&] (const FlatRef& r) -> Entry& { return score.staves[(size_t) sp.staff].measures[(size_t) r.m].layers[(size_t) sp.layer][(size_t) r.i]; };
+        auto inside = [&] (const FlatRef& r, int m0, int i0, int m1, int i1) { return ! refLess (r.m, r.i, m0, i0) && ! refLess (m1, i1, r.m, r.i); };
+        // hand-placed lines that overlap give way (all of them, so no half line is left)
+        for (const auto& os : octaveSpans (score, sp.staff, sp.layer))
+        {
+            if (! os.manual || refLess (os.m1, os.i1, sp.m0, sp.i0) || refLess (sp.m1, sp.i1, os.m0, os.i0)) continue;
+            for (const auto& r : notes)
+                if (inside (r, os.m0, os.i0, os.m1, os.i1)) { ent (r).octaveStart = 0; ent (r).octaveEnd = false; }
+        }
+        bool first = true;
+        FlatRef lastRef { -1, -1 };
+        for (const auto& r : notes)
+        {
+            if (! inside (r, sp.m0, sp.i0, sp.m1, sp.i1)) continue;
+            auto& e = ent (r);
+            e.noAutoOctave = kind == 0; // deleted: written at concert pitch from now on
+            e.octaveStart = (shift != 0 && first) ? shift : 0;
+            e.octaveEnd = false;
+            first = false;
+            lastRef = r;
+        }
+        if (shift != 0 && lastRef.m >= 0) ent (lastRef).octaveEnd = true;
+    }
+    static const char* names[] = { "Octave line removed: concert pitch", "8va", "8vb", "15ma", "15mb", "Automatic octave lines" };
+    message = names[std::clamp (kind, 0, 5)];
+    changed();
+    return true;
+}
 
 std::optional<TimeSig> Editor::fittingMeter() const
 {

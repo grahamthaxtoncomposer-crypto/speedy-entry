@@ -26,6 +26,12 @@ see `resources/fonts/OFL.txt`).
   measure (one that fits is filled in), 4 leave it too full, Esc cancel, with
   "do this every time" (also in Settings). Writing on past the end of a full
   measure, or pressing Right past the end, adds measures.
+- Octave lines: notes always sound where they are; past 3 ledger lines they
+  are written under an automatic 8va / 8vb / 15ma / 15mb line. Click a line to
+  pick it: dotted lines show its first and last note, drag those ends to other
+  notes, or press Delete to write the notes at concert pitch (the line doesn't
+  come back). The Octaves palette puts lines on the selection by hand and has
+  the octave clefs. All of it is saved with the clip.
 - Full score: every copy of the plug-in shows the other tracks that use it as
   staves, like a score (oldest track on top). The Tracks button and the staff
   names hide, show and reorder them. Click another track's staff to edit its

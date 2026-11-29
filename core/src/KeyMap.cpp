@@ -85,6 +85,7 @@ namespace
         { Command::MoveToStaffBelow, "MoveToStaffBelow" },
         { Command::GrandStaff, "GrandStaff" },
         { Command::SetClef, "SetClef" },
+        { Command::OctaveLine, "OctaveLine" },
     };
 
     struct KeyName

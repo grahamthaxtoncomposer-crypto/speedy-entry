@@ -16,6 +16,18 @@
 namespace staffpaper
 {
 
+// An octave line as drawn: from note (m0, i0) to note (m1, i1) in one staff's layer.
+struct OctaveSpan
+{
+    int shift; // +1 8va, -1 8vb, +2 15ma, -2 15mb
+    int m0, i0, m1, i1;
+    bool manual; // placed (or reshaped) by hand; else automatic
+};
+// Hand-placed and automatic octave lines of a staff's layer, in order.
+std::vector<OctaveSpan> octaveSpans (const Score&, int staff, int layer);
+// The octave each entry is written away from where it sounds: [measure][entry].
+std::vector<std::vector<int>> octaveShifts (const Score&, int staff, int layer);
+
 struct Cursor
 {
     int staff = 0;
@@ -109,6 +121,14 @@ public:
     // Put a clef at the insertion bar (the staff's opening clef at the very start).
     bool setClefAtCursor (Clef c);
 
+    // Octave lines over the selection, or the line (or note) at the insertion bar:
+    // kind 1 8va, 2 8vb, 3 15ma, 4 15mb, 0 remove (written at concert pitch), 5 automatic.
+    bool setOctaveLine (int kind);
+    // A line picked on the staff: delete it (the notes go back to concert pitch),
+    // or move its ends to other notes (the change is kept, the automatic lines leave it alone).
+    bool removeOctaveLine (int staff, int layer, const OctaveSpan& line);
+    bool reshapeOctaveLine (int staff, int layer, const OctaveSpan& line, int m0, int i0, int m1, int i1);
+
     // What happens when a note or rest doesn't fit in the rest of the measure.
     enum class Overflow
     {
@@ -167,6 +187,8 @@ private:
     Ref pendingOverflow;
     std::optional<Overflow> forcedOverflow;
     std::optional<TimeSig> chosenMeter;
+    struct OctaveTarget { int staff, layer, m0, i0, m1, i1; };
+    bool setOctaveLineOn (const std::vector<OctaveTarget>& spans, int shift);
     Ref chainedOverflow;
     void afterEdit (int staff, int measure, int layer);
     void audition (const Ref& r);

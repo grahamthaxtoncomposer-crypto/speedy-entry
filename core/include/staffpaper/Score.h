@@ -135,6 +135,8 @@ struct Tuplet
 // 4 = eighth, 5 = quarter, 6 = half, 7 = whole, 8 = double whole.
 Tick baseTicksForValue (int value);
 
+constexpr int kAutoOctaveLedgers = 3;
+
 struct Entry
 {
     int value = 5;   // 1..8, see baseTicksForValue
@@ -157,6 +159,15 @@ struct Entry
     bool accent = false;
     bool slurStart = false;
     bool slurEnd = false;
+
+    // Octave line placed by hand: starts at this note (+1 8va, -1 8vb, +2 15ma,
+    // -2 15mb) and runs to the next note with octaveEnd in this staff and layer.
+    // Notes are always stored at the pitch they sound: an octave line only
+    // changes where they are written. Lines come automatically past
+    // kAutoOctaveLedgers ledger lines; noAutoOctave = the line was deleted here.
+    int octaveStart = 0;
+    bool octaveEnd = false;
+    bool noAutoOctave = false;
 
     // A clef change drawn just before this entry (mid-measure clef change).
     std::optional<Clef> clefBefore;

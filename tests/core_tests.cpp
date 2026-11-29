@@ -630,6 +630,47 @@ static void testOverflowChoices()
     }
 }
 
+static void testOctaveLines()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::EnterValue, 5); // E4: on the staff
+    ed.setCursor ({ 0, 0, 1, 50 });       // G7: far above
+    ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 0, 0, 2, 49 });
+    ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 0, 0, 3, 31 });
+    ed.perform (Command::EnterValue, 5);
+    auto spans = octaveSpans (s, 0, 0);
+    CHECK (spans.size() == 1 && spans[0].shift == 1 && ! spans[0].manual);
+    CHECK (spans[0].i0 == 1 && spans[0].i1 == 2);
+    CHECK (octaveShifts (s, 0, 0)[0][1] == 1 && octaveShifts (s, 0, 0)[0][0] == 0);
+    // the notes still sound where they are
+    CHECK (s.staves[0].measures[0].layers[0][1].notes[0].pitch.dia == 50);
+
+    // delete it: concert pitch, and it doesn't come back
+    CHECK (ed.removeOctaveLine (0, 0, spans[0]));
+    CHECK (octaveSpans (s, 0, 0).empty());
+    CHECK (s.staves[0].measures[0].layers[0][1].noAutoOctave);
+
+    // put one by hand over all four, then reshape it to the last two
+    ed.perform (Command::SelectAll);
+    CHECK (ed.perform (Command::OctaveLine, 1));
+    spans = octaveSpans (s, 0, 0);
+    CHECK (spans.size() == 1 && spans[0].manual && spans[0].i0 == 0 && spans[0].i1 == 3);
+    CHECK (ed.reshapeOctaveLine (0, 0, spans[0], 0, 2, 0, 3));
+    spans = octaveSpans (s, 0, 0);
+    CHECK (spans.size() == 1 && spans[0].manual && spans[0].i0 == 2 && spans[0].i1 == 3);
+
+    // kept in the saved clip
+    Score back;
+    CHECK (scoreFromText (scoreToText (s), back));
+    const auto again = octaveSpans (back, 0, 0);
+    CHECK (again.size() == 1 && again[0].manual && again[0].i0 == 2 && again[0].i1 == 3);
+    CHECK (back.staves[0].measures[0].layers[0][1].noAutoOctave);
+}
+
 static void testDynamicsSetStartingVelocity()
 {
     Score s = Score::makeEmpty (2);
@@ -678,6 +719,7 @@ int main()
     testChordAndDeleteKeys();
     testOverflowChoices();
     testDynamicsSetStartingVelocity();
+    testOctaveLines();
     if (failures == 0) std::printf ("all core tests passed\n");
     return failures == 0 ? 0 : 1;
 }

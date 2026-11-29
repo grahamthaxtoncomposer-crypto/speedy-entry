@@ -70,7 +70,7 @@ juce::String describeCommand (Command c, int arg)
         case Command::GrandStaff: return "Grand staff on / off (splits at middle C)";
         case Command::SetClef:
         {
-            static const char* names[] = { "Treble", "Bass", "Alto", "Tenor" };
+            static const char* names[] = { "Treble", "Bass", "Alto", "Tenor", "Treble 8vb", "Treble 8va", "Bass 8vb", "Bass 8va" };
             return juce::String (names[juce::jlimit (1, 4, arg) - 1]) + " clef at the insertion bar";
         }
         default: break;
@@ -971,12 +971,13 @@ void StaffPaperEditor::showClefMenu()
     if (! editor) return;
     juce::PopupMenu m;
     m.addSectionHeader ("Clef at the insertion bar");
-    static const char* names[] = { "Treble", "Bass", "Alto", "Tenor" };
-    const auto cur = proc.project.current().score.clefAtEntry (editor->cursor().staff, editor->cursor().measure, editor->cursor().entry,
+    static const char* names[] = { "Treble", "Bass", "Alto", "Tenor", "Treble 8vb", "Treble 8va", "Bass 8vb", "Bass 8va" };
+    const auto cur = shownScore().clefAtEntry (editor->cursor().staff, editor->cursor().measure, editor->cursor().entry,
                                                                editor->cursor().layer);
-    static const Clef clefs[] = { Clef::Treble, Clef::Bass, Clef::Alto, Clef::Tenor };
-    for (int i : { 0, 2, 3, 1 }) // the usual order: treble, alto, tenor, bass
+    static const Clef clefs[] = { Clef::Treble, Clef::Bass, Clef::Alto, Clef::Tenor, Clef::Treble8vb, Clef::Treble8va, Clef::Bass8vb, Clef::Bass8va };
+    for (int i : { 0, 2, 3, 1, 4, 5, 6, 7 }) // the usual order: treble, alto, tenor, bass, then the octave clefs
     {
+        if (i == 4) m.addSeparator();
         const auto keys = keysFor (Command::SetClef, i + 1);
         m.addItem (i + 1, juce::String (names[i]) + (keys.isNotEmpty() ? "      " + keys : juce::String()), true, cur == clefs[i]);
     }
@@ -1052,6 +1053,19 @@ void StaffPaperEditor::buildPalettes()
     artP.items.push_back (item (C::SlurStart, 0, "Slur (", "Start a slur here (slurred notes connect)"));
     artP.items.push_back (item (C::SlurEnd, 0, ") Slur", "End the slur here (the last note is lifted)"));
     palettes.push_back (artP);
+
+    Palette octP { "Octaves", {} };
+    octP.items.push_back (item (C::OctaveLine, 5, "Auto", "Automatic octave lines: past 3 ledger lines the notes get 8va / 8vb / 15ma / 15mb"));
+    octP.items.push_back (item (C::OctaveLine, 1, "8va", "8va over the selection or this note: written an octave lower, sounds where it is"));
+    octP.items.push_back (item (C::OctaveLine, 2, "8vb", "8vb over the selection or this note: written an octave higher"));
+    octP.items.push_back (item (C::OctaveLine, 3, "15ma", "15ma: written two octaves lower"));
+    octP.items.push_back (item (C::OctaveLine, 4, "15mb", "15mb: written two octaves higher"));
+    octP.items.push_back (item (C::OctaveLine, 0, "Concert", "Take the octave line off: the notes are written where they sound (click a line and press Delete does the same)"));
+    octP.items.push_back (item (C::SetClef, 5, {}, "Treble clef 8vb (tenor voice, guitar)", Icon::None, glyph (Glyph::gClef8vb), 22.0f, 4.0f));
+    octP.items.push_back (item (C::SetClef, 6, {}, "Treble clef 8va", Icon::None, glyph (Glyph::gClef8va), 22.0f, 6.0f));
+    octP.items.push_back (item (C::SetClef, 7, {}, "Bass clef 8vb (double bass, contrabassoon)", Icon::None, glyph (Glyph::fClef8vb), 22.0f, -2.0f));
+    octP.items.push_back (item (C::SetClef, 8, {}, "Bass clef 8va", Icon::None, glyph (Glyph::fClef8va), 22.0f, -1.0f));
+    palettes.push_back (octP);
 
     Palette dynP { "Dynamics", {} };
     for (int d = 0; d < (int) Dynamic::Count; ++d)

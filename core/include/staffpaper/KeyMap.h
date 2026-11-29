@@ -90,7 +90,8 @@ enum class Command
     MoveToStaffAbove,   // move the note (or the selected notes) to the staff above
     MoveToStaffBelow,
     GrandStaff,         // single staff <-> grand staff (split at middle C, which goes up top)
-    SetClef,            // arg = 1 treble, 2 bass, 3 alto, 4 tenor: at the insertion bar
+    SetClef,            // arg = 1 treble, 2 bass, 3 alto, 4 tenor, 5 treble 8vb, 6 treble 8va, 7 bass 8vb, 8 bass 8va
+    OctaveLine,         // arg = 1 8va, 2 8vb, 3 15ma, 4 15mb, 0 remove: over the selection, or on the note
     Count
 };
 

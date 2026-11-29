@@ -132,7 +132,7 @@ namespace
 
     void writeScore (Writer& w, const Score& s)
     {
-        w.tok ("score").num (3).nl();
+        w.tok ("score").num (4).nl();
         w.tok ("title").str (s.title).nl();
         w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok ("key").num (s.keyFifths).nl();
         const auto& pb = s.playback;
@@ -171,6 +171,7 @@ namespace
                             .num (flags).num ((int) e.stem).num ((int) e.beam)
                             .num (e.clefBefore ? (int) *e.clefBefore : -1)
                             .num (e.dynamic ? (int) *e.dynamic : -1).num (e.velocity)
+                            .num (e.octaveStart).num (e.octaveEnd).num (e.noAutoOctave)
                             .num ((long long) e.notes.size());
                         for (const auto& n : e.notes)
                             w.num (n.pitch.dia).num (n.pitch.alter).num (n.tieToNext).num ((int) n.accidental).num (n.parentheses);
@@ -187,7 +188,7 @@ namespace
         s = Score {};
         r.expect ("score");
         const auto version = r.num();
-        if (version < 1 || version > 3) r.fail ("unsupported score version");
+        if (version < 1 || version > 4) r.fail ("unsupported score version");
         r.expect ("title");
         s.title = r.str();
         r.expect ("meter");
@@ -273,6 +274,12 @@ namespace
                             const auto dyn = r.num();
                             if (dyn >= 0) e.dynamic = clampEnum (dyn, Dynamic::Count);
                             e.velocity = std::clamp ((int) r.num(), 0, 127);
+                        }
+                        if (version >= 4)
+                        {
+                            e.octaveStart = std::clamp ((int) r.num(), -2, 2);
+                            e.octaveEnd = r.num() != 0;
+                            e.noAutoOctave = r.num() != 0;
                         }
                         const auto nn = r.num();
                         for (long long k = 0; k < nn && r.ok; ++k)

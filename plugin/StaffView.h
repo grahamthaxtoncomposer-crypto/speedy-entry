@@ -162,7 +162,28 @@ private:
     staffpaper::VelocityTable velocities;
 
     // mouse
-    enum class Drag { None, Select, Velocity } drag = Drag::None;
+    enum class Drag { None, Select, Velocity, LineEnd } drag = Drag::None;
+
+    // octave lines, worked out while laying out (notes are lent to the drawing at their written octave)
+    std::vector<std::array<std::vector<staffpaper::OctaveSpan>, staffpaper::kLayers>> octSpans;
+    std::vector<std::array<std::vector<std::vector<int>>, staffpaper::kLayers>> octShifts;
+    struct LineHit
+    {
+        int staff, layer;
+        staffpaper::OctaveSpan span;
+        juce::Rectangle<float> area; // content coordinates
+        juce::Point<float> startNote, endNote, startLine, endLine;
+    };
+    std::vector<LineHit> lineHits;
+    struct PickedLine
+    {
+        bool active = false;
+        int staff = 0, layer = 0;
+        staffpaper::OctaveSpan span {};
+    } picked;
+    int draggedEnd = 0; // 0 the first note, 1 the last
+    void drawOctaveLines (juce::Graphics&);
+    const LineHit* pickedHit() const;
     juce::Point<float> dragStart, dragNow;
     struct VelDrag { int staff, measure, layer, entry, from; };
     std::vector<VelDrag> velDrag;
