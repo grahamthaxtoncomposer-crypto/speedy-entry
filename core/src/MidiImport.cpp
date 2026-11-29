@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
+#include <set>
 
 namespace staffpaper
 {
@@ -19,7 +21,15 @@ struct Piece
 {
     Tick ticks = 0;
     int value = 5, dots = 0;
+    bool triplet = false, tripletStart = false;
 };
+
+int valueForTicks (Tick base)
+{
+    for (int v = 1; v <= 8; ++v)
+        if (baseTicksForValue (v) == base) return v;
+    return 4;
+}
 
 Tick beatOf (const TimeSig& ts)
 {
@@ -71,7 +81,73 @@ std::vector<Piece> splitDuration (Tick rel, Tick len, Tick beat)
 Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& opt)
 {
     const Tick grid = std::max<Tick> (opt.grid, baseTicksForValue (1));
-    auto snap = [grid] (Tick t) { return std::max<Tick> (0, (t + grid / 2) / grid * grid); };
+
+    // beats, measure by measure, far enough to hold every note
+    std::vector<ImportMeter> meters = opt.meters;
+    std::sort (meters.begin(), meters.end(), [] (const ImportMeter& a, const ImportMeter& b) { return a.at < b.at; });
+    auto meterAt = [&] (Tick t) {
+        TimeSig ts;
+        for (const auto& m : meters)
+            if (m.at <= t && m.sig.num > 0 && m.sig.den > 0) ts = m.sig;
+        return ts;
+    };
+    struct Beat { Tick start, len; bool canTriplet; };
+    std::vector<Beat> beats;
+    {
+        Tick rawEnd = 0;
+        for (const auto& n : notes) rawEnd = std::max (rawEnd, n.start + std::max<Tick> (0, n.length));
+        for (Tick bar = 0; bar <= rawEnd + grid;)
+        {
+            const TimeSig ts = meterAt (bar);
+            const Tick len = std::max<Tick> (grid, ts.measureLength());
+            const Tick beat = beatOf (ts);
+            for (Tick b = bar; b < bar + len; b += beat)
+                beats.push_back ({ b, std::min (beat, bar + len - b), ! ts.isCompound() && beat % 3 == 0 && beat / 3 >= baseTicksForValue (1) && b + beat <= bar + len });
+            bar += len;
+        }
+    }
+    auto beatIndex = [&] (Tick t) {
+        const auto it = std::upper_bound (beats.begin(), beats.end(), t, [] (Tick v, const Beat& b) { return v < b.start; });
+        return it == beats.begin() ? -1 : (int) (it - beats.begin()) - 1;
+    };
+
+    // triplets (and swing): a beat is read in thirds when its notes sit clearly closer to thirds than to the grid
+    std::set<Tick> tripletBeats;
+    {
+        std::vector<double> errStraight (beats.size(), 0.0), errTriplet (beats.size(), 0.0);
+        std::vector<bool> offBeat (beats.size(), false);
+        auto add = [&] (Tick t, double weight) {
+            const int k = beatIndex (t);
+            if (k < 0 || k >= (int) beats.size() || ! beats[(size_t) k].canTriplet) return;
+            const auto& b = beats[(size_t) k];
+            const double rel = (double) (t - b.start);
+            const double third = (double) b.len / 3.0;
+            const double g = (double) grid;
+            errStraight[(size_t) k] += weight * std::abs (rel - std::round (rel / g) * g);
+            const double tq = std::round (rel / third);
+            errTriplet[(size_t) k] += weight * std::abs (rel - tq * third);
+            if (weight >= 1.0 && tq >= 1.0 && tq <= 2.0) offBeat[(size_t) k] = true;
+        };
+        for (const auto& n : notes)
+        {
+            add (n.start, 1.0);
+            add (n.start + std::max<Tick> (0, n.length), 0.4); // releases count for less
+        }
+        for (size_t k = 0; k < beats.size(); ++k)
+            if (offBeat[k] && errTriplet[k] < errStraight[k] * 0.5) tripletBeats.insert (beats[k].start);
+    }
+    auto snap = [&] (Tick t) {
+        t = std::max<Tick> (0, t);
+        const int k = beatIndex (t);
+        Tick base = 0, g = grid;
+        if (k >= 0 && k < (int) beats.size())
+        {
+            base = beats[(size_t) k].start;
+            if (tripletBeats.count (base)) g = beats[(size_t) k].len / 3;
+        }
+        return base + (t - base + g / 2) / g * g;
+    };
+    auto isTriplet = [&] (Tick beatStart) { return tripletBeats.count (beatStart) > 0; };
 
     // quantize, drop doubles
     std::vector<ImportNote> q;
@@ -123,14 +199,6 @@ Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& op
     for (const auto& n : q) endAll = std::max (endAll, n.start + n.length);
 
     // measures and meters
-    std::vector<ImportMeter> meters = opt.meters;
-    std::sort (meters.begin(), meters.end(), [] (const ImportMeter& a, const ImportMeter& b) { return a.at < b.at; });
-    auto meterAt = [&] (Tick t) {
-        TimeSig ts;
-        for (const auto& m : meters)
-            if (m.at <= t && m.sig.num > 0 && m.sig.den > 0) ts = m.sig;
-        return ts;
-    };
     std::vector<Tick> starts;
     std::vector<TimeSig> sigs;
     for (Tick pos = 0; pos < endAll || starts.empty();)
@@ -141,6 +209,41 @@ Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& op
     }
     const int numMeasures = (int) starts.size();
     auto measureEnd = [&] (int m) { return starts[(size_t) m] + sigs[(size_t) m].measureLength(); };
+
+    // [a, b) inside one measure as written values: triplet beats in thirds, the rest by splitDuration
+    auto segment = [&] (Tick a, Tick b, Tick ms, Tick beat) {
+        std::vector<Piece> out;
+        auto partialTriplet = [&] (Tick bs, Tick from, Tick to) {
+            return isTriplet (bs) && ! (from <= bs && to >= bs + beat);
+        };
+        while (a < b)
+        {
+            const Tick bs = ms + (a - ms) / beat * beat;
+            if (partialTriplet (bs, a, b))
+            {
+                const Tick end = std::min (b, bs + beat), unit = beat / 3;
+                while (a < end)
+                {
+                    const int u = (end - a >= 2 * unit) ? 2 : 1;
+                    Piece p;
+                    p.ticks = u * unit;
+                    p.value = valueForTicks (u == 2 ? beat : beat / 2);
+                    p.triplet = true;
+                    p.tripletStart = a == bs;
+                    out.push_back (p);
+                    a += p.ticks;
+                }
+                continue;
+            }
+            // plain values up to the next beat that is only partly in thirds
+            Tick end = b;
+            for (Tick bb = bs + beat; bb < b; bb += beat)
+                if (partialTriplet (bb, a, b)) { end = bb; break; }
+            for (const auto& p : splitDuration (a - ms, end - a, beat)) out.push_back (p);
+            a = end;
+        }
+        return out;
+    };
 
     // one staff, or a grand staff split at middle C when the music needs both clefs
     int low = 0, high = 0;
@@ -268,13 +371,21 @@ Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& op
                 }
                 auto& out = score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l];
                 Tick pos = ms;
+                auto shape = [] (Entry& e, const Piece& p) {
+                    e.value = p.value;
+                    e.dots = p.dots;
+                    if (p.triplet)
+                    {
+                        e.tuplet = { 3, 2 };
+                        e.tupletStart = p.tripletStart;
+                    }
+                };
                 auto rest = [&] (Tick a, Tick b) {
-                    for (const auto& p : splitDuration (a - ms, b - a, beat))
+                    for (const auto& p : segment (a, b, ms, beat))
                     {
                         Entry r;
                         r.rest = true;
-                        r.value = p.value;
-                        r.dots = p.dots;
+                        shape (r, p);
                         out.push_back (r);
                     }
                 };
@@ -283,12 +394,11 @@ Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& op
                     const auto& g = lg[k];
                     const Tick a = std::max (g.s, ms), b = std::min (g.e, me);
                     if (a > pos) rest (pos, a);
-                    const auto pieces = splitDuration (a - ms, b - a, beat);
+                    const auto pieces = segment (a, b, ms, beat);
                     for (size_t p = 0; p < pieces.size(); ++p)
                     {
                         Entry e;
-                        e.value = pieces[p].value;
-                        e.dots = pieces[p].dots;
+                        shape (e, pieces[p]);
                         if (opt.keepVelocities) e.velocity = g.velocity;
                         const bool tie = p + 1 < pieces.size() || b < g.e;
                         std::vector<int> seen;
@@ -307,7 +417,10 @@ Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& op
                     pos = std::max (pos, b);
                 }
                 // layer 1 fills its measures; the other layers only rest between their notes
+                // (and finish a triplet they are in the middle of)
                 if (pos < me && l == 0) rest (pos, me);
+                else if (pos < me && (pos - ms) % beat != 0 && isTriplet (ms + (pos - ms) / beat * beat))
+                    rest (pos, std::min (me, ms + ((pos - ms) / beat + 1) * beat));
             }
         }
     }

@@ -780,6 +780,40 @@ static void testMidiImport()
         CHECK (xml.find ("<octave>7</octave>") != std::string::npos); // C7 stays C7
     }
 
+    // triplet eighths, played a little loosely, become a 3:2 group; the next beat stays straight
+    {
+        const Tick third = PPQ / 3;
+        Score tr = scoreFromMidiNotes ({ { 0, third, 60, 80 }, { third + 12, third, 62, 80 }, { 2 * third - 9, third, 64, 80 },
+                                         { PPQ, PPQ / 2, 65, 80 }, { PPQ * 3 / 2, PPQ / 2, 67, 80 }, { PPQ * 2, PPQ * 2, 69, 80 } });
+        const auto& te = tr.staves[0].measures[0].layers[0];
+        CHECK (te.size() == 6);
+        CHECK (te[0].tuplet.active() && te[0].tupletStart && te[0].value == 4 && te[0].duration() == third);
+        CHECK (te[1].tuplet.active() && ! te[1].tupletStart && te[2].tuplet.active());
+        CHECK (! te[3].tuplet.active() && te[3].value == 4);
+        CHECK (tr.contentLength (0, 0, 0) == tr.measureCapacity (0));
+    }
+    // swing: long-short eighths read as triplet quarter + triplet eighth
+    {
+        std::vector<ImportNote> sw;
+        for (int b = 0; b < 4; ++b)
+        {
+            sw.push_back ({ b * PPQ, PPQ * 2 / 3 - 30, 72, 80 });
+            sw.push_back ({ b * PPQ + PPQ * 2 / 3 + 10, PPQ / 3 - 40, 74, 80 });
+        }
+        Score sc = scoreFromMidiNotes (sw);
+        const auto& se = sc.staves[0].measures[0].layers[0];
+        CHECK (se.size() == 8);
+        CHECK (se[0].tuplet.active() && se[0].tupletStart && se[0].value == 5 && se[1].value == 4 && ! se[1].tupletStart);
+        CHECK (sc.contentLength (0, 0, 0) == sc.measureCapacity (0));
+    }
+    // straight 16ths stay straight
+    {
+        std::vector<ImportNote> st16;
+        for (int i = 0; i < 8; ++i) st16.push_back ({ i * PPQ / 4 + (i % 2 ? 15 : -10), PPQ / 4, 60 + i, 80 });
+        Score s16 = scoreFromMidiNotes (st16);
+        for (const auto& e : s16.staves[0].measures[0].layers[0]) CHECK (! e.tuplet.active());
+    }
+
     // 6/8 groups in dotted quarters
     ImportOptions six;
     six.meters = { { 0, { 6, 8 } } };

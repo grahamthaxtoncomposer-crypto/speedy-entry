@@ -68,7 +68,8 @@ see `resources/fonts/OFL.txt`).
 - Takes the Bitwig track's colour (or your own pick); light and dark modes
 - Export MusicXML (.musicxml or compressed .mxl)
 - Drop MIDI files on the window: each track with notes becomes a new clip.
-  Notes snap to 16ths, notes let go early count as held to the next note,
+  Notes snap to 16ths, or to triplets where the playing is in thirds (swung
+  eighths read as triplet quarter + eighth); notes let go early count as held to the next note,
   long notes tie over bar lines, voices go into layers (highest in layer 1),
   a grand staff when the notes need both clefs, meter and key from the file,
   each note keeps its velocity. High notes get octave lines by themselves.
