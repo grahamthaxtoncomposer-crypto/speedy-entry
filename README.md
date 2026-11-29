@@ -67,6 +67,13 @@ see `resources/fonts/OFL.txt`).
   the tempo is not synced
 - Takes the Bitwig track's colour (or your own pick); light and dark modes
 - Export MusicXML (.musicxml or compressed .mxl)
+- Drop MIDI files on the window: each track with notes becomes a new clip.
+  Notes snap to 16ths, notes let go early count as held to the next note,
+  long notes tie over bar lines, voices go into layers (highest in layer 1),
+  a grand staff when the notes need both clefs, meter and key from the file,
+  each note keeps its velocity. High notes get octave lines by themselves.
+- Pick a slur, dynamic, staccato, tenuto or accent by clicking it: dotted lines
+  and handles show its notes; drag a handle to another note, Delete removes it
 - **Commands** button (Cmd+K) lists every command; the key map is a text file
   you can edit
 
