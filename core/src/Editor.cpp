@@ -1805,6 +1805,90 @@ bool Editor::setOctaveLine (int kind)
     return setOctaveLineOn (spans, kind);
 }
 
+bool Editor::removeMark (int kind, int staff, int layer, int m0, int i0, int m1, int i1)
+{
+    auto valid = [&] (int m, int i) {
+        return staff >= 0 && staff < (int) score.staves.size() && layer >= 0 && layer < kLayers && m >= 0 && m < score.numMeasures()
+               && i >= 0 && i < (int) score.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer].size();
+    };
+    if (! valid (m0, i0)) return false;
+    auto& e = score.staves[(size_t) staff].measures[(size_t) m0].layers[(size_t) layer][(size_t) i0];
+    checkpoint();
+    switch (kind)
+    {
+        case 1:
+            e.slurStart = false;
+            if (valid (m1, i1)) score.staves[(size_t) staff].measures[(size_t) m1].layers[(size_t) layer][(size_t) i1].slurEnd = false;
+            message = "Slur removed";
+            break;
+        case 2:
+            e.dynamic.reset();
+            resetVelocitiesFrom (staff, score.measureStart (m0) + score.onsetOf (staff, m0, layer, i0));
+            message = "Dynamic removed";
+            break;
+        case 3: e.staccato = false; message = "Staccato removed"; break;
+        case 4: e.tenuto = false; message = "Tenuto removed"; break;
+        case 5: e.accent = false; message = "Accent removed"; break;
+        default: undoStack.pop_back(); return false;
+    }
+    changed();
+    return true;
+}
+
+bool Editor::moveMark (int kind, int staff, int layer, int m0, int i0, int m1, int i1, int end, int toM, int toI)
+{
+    auto valid = [&] (int m, int i) {
+        return staff >= 0 && staff < (int) score.staves.size() && layer >= 0 && layer < kLayers && m >= 0 && m < score.numMeasures()
+               && i >= 0 && i < (int) score.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer].size();
+    };
+    if (! valid (m0, i0) || ! valid (toM, toI)) return false;
+    auto at = [&] (int m, int i) -> Entry& { return score.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer][(size_t) i]; };
+    auto& to = at (toM, toI);
+    if (to.rest || to.notes.empty())
+    {
+        message = "Marks attach to notes";
+        return false;
+    }
+    checkpoint();
+    if (kind == 1)
+    {
+        if (! valid (m1, i1)) { undoStack.pop_back(); return false; }
+        int am = m0, ai = i0, bm = m1, bi = i1;
+        if (end == 0) { am = toM; ai = toI; } else { bm = toM; bi = toI; }
+        if (refLess (bm, bi, am, ai)) { std::swap (am, bm); std::swap (ai, bi); }
+        if (am == bm && ai == bi) { undoStack.pop_back(); message = "A slur needs two notes"; return false; }
+        at (m0, i0).slurStart = false;
+        at (m1, i1).slurEnd = false;
+        at (am, ai).slurStart = true;
+        at (bm, bi).slurEnd = true;
+        message = "Slur moved";
+    }
+    else
+    {
+        auto& from = at (m0, i0);
+        switch (kind)
+        {
+            case 2:
+            {
+                const auto d = from.dynamic;
+                from.dynamic.reset();
+                to.dynamic = d;
+                const Tick a = score.measureStart (m0) + score.onsetOf (staff, m0, layer, i0);
+                const Tick b = score.measureStart (toM) + score.onsetOf (staff, toM, layer, toI);
+                resetVelocitiesFrom (staff, std::min (a, b));
+                message = "Dynamic moved";
+                break;
+            }
+            case 3: from.staccato = false; to.staccato = true; to.tenuto = false; message = "Staccato moved"; break;
+            case 4: from.tenuto = false; to.tenuto = true; to.staccato = false; message = "Tenuto moved"; break;
+            case 5: from.accent = false; to.accent = true; message = "Accent moved"; break;
+            default: undoStack.pop_back(); return false;
+        }
+    }
+    changed();
+    return true;
+}
+
 bool Editor::removeOctaveLine (int staff, int layer, const OctaveSpan& line)
 {
     if (staff < 0 || staff >= (int) score.staves.size() || layer < 0 || layer >= kLayers) return false;

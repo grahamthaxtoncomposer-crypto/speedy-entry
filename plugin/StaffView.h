@@ -167,22 +167,33 @@ private:
     // octave lines, worked out while laying out (notes are lent to the drawing at their written octave)
     std::vector<std::array<std::vector<staffpaper::OctaveSpan>, staffpaper::kLayers>> octSpans;
     std::vector<std::array<std::vector<std::vector<int>>, staffpaper::kLayers>> octShifts;
+    // a mark that can be picked: 0 octave line, 1 slur, 2 dynamic, 3 staccato, 4 tenuto, 5 accent
     struct LineHit
     {
+        int kind;
         int staff, layer;
         staffpaper::OctaveSpan span;
         juce::Rectangle<float> area; // content coordinates
         juce::Point<float> startNote, endNote, startLine, endLine;
+        bool twoEnds; // attached to a first and a last note (else to one note)
     };
     std::vector<LineHit> lineHits;
     struct PickedLine
     {
         bool active = false;
+        int kind = 0;
         int staff = 0, layer = 0;
         staffpaper::OctaveSpan span {};
     } picked;
     int draggedEnd = 0; // 0 the first note, 1 the last
     void drawOctaveLines (juce::Graphics&);
+    void drawPicked (juce::Graphics&);
+    bool isPicked (int kind, int s, int l, int m, int i) const
+    {
+        return picked.active && picked.kind == kind && picked.staff == s && picked.layer == l && picked.span.m0 == m && picked.span.i0 == i;
+    }
+    void addHit (int kind, int s, int l, int m0, int i0, int m1, int i1, juce::Rectangle<float> area, juce::Point<float> note0,
+                 juce::Point<float> note1, juce::Point<float> line0, juce::Point<float> line1, bool twoEnds);
     const LineHit* pickedHit() const;
     juce::Point<float> dragStart, dragNow;
     struct VelDrag { int staff, measure, layer, entry, from; };

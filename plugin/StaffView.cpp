@@ -664,6 +664,7 @@ void StaffView::paint (juce::Graphics& g)
         g.drawRoundedRectangle (juce::Rectangle<float> (mg.x, top, mg.width, bottom - top), space * 0.6f, 1.5f);
     }
     drawSelection (g);
+    lineHits.clear();
 
     const juce::Rectangle<float> visible (scrollX - space * 20, scrollY - space * 20, (float) getWidth() + space * 40, (float) getHeight() + space * 40);
     if (! geo.measures.empty())
@@ -703,6 +704,7 @@ void StaffView::paint (juce::Graphics& g)
     }
     drawTiesAndSlurs (g);
     drawOctaveLines (g);
+    drawPicked (g);
     drawCursor (g);
     drawPlayhead (g);
 
@@ -954,7 +956,16 @@ void StaffView::drawEntry (juce::Graphics& g, int s, int m, int l, int i)
         float y = mid (s) + space * 4.6f;
         if (! e.rest && ! e.notes.empty())
             y = std::max (y, yForPos (s, staffPosition (e.notes.front().pitch.dia, clef)) + space * 3.2f);
+        const bool sel = isPicked (2, s, l, m, i);
+        if (sel) g.setColour (theme.mark());
         glyph (g, Glyph::dynamics[(int) *e.dynamic], eg.x - space * 0.4f, y);
+        g.setColour (entryColour (s, m, l, i, e));
+        if (! e.rest && ! e.notes.empty())
+        {
+            const juce::Point<float> head (eg.x + hw * 0.5f, yForPos (s, staffPosition (e.notes.front().pitch.dia, clef)));
+            addHit (2, s, l, m, i, m, i, juce::Rectangle<float> (eg.x - space * 0.6f, y - space * 1.8f, space * 3.4f, space * 2.4f), head, head,
+                    { eg.x + space * 0.8f, y - space * 1.6f }, {}, false);
+        }
     }
 
     if (e.rest)
@@ -1057,13 +1068,19 @@ void StaffView::drawEntry (juce::Graphics& g, int s, int m, int l, int i)
         int pos = above ? endPos + 2 : endPos - 2;
         if (pos % 2 == 0) pos += above ? 1 : -1; // in a space
         const float cx = eg.x + hw * 0.5f - space * 0.5f;
-        auto place = [&] (juce::juce_wchar up, juce::juce_wchar down) {
-            glyph (g, above ? up : down, cx, yForPos (s, pos), sc);
+        const juce::Point<float> head (eg.x + hw * 0.5f, yForPos (s, endPos));
+        auto place = [&] (int kind, juce::juce_wchar up, juce::juce_wchar down) {
+            const float gy = yForPos (s, pos);
+            if (isPicked (kind, s, l, m, i)) g.setColour (theme.mark());
+            glyph (g, above ? up : down, cx, gy, sc);
+            g.setColour (entryColour (s, m, l, i, e));
+            const auto box = juce::Rectangle<float> (cx - space * 0.2f, gy - space * 0.9f, space * 1.4f, space * 1.8f);
+            addHit (kind, s, l, m, i, m, i, box, head, head, { box.getCentreX(), above ? box.getBottom() - space * 0.3f : box.getY() + space * 0.3f }, {}, false);
             pos += above ? 2 : -2;
         };
-        if (e.staccato) place (Glyph::staccatoAbove, Glyph::staccatoBelow);
-        if (e.tenuto) place (Glyph::tenutoAbove, Glyph::tenutoBelow);
-        if (e.accent) place (Glyph::accentAbove, Glyph::accentBelow);
+        if (e.staccato) place (3, Glyph::staccatoAbove, Glyph::staccatoBelow);
+        if (e.tenuto) place (4, Glyph::tenutoAbove, Glyph::tenutoBelow);
+        if (e.accent) place (5, Glyph::accentAbove, Glyph::accentBelow);
     }
 }
 
@@ -1224,8 +1241,17 @@ void StaffView::drawTiesAndSlurs (juce::Graphics& g)
                     const float yb = yForPos (s, staffPosition (nb.pitch.dia, clef)) + (above ? -space * 1.2f : space * 1.2f);
                     const float ya = yForPos (s, staffPosition (na.pitch.dia, ca)) + (above ? -space * 1.2f : space * 1.2f);
                     const float span = eg.x - ega.x;
-                    curve (ega.x + headWidth() * 0.5f, ya, eg.x + headWidth() * 0.5f, yb, above,
-                           juce::jlimit (space * 0.8f, space * 2.0f, span * 0.08f));
+                    const float bend = juce::jlimit (space * 0.8f, space * 2.0f, span * 0.08f);
+                    const float xa = ega.x + headWidth() * 0.5f, xb = eg.x + headWidth() * 0.5f;
+                    const bool sel = isPicked (1, s, l, a.m, a.i) && picked.span.m1 == refs[r].m && picked.span.i1 == refs[r].i;
+                    if (sel) g.setColour (theme.mark());
+                    curve (xa, ya, xb, yb, above, bend);
+                    const float yMid = (ya + yb) * 0.5f + (above ? -bend : bend);
+                    const juce::Point<float> headA (xa, yForPos (s, staffPosition (na.pitch.dia, ca)));
+                    const juce::Point<float> headB (xb, yForPos (s, staffPosition (nb.pitch.dia, clef)));
+                    addHit (1, s, l, a.m, a.i, refs[r].m, refs[r].i,
+                            juce::Rectangle<float> (xa, std::min ({ ya, yb, yMid }) - space * 0.5f, xb - xa, std::abs (std::max ({ ya, yb, yMid }) - std::min ({ ya, yb, yMid })) + space),
+                            headA, headB, { xa, ya }, { xb, yb }, true);
                     slurFrom = -1;
                 }
             }
@@ -1366,15 +1392,51 @@ const StaffView::LineHit* StaffView::pickedHit() const
 {
     if (! picked.active) return nullptr;
     for (const auto& h : lineHits)
-        if (h.staff == picked.staff && h.layer == picked.layer && h.span.m0 == picked.span.m0 && h.span.i0 == picked.span.i0
-            && h.span.m1 == picked.span.m1 && h.span.i1 == picked.span.i1)
+        if (h.kind == picked.kind && h.staff == picked.staff && h.layer == picked.layer && h.span.m0 == picked.span.m0
+            && h.span.i0 == picked.span.i0 && h.span.m1 == picked.span.m1 && h.span.i1 == picked.span.i1)
             return &h;
     return nullptr;
 }
 
+void StaffView::addHit (int kind, int s, int l, int m0, int i0, int m1, int i1, juce::Rectangle<float> area, juce::Point<float> note0,
+                        juce::Point<float> note1, juce::Point<float> line0, juce::Point<float> line1, bool twoEnds)
+{
+    if (isOther (s)) return; // other tracks' marks are only shown
+    lineHits.push_back ({ kind, s, l, OctaveSpan { 0, m0, i0, m1, i1, false }, area, note0, note1, line0, line1, twoEnds });
+}
+
+void StaffView::drawPicked (juce::Graphics& g)
+{
+    const auto* h = pickedHit();
+    if (! h) return;
+    // dotted lines from the mark to the note(s) it belongs to, with handles to drag them to other notes
+    g.setColour (theme.mark());
+    auto dotted = [&] (juce::Point<float> a, juce::Point<float> b) {
+        juce::Path p;
+        p.startNewSubPath (a);
+        p.lineTo (b);
+        juce::Path d;
+        const float dash[] = { 2.0f, 3.0f };
+        juce::PathStrokeType (1.2f).createDashedStroke (d, p, dash, 2);
+        g.fillPath (d);
+    };
+    juce::Point<float> endA = h->startNote, endB = h->endNote;
+    if (drag == Drag::LineEnd)
+        (draggedEnd == 0 ? endA : endB) = dragNow + juce::Point<float> (scrollX, scrollY);
+    dotted (h->startLine, endA);
+    if (h->twoEnds) dotted (h->endLine, endB);
+    for (int k = 0; k < (h->twoEnds ? 2 : 1); ++k)
+    {
+        const auto pt = k == 0 ? endA : endB;
+        g.setColour (theme.paper.withAlpha (0.6f));
+        g.fillEllipse (juce::Rectangle<float> (space * 1.3f, space * 1.3f).withCentre (pt));
+        g.setColour (theme.mark());
+        g.drawEllipse (juce::Rectangle<float> (space * 1.3f, space * 1.3f).withCentre (pt), 1.6f);
+    }
+}
+
 void StaffView::drawOctaveLines (juce::Graphics& g)
 {
-    lineHits.clear();
     const float hw = headWidth();
     const float lw = std::max (1.0f, space * 0.12f);
     for (int s = 0; s < (int) octSpans.size() && s < (int) score->staves.size(); ++s)
@@ -1409,8 +1471,7 @@ void StaffView::drawOctaveLines (juce::Graphics& g)
                 }
                 if (! any) continue;
                 const bool other = isOther (s);
-                const bool sel = ! other && picked.active && picked.staff == s && picked.layer == l && picked.span.m0 == sp.m0
-                                 && picked.span.i0 == sp.i0 && picked.span.m1 == sp.m1 && picked.span.i1 == sp.i1;
+                const bool sel = ! other && isPicked (0, s, l, sp.m0, sp.i0) && picked.span.m1 == sp.m1 && picked.span.i1 == sp.i1;
                 const auto col = sel ? theme.mark() : staffInk (s);
                 g.setColour (col);
                 static const char* labels[] = { "15mb", "8vb", "", "8va", "15ma" };
@@ -1429,8 +1490,8 @@ void StaffView::drawOctaveLines (juce::Graphics& g)
                 const float hook = above ? space * 1.1f : -space * 1.1f;
                 g.fillRect (juce::Rectangle<float> (x1 - lw, std::min (lineY, lineY + hook), lw, std::abs (hook)));
 
-                LineHit h { s, l, sp, juce::Rectangle<float> (x0 - 4, std::min (ty, lineY + hook) - 4, x1 - x0 + 8, std::abs (hook) + space * 1.7f + 8),
-                            first, last, { x0 + tw * 0.5f, lineY + (above ? space * 0.7f : -space * 0.7f) }, { x1, lineY + hook } };
+                LineHit h { 0, s, l, sp, juce::Rectangle<float> (x0 - 4, std::min (ty, lineY + hook) - 4, x1 - x0 + 8, std::abs (hook) + space * 1.7f + 8),
+                            first, last, { x0 + tw * 0.5f, lineY + (above ? space * 0.7f : -space * 0.7f) }, { x1, lineY + hook }, true };
                 if (! other) lineHits.push_back (h);
 
                 if (sel)
@@ -1658,7 +1719,8 @@ bool StaffView::keyPressed (const juce::KeyPress& kp)
         repaint();
         if (kp == juce::KeyPress::deleteKey || kp == juce::KeyPress::backspaceKey)
         {
-            editor->removeOctaveLine (p.staff, p.layer, p.span);
+            if (p.kind == 0) editor->removeOctaveLine (p.staff, p.layer, p.span);
+            else editor->removeMark (p.kind, p.staff, p.layer, p.span.m0, p.span.i0, p.span.m1, p.span.i1);
             spacingDirty = true;
             if (onScoreEdited) onScoreEdited();
             return true;
@@ -1819,7 +1881,7 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
 
     // octave lines: drag a picked line's end to another note, or pick a line
     if (const auto* h = pickedHit())
-        for (int end = 0; end < 2; ++end)
+        for (int end = 0; end < (h->twoEnds ? 2 : 1); ++end)
         {
             const auto pt = (end == 0 ? h->startNote : h->endNote) - juce::Point<float> (scrollX, scrollY);
             if (pt.getDistanceFrom (e.position) < std::max (9.0f, space * 0.9f))
@@ -1834,7 +1896,7 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
         for (const auto& h : lineHits)
             if (h.area.contains (c) && h.staff < (int) score->staves.size())
             {
-                picked = { true, h.staff, h.layer, h.span };
+                picked = { true, h.kind, h.staff, h.layer, h.span };
                 repaint();
                 return;
             }
@@ -1969,10 +2031,20 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
         {
             auto sp = picked.span;
             int m0 = sp.m0, i0 = sp.i0, m1 = sp.m1, i1 = sp.i1;
-            if (draggedEnd == 0) { m0 = bm; i0 = bi; }
-            else { m1 = bm; i1 = bi; }
-            if (m1 < m0 || (m1 == m0 && i1 < i0)) { std::swap (m0, m1); std::swap (i0, i1); }
-            if (editor->reshapeOctaveLine (picked.staff, picked.layer, sp, m0, i0, m1, i1))
+            if (picked.kind == 0 || picked.kind == 1)
+            {
+                if (draggedEnd == 0) { m0 = bm; i0 = bi; }
+                else { m1 = bm; i1 = bi; }
+                if (m1 < m0 || (m1 == m0 && i1 < i0)) { std::swap (m0, m1); std::swap (i0, i1); }
+            }
+            else
+            {
+                m0 = m1 = bm;
+                i0 = i1 = bi;
+            }
+            const bool ok = picked.kind == 0 ? editor->reshapeOctaveLine (picked.staff, picked.layer, sp, m0, i0, m1, i1)
+                                             : editor->moveMark (picked.kind, picked.staff, picked.layer, sp.m0, sp.i0, sp.m1, sp.i1, draggedEnd, bm, bi);
+            if (ok)
             {
                 picked.span = { sp.shift, m0, i0, m1, i1, true };
                 spacingDirty = true;

@@ -128,6 +128,10 @@ public:
     // or move its ends to other notes (the change is kept, the automatic lines leave it alone).
     bool removeOctaveLine (int staff, int layer, const OctaveSpan& line);
     bool reshapeOctaveLine (int staff, int layer, const OctaveSpan& line, int m0, int i0, int m1, int i1);
+    // Other marks picked on the staff (kind 1 slur, 2 dynamic, 3 staccato, 4 tenuto, 5 accent),
+    // on note (m0, i0) (a slur runs to (m1, i1)): take it off, or move it (a slur's end) to another note.
+    bool removeMark (int kind, int staff, int layer, int m0, int i0, int m1, int i1);
+    bool moveMark (int kind, int staff, int layer, int m0, int i0, int m1, int i1, int end, int toM, int toI);
 
     // What happens when a note or rest doesn't fit in the rest of the measure.
     enum class Overflow
