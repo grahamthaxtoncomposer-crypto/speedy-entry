@@ -49,6 +49,7 @@ public:
         juce::String label;
         std::vector<staffpaper::Staff> staves;
         int64_t rank = 0; // lower is higher up
+        juce::Colour colour;  // that track's colour, so its staves are told apart
     };
     void setOthers (std::vector<OtherStaves> others, uint64_t ownKey, const juce::String& ownLabel, int64_t ownRank);
     // A click on another track's staff (to edit it here).
@@ -59,10 +60,12 @@ public:
     struct Theme
     {
         juce::Colour paper, ink, hidden, panel, line, muted, accent, playhead;
+        juce::Colour select; // selected notes and picked marks; transparent = the accent
         static Theme light (juce::Colour accent);
         static Theme dark (juce::Colour accent);
         // The accent as a mark on the paper (dark enough to read on light paper).
         juce::Colour mark() const;
+        juce::Colour selection() const; // `select` made readable on the paper, else mark()
     };
     void setTheme (const Theme& t);
     const Theme& getTheme() const { return theme; }
@@ -117,6 +120,7 @@ private:
     float ownTop() const;
     float ownBottom() const;
     juce::Colour staffInk (int s) const;
+    juce::Colour otherInk (int s) const; // another track's colour, readable on the paper
     void drawLabels (juce::Graphics&);
     void computeLayoutInner();
     const staffpaper::KeyMap* keyMap = nullptr;
@@ -229,7 +233,7 @@ private:
     void drawPlayhead (juce::Graphics&);
     void drawLane (juce::Graphics&);
     void glyph (juce::Graphics&, juce::juce_wchar, float x, float y, float scale = 1.0f);
-    juce::Colour entryColour (int staff, int m, int layer, int i, const staffpaper::Entry& e) const;
+    juce::Colour entryColour (int staff, int m, int layer, int i, const staffpaper::Entry& e, bool forMarks = false) const;
 
     float clefWidth() const { return space * 3.6f; }
 

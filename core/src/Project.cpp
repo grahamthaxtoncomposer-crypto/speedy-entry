@@ -327,10 +327,11 @@ bool scoreFromText (const std::string& text, Score& out, std::string* error)
 std::string Project::toText() const
 {
     Writer w;
-    w.tok ("staffpaper-project").num (2).nl();
+    w.tok ("staffpaper-project").num (3).nl();
     w.tok ("settings").num (selectedClip).num (songClip).num ((int) quantize).num (followHostTempo)
         .num (followHostMeter).real (offsetBars).num (midiThru).nl();
     w.tok ("settings2").num (audition).num (useTrackColour).num (manualColour).nl();
+    w.tok ("settings3").num (selectColour).nl();
     w.tok ("clips").num ((long long) clips.size()).nl();
     for (const auto& c : clips)
     {
@@ -346,7 +347,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     Project p;
     r.expect ("staffpaper-project");
     const auto pv = r.num();
-    if (pv < 1 || pv > 2) r.fail ("unsupported project version");
+    if (pv < 1 || pv > 3) r.fail ("unsupported project version");
     r.expect ("settings");
     p.selectedClip = (int) r.num();
     p.songClip = (int) r.num();
@@ -361,6 +362,11 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
         p.audition = r.num() != 0;
         p.useTrackColour = r.num() != 0;
         p.manualColour = (uint32_t) r.num();
+    }
+    if (pv >= 3)
+    {
+        r.expect ("settings3");
+        p.selectColour = (uint32_t) r.num();
     }
     r.expect ("clips");
     const auto nc = r.num();

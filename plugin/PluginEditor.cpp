@@ -822,7 +822,11 @@ void StaffPaperEditor::applyTheme()
     const auto accent = accentColour();
     shownTrackColour = proc.trackColour.load();
     look.setPalette (dark ? HouseLook::Palette::dark (accent) : HouseLook::Palette::light (accent));
-    staff.setTheme (dark ? StaffView::Theme::dark (accent) : StaffView::Theme::light (accent));
+    {
+        auto th = dark ? StaffView::Theme::dark (accent) : StaffView::Theme::light (accent);
+        th.select = proc.project.selectColour != 0 ? juce::Colour (proc.project.selectColour) : juce::Colours::transparentBlack;
+        staff.setTheme (th);
+    }
     const auto& p = look.palette();
     layerCaption.setColour (juce::Label::textColourId, p.muted);
     clips.setTheme ({ p.panel.darker (dark ? 0.12f : 0.03f), p.soft, p.ink, p.muted, p.line, accent, juce::Colour (0xff3ddc97) });
@@ -1183,15 +1187,32 @@ void StaffPaperEditor::showColourMenu()
         m.addColouredItem (10 + (int) i, juce::String (juce::CharPointer_UTF8 (picks[i].first)), juce::Colour (picks[i].second), true,
                            ! proc.project.useTrackColour && proc.project.manualColour == picks[i].second);
     m.addItem (2, "Other colour...");
+    m.addSeparator();
+    {
+        // what selected notes, picked marks and the notes they belong to are drawn in
+        juce::PopupMenu selMenu;
+        selMenu.addItem (3, "Same as this track's colour", true, proc.project.selectColour == 0);
+        selMenu.addSeparator();
+        for (size_t i = 0; i < std::size (picks); ++i)
+            selMenu.addColouredItem (100 + (int) i, juce::String (juce::CharPointer_UTF8 (picks[i].first)), juce::Colour (picks[i].second), true,
+                                     proc.project.selectColour == picks[i].second);
+        selMenu.addItem (4, "Other colour...");
+        m.addSubMenu ("Selection colour", selMenu);
+    }
+    m.addSectionHeader ("Other tracks' staves show in their own colours");
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&colourButton).withParentComponent (this), [safe] (int r) {
         if (! safe || r <= 0) return;
         auto& prj = safe->proc.project;
         if (r == 1) prj.useTrackColour = ! prj.useTrackColour;
-        else if (r == 2)
+        else if (r == 3) prj.selectColour = 0;
+        else if (r >= 100) prj.selectColour = picks[(size_t) (r - 100)].second;
+        else if (r == 2 || r == 4)
         {
+            const bool forSelection = r == 4;
             auto* sel = new juce::ColourSelector (juce::ColourSelector::showColourspace | juce::ColourSelector::showColourAtTop);
-            sel->setCurrentColour (juce::Colour (prj.manualColour));
+            sel->setCurrentColour (juce::Colour (forSelection ? (prj.selectColour != 0 ? prj.selectColour : safe->accentColour().getARGB()) : prj.manualColour));
+            sel->getProperties().set ("forSelection", forSelection);
             sel->setSize (280, 260);
             struct Listener : juce::ChangeListener
             {
@@ -1200,8 +1221,14 @@ void StaffPaperEditor::showColourMenu()
                 {
                     if (! ed) return;
                     auto* cs = dynamic_cast<juce::ColourSelector*> (b);
-                    ed->proc.project.manualColour = cs->getCurrentColour().withAlpha (1.0f).getARGB();
-                    ed->proc.project.useTrackColour = false;
+                    const auto c = cs->getCurrentColour().withAlpha (1.0f).getARGB();
+                    if ((bool) cs->getProperties()["forSelection"])
+                        ed->proc.project.selectColour = c;
+                    else
+                    {
+                        ed->proc.project.manualColour = c;
+                        ed->proc.project.useTrackColour = false;
+                    }
                     ed->applyTheme();
                     ed->edited();
                 }
@@ -1619,11 +1646,12 @@ void StaffPaperEditor::refreshOthers (bool force)
         const Project* prj;
         int clip;
         juce::int64 version;
+        uint32_t colour = 0;
     };
     std::vector<Source> sources;
     if (remote.active && ! proc.project.clips.empty())
         sources.push_back ({ proc.scoreUid, ownLabel(), proc.scoreRank, &proc.project, proc.project.selectedClip,
-                             juce::String (scoreToText (proc.project.current().score)).hashCode64() });
+                             juce::String (scoreToText (proc.project.current().score)).hashCode64(), accentColour().getARGB() });
     for (const auto& p : peerList)
     {
         if (remote.active && p.uid == remote.uid) continue;
@@ -1631,14 +1659,38 @@ void StaffPaperEditor::refreshOthers (bool force)
         const auto it = peerProjects.find (p.uid);
         if (it == peerProjects.end() || ! it->second.ok || it->second.project.clips.empty()) continue;
         sources.push_back ({ p.uid, p.status.trackName, p.rank, &it->second.project, shownClipOf (it->second.project, p.status),
-                             (juce::int64) it->second.gen });
+                             (juce::int64) it->second.gen, p.status.colour });
+    }
+
+    // every track gets its own colour: its own when it has one that isn't taken, else the next free one here
+    {
+        static const uint32_t spare[] = { 0xff5fb3f2, 0xfff2994a, 0xffe46fd0, 0xff3fc7b4, 0xffe8d04a, 0xffef5f5f, 0xff9b7cf0, 0xff8bd35a };
+        auto close = [] (juce::Colour a, juce::Colour b) {
+            const int dr = a.getRed() - b.getRed(), dg = a.getGreen() - b.getGreen(), db = a.getBlue() - b.getBlue();
+            return dr * dr + dg * dg + db * db < 70 * 70;
+        };
+        std::vector<juce::Colour> used { accentColour() };
+        std::vector<size_t> byRank (sources.size());
+        for (size_t k = 0; k < byRank.size(); ++k) byRank[k] = k;
+        std::stable_sort (byRank.begin(), byRank.end(), [&] (size_t a, size_t b) { return sources[a].rank < sources[b].rank; });
+        for (size_t k : byRank)
+        {
+            auto taken = [&] (juce::Colour c) { for (auto u : used) if (close (u, c)) return true; return false; };
+            juce::Colour c (sources[k].colour);
+            if (sources[k].colour == 0 || taken (c.withAlpha (1.0f)))
+                for (auto sp : spare)
+                    if (! taken (juce::Colour (sp))) { c = juce::Colour (sp); break; }
+            c = c.withAlpha (1.0f);
+            used.push_back (c);
+            sources[k].colour = c.getARGB();
+        }
     }
 
     juce::String sig;
     sig << target.numMeasures() << "|" << (juce::int64) editorUid << "|" << targetClip << "|" << (juce::int64) targetRank << "|"
         << ownLabel() << "|" << (targetIsSong ? 1 : 0) << "|" << targetOffset;
     for (const auto& src : sources)
-        sig << ";" << (juce::int64) src.key << "," << src.label << "," << (juce::int64) src.rank << "," << src.clip << "," << src.version;
+        sig << ";" << (juce::int64) src.key << "," << src.label << "," << (juce::int64) src.rank << "," << src.clip << "," << src.version << "," << (juce::int64) src.colour;
     if (! force && sig == othersSignature) return;
     othersSignature = sig;
 
@@ -1653,6 +1705,7 @@ void StaffPaperEditor::refreshOthers (bool force)
         o.key = src.key;
         o.label = src.label.isNotEmpty() ? src.label : juce::String ("Track");
         o.rank = src.rank;
+        o.colour = juce::Colour (src.colour);
         for (int s = 0; s < (int) sc.staves.size(); ++s)
         {
             Staff st;

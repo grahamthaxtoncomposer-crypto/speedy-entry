@@ -110,6 +110,20 @@ StaffView::Theme StaffView::Theme::dark (juce::Colour accent)
              juce::Colour (0xff41443d), juce::Colour (0xffa4a69c), accent, juce::Colour (0xff6d8cf0) };
 }
 
+static juce::Colour readableOn (juce::Colour c, juce::Colour paper)
+{
+    if (paper.getPerceivedBrightness() > 0.5f)
+        for (int i = 0; i < 6 && c.getPerceivedBrightness() > 0.55f; ++i) c = c.darker (0.35f);
+    else
+        for (int i = 0; i < 6 && c.getPerceivedBrightness() < 0.45f; ++i) c = c.brighter (0.35f);
+    return c;
+}
+
+juce::Colour StaffView::Theme::selection() const
+{
+    return select.getAlpha() == 0 ? mark() : readableOn (select.withAlpha (1.0f), paper);
+}
+
 juce::Colour StaffView::Theme::mark() const
 {
     // a light accent (like lime) would vanish on light paper: darken it until it reads
@@ -243,9 +257,16 @@ float StaffView::ownBottom() const
     return y > -1e8f ? y : 0.0f;
 }
 
+juce::Colour StaffView::otherInk (int s) const
+{
+    const int g = s >= 0 && s < (int) groupOf.size() ? groupOf[(size_t) s] : -1;
+    if (g < 0 || g >= (int) others.size() || others[(size_t) g].colour.getAlpha() == 0) return theme.ink.withAlpha (0.45f);
+    return readableOn (others[(size_t) g].colour.withAlpha (1.0f), theme.paper).withAlpha (0.8f);
+}
+
 juce::Colour StaffView::staffInk (int s) const
 {
-    return isOther (s) ? theme.ink.withAlpha (0.45f) : theme.ink;
+    return isOther (s) ? otherInk (s) : theme.ink;
 }
 
 int StaffView::otherAt (juce::Point<float> p) const
@@ -718,7 +739,10 @@ void StaffView::paint (juce::Graphics& g)
             // the brace glyph is one staff tall: stretch it vertically to span the staves
             const float k = (bb - bt) / (space * 4.0f);
             const float bx = x0 - space * 1.3f;
-            g.setColour (grp < 0 ? theme.ink : theme.ink.withAlpha (0.45f));
+            int braceStaff = -1;
+            for (int s = 0; s < (int) groupOf.size() && braceStaff < 0; ++s)
+                if (groupOf[(size_t) s] == grp) braceStaff = s;
+            g.setColour (grp < 0 ? theme.ink : otherInk (braceStaff));
             g.saveState();
             g.addTransform (juce::AffineTransform::scale (0.6f + 0.4f * k, k, bx + space, bb));
             glyph (g, Glyph::brace, bx, bb);
@@ -741,7 +765,7 @@ void StaffView::paint (juce::Graphics& g)
     if (drag == Drag::Select)
     {
         const auto r = juce::Rectangle<float> (dragStart, dragNow).translated (scrollX, scrollY);
-        g.setColour (theme.mark().withAlpha (0.12f));
+        g.setColour (theme.selection().withAlpha (0.12f));
         g.fillRect (r);
         g.setColour (theme.mark().withAlpha (0.7f));
         g.drawRect (r, 1.0f);
@@ -947,13 +971,17 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
     drawBarline (g, m, mg.x + mg.width);
 }
 
-juce::Colour StaffView::entryColour (int s, int m, int l, int i, const Entry& e) const
+juce::Colour StaffView::entryColour (int s, int m, int l, int i, const Entry& e, bool forMarks) const
 {
-    if (isOther (s)) return e.hidden ? theme.hidden.withAlpha (0.4f) : theme.ink.withAlpha (0.45f);
+    if (isOther (s)) return e.hidden ? theme.hidden.withAlpha (0.4f) : otherInk (s);
+    // the note(s) a picked mark belongs to take the selection colour
+    if (! forMarks && picked.active && picked.staff == s && picked.layer == l
+        && ((m == picked.span.m0 && i == picked.span.i0) || (m == picked.span.m1 && i == picked.span.i1)))
+        return theme.selection();
     if (editor && editor->selection().active)
     {
         const Tick t = score->measureStart (m) + score->onsetOf (s, m, l, i);
-        if (editor->selection().contains (s, t)) return theme.mark();
+        if (editor->selection().contains (s, t)) return theme.selection();
     }
     if (e.hidden) return theme.hidden;
     if (layerDimmed (l)) return theme.ink.withAlpha (0.42f);
@@ -969,7 +997,10 @@ void StaffView::drawEntry (juce::Graphics& g, int s, int m, int l, int i)
     const float sc = e.grace ? 0.65f : 1.0f;
     const float hw = headWidth() * sc;
     const int rule = layerStemRule (sm, l);
-    g.setColour (entryColour (s, m, l, i, e));
+    // the notes take the selection colour when a picked mark belongs to them; the marks themselves don't
+    const auto noteCol = entryColour (s, m, l, i, e);
+    const auto markCol = entryColour (s, m, l, i, e, true);
+    g.setColour (markCol);
 
     if (e.clefBefore)
     {
@@ -987,9 +1018,9 @@ void StaffView::drawEntry (juce::Graphics& g, int s, int m, int l, int i)
         if (! e.rest && ! e.notes.empty())
             y = std::max (y, yForPos (s, staffPosition (e.notes.front().pitch.dia, clef)) + space * 3.2f);
         const bool sel = isPicked (2, s, l, m, i);
-        if (sel) g.setColour (theme.mark());
+        if (sel) g.setColour (theme.selection());
         glyph (g, Glyph::dynamics[(int) *e.dynamic], eg.x - space * 0.4f, y);
-        g.setColour (entryColour (s, m, l, i, e));
+        g.setColour (markCol);
         if (! e.rest && ! e.notes.empty())
         {
             const juce::Point<float> head (eg.x + hw * 0.5f, yForPos (s, staffPosition (e.notes.front().pitch.dia, clef)));
@@ -997,6 +1028,7 @@ void StaffView::drawEntry (juce::Graphics& g, int s, int m, int l, int i)
                     { eg.x + space * 0.8f, y - space * 1.6f }, {}, false);
         }
     }
+    g.setColour (noteCol);
 
     if (e.rest)
     {
@@ -1101,9 +1133,9 @@ void StaffView::drawEntry (juce::Graphics& g, int s, int m, int l, int i)
         const juce::Point<float> head (eg.x + hw * 0.5f, yForPos (s, endPos));
         auto place = [&] (int kind, juce::juce_wchar up, juce::juce_wchar down) {
             const float gy = yForPos (s, pos);
-            if (isPicked (kind, s, l, m, i)) g.setColour (theme.mark());
+            g.setColour (isPicked (kind, s, l, m, i) ? theme.selection() : markCol);
             glyph (g, above ? up : down, cx, gy, sc);
-            g.setColour (entryColour (s, m, l, i, e));
+            g.setColour (noteCol);
             const auto box = juce::Rectangle<float> (cx - space * 0.2f, gy - space * 0.9f, space * 1.4f, space * 1.8f);
             addHit (kind, s, l, m, i, m, i, box, head, head, { box.getCentreX(), above ? box.getBottom() - space * 0.3f : box.getY() + space * 0.3f }, {}, false);
             pos += above ? 2 : -2;
@@ -1238,7 +1270,7 @@ void StaffView::drawTiesAndSlurs (juce::Graphics& g)
                 const auto& e = entryAt (refs[r]);
                 const auto& eg = geomAt (refs[r]);
                 const Clef clef = score->clefAtEntry (s, refs[r].m, refs[r].i, l);
-                g.setColour (entryColour (s, refs[r].m, l, refs[r].i, e));
+                g.setColour (entryColour (s, refs[r].m, l, refs[r].i, e, true));
 
                 // ties to the next entry with the same pitch
                 if (! e.rest && r + 1 < refs.size())
@@ -1274,7 +1306,7 @@ void StaffView::drawTiesAndSlurs (juce::Graphics& g)
                     const float bend = juce::jlimit (space * 0.8f, space * 2.0f, span * 0.08f);
                     const float xa = ega.x + headWidth() * 0.5f, xb = eg.x + headWidth() * 0.5f;
                     const bool sel = isPicked (1, s, l, a.m, a.i) && picked.span.m1 == refs[r].m && picked.span.i1 == refs[r].i;
-                    if (sel) g.setColour (theme.mark());
+                    if (sel) g.setColour (theme.selection());
                     curve (xa, ya, xb, yb, above, bend);
                     const float yMid = (ya + yb) * 0.5f + (above ? -bend : bend);
                     const juce::Point<float> headA (xa, yForPos (s, staffPosition (na.pitch.dia, ca)));
@@ -1344,7 +1376,7 @@ void StaffView::drawSelection (juce::Graphics& g)
         const auto& mg = geo.measures[(size_t) m];
         const float xa = sel.start <= ms ? mg.x : xForTick (m, sel.start - ms) - space * 0.5f;
         const float xb = sel.end >= ms + cap ? mg.x + mg.width : xForTick (m, sel.end - ms) - space * 0.5f;
-        g.setColour (theme.mark().withAlpha (0.13f));
+        g.setColour (theme.selection().withAlpha (0.13f));
         g.fillRect (juce::Rectangle<float> (xa, top, xb - xa, bottom - top));
     }
 }
@@ -1453,7 +1485,8 @@ void StaffView::drawPicked (juce::Graphics& g)
     const auto* h = pickedHit();
     if (! h) return;
     // dotted lines from the mark to the note(s) it belongs to, with handles to drag them to other notes
-    g.setColour (theme.mark());
+    const auto col = theme.selection();
+    g.setColour (col);
     auto dotted = [&] (juce::Point<float> a, juce::Point<float> b) {
         juce::Path p;
         p.startNewSubPath (a);
@@ -1471,10 +1504,9 @@ void StaffView::drawPicked (juce::Graphics& g)
     for (int k = 0; k < (h->twoEnds ? 2 : 1); ++k)
     {
         const auto pt = k == 0 ? endA : endB;
-        g.setColour (theme.paper.withAlpha (0.6f));
-        g.fillEllipse (juce::Rectangle<float> (space * 1.3f, space * 1.3f).withCentre (pt));
-        g.setColour (theme.mark());
-        g.drawEllipse (juce::Rectangle<float> (space * 1.3f, space * 1.3f).withCentre (pt), 1.6f);
+        // a ring round the (coloured) note: grab it to move this end
+        g.setColour (col);
+        g.drawEllipse (juce::Rectangle<float> (space * 1.7f, space * 1.7f).withCentre (pt), 1.4f);
     }
 }
 
@@ -1522,7 +1554,7 @@ void StaffView::drawOctaveLines (juce::Graphics& g)
                 if (! any) continue;
                 const bool other = isOther (s);
                 const bool sel = ! other && isPicked (0, s, l, sp.m0, sp.i0) && picked.span.m1 == sp.m1 && picked.span.i1 == sp.i1;
-                const auto col = sel ? theme.mark() : staffInk (s);
+                const auto col = sel ? theme.selection() : staffInk (s);
                 g.setColour (col);
                 static const char* labels[] = { "15mb", "8vb", "", "8va", "15ma" };
                 const juce::String text (labels[juce::jlimit (0, 4, sp.shift + 2)]);
@@ -1594,9 +1626,13 @@ void StaffView::drawLabels (juce::Graphics& g)
         }
         const bool ours = grp < 0;
         const auto& text = ours ? ownLabel : others[(size_t) grp].label;
-        g.setColour (ours ? theme.mark().withAlpha (0.16f) : theme.line.withAlpha (0.35f));
+        int firstStaff = -1;
+        for (int s = 0; s < (int) groupOf.size() && firstStaff < 0; ++s)
+            if (groupOf[(size_t) s] == grp) firstStaff = s;
+        const auto tone = ours ? theme.mark() : otherInk (firstStaff).withAlpha (1.0f);
+        g.setColour (tone.withAlpha (0.16f));
         g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (ours ? theme.mark() : theme.ink.withAlpha (0.7f));
+        g.setColour (tone);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
         g.drawFittedText (text, r.reduced (6, 0).toNearestInt(), juce::Justification::centredRight, 1, 0.8f);
         labelHits.push_back ({ ours ? ownKey : others[(size_t) grp].key, r });

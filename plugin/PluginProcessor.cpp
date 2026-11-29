@@ -40,7 +40,8 @@ void StaffPaperProcessor::timerCallback()
 
     ClipBus::Status st;
     st.trackName = trackName.isNotEmpty() ? trackName : juce::String ("Track");
-    st.colour = trackColour.load();
+    const auto track = trackColour.load();
+    st.colour = (project.useTrackColour && track != 0) ? track : project.manualColour;
     const double tick = playheadTick.load();
     st.playClip = tick >= 0 ? playheadClip.load() : -1;
     st.playTick = tick;
