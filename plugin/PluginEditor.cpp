@@ -3,6 +3,7 @@
 #include "Glyphs.h"
 
 #include "staffpaper/Layout.h"
+#include "staffpaper/MidiImport.h"
 #include "staffpaper/MusicXml.h"
 
 #include <set>
@@ -665,6 +666,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     staff.setKeyMap (&proc.keyMap);
     staff.onKey = [this] (const juce::String& k, const juce::String& c) {
         lastKey = k;
+        notice.clear();
         lastCommand = c;
         refreshToolbar();
         repaint (getLocalBounds().removeFromBottom (24));
@@ -1286,6 +1288,7 @@ void StaffPaperEditor::paint (juce::Graphics& g)
         status << "Key: " << lastKey << "  " << (lastCommand.isNotEmpty() ? juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + lastCommand : juce::String ("(not a command, passed to Bitwig)"));
     if (editor && ! editor->lastMessage().empty()) status << "    " << juce::String (editor->lastMessage());
     if (editor && editor->midiEntry) status << "    MIDI entry on";
+    if (notice.isNotEmpty()) status = notice;
     g.drawText (status, bar.reduced (10, 0), juce::Justification::centredLeft);
     juce::String right;
     if (proc.trackName.isNotEmpty()) right << proc.trackName << "    ";
@@ -1893,4 +1896,138 @@ void StaffPaperEditor::startMidiDrag (int clipIndex)
     if (clipIndex < 0 || clipIndex >= (int) proc.project.clips.size()) return;
     const auto f = writeMidiFile (clipIndex);
     juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+}
+
+// ---------------------------------------------------------------- MIDI files in
+
+static bool isMidiFileName (const juce::String& path)
+{
+    return path.endsWithIgnoreCase (".mid") || path.endsWithIgnoreCase (".midi") || path.endsWithIgnoreCase (".smf");
+}
+
+bool StaffPaperEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (isMidiFileName (f)) return true;
+    return false;
+}
+
+void StaffPaperEditor::fileDragEnter (const juce::StringArray&, int, int)
+{
+    dropHover = true;
+    repaint();
+}
+
+void StaffPaperEditor::fileDragExit (const juce::StringArray&)
+{
+    dropHover = false;
+    repaint();
+}
+
+void StaffPaperEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (! dropHover) return;
+    const auto& p = look.palette();
+    auto r = getLocalBounds().toFloat().reduced (6.0f);
+    g.setColour (p.page.withAlpha (0.72f));
+    g.fillRoundedRectangle (r, 10.0f);
+    g.setColour (p.accentMark());
+    g.drawRoundedRectangle (r, 10.0f, 2.0f);
+    g.setFont (HouseLook::uiFont (20.0f, true));
+    g.drawText ("Drop MIDI to add it as new clips", r, juce::Justification::centred);
+}
+
+int StaffPaperEditor::importMidiFile (const juce::File& file)
+{
+    juce::FileInputStream in (file);
+    juce::MidiFile mf;
+    if (! in.openedOk() || ! mf.readFrom (in, true)) return 0;
+
+    const int tf = mf.getTimeFormat();
+    double toPpq = 1.0;
+    if (tf > 0)
+        toPpq = (double) PPQ / tf;
+    else
+    {
+        // timecode files: seconds at 120 BPM
+        mf.convertTimestampTicksToSeconds();
+        toPpq = 2.0 * (double) PPQ;
+    }
+    auto ticks = [toPpq] (double t) { return (Tick) std::llround (t * toPpq); };
+
+    ImportOptions opt;
+    bool haveKey = false;
+    struct TrackNotes { juce::String name; std::vector<ImportNote> notes; int channel = 0; };
+    std::vector<TrackNotes> tracks;
+    for (int t = 0; t < mf.getNumTracks(); ++t)
+    {
+        auto seq = *mf.getTrack (t);
+        seq.updateMatchedPairs();
+        TrackNotes tn;
+        for (int i = 0; i < seq.getNumEvents(); ++i)
+        {
+            const auto* ev = seq.getEventPointer (i);
+            const auto& m = ev->message;
+            if (m.isTrackNameEvent() && tn.name.isEmpty())
+                tn.name = m.getTextFromTextMetaEvent().trim();
+            else if (m.isTimeSignatureMetaEvent())
+            {
+                int num = 4, den = 4;
+                m.getTimeSignatureInfo (num, den);
+                if (num > 0 && den > 0) opt.meters.push_back ({ ticks (m.getTimeStamp()), { num, den } });
+            }
+            else if (m.isKeySignatureMetaEvent() && ! haveKey)
+            {
+                opt.keyFifths = juce::jlimit (-7, 7, m.getKeySignatureNumberOfSharpsOrFlats());
+                haveKey = true;
+            }
+            else if (m.isNoteOn())
+            {
+                const double on = m.getTimeStamp();
+                const double off = ev->noteOffObject ? ev->noteOffObject->message.getTimeStamp() : on + (tf > 0 ? tf : 0.5);
+                tn.notes.push_back ({ ticks (on), std::max<Tick> (1, ticks (off) - ticks (on)), m.getNoteNumber(), m.getVelocity() });
+                if (tn.channel == 0) tn.channel = m.getChannel();
+            }
+        }
+        if (! tn.notes.empty()) tracks.push_back (std::move (tn));
+    }
+    if (tracks.empty()) return 0;
+
+    auto& prj = proc.project;
+    const auto& like = prj.clips.empty() ? Score {} : prj.current().score;
+    const int first = (int) prj.clips.size();
+    for (auto& tn : tracks)
+    {
+        Clip c;
+        c.name = (tracks.size() > 1 && tn.name.isNotEmpty() ? tn.name : file.getFileNameWithoutExtension()).toStdString();
+        c.score = scoreFromMidiNotes (std::move (tn.notes), opt);
+        c.score.playback = like.playback;
+        for (auto& st : c.score.staves)
+            st.midiChannel = like.staves.empty() ? 1 : like.staves.front().midiChannel;
+        prj.clips.push_back (std::move (c));
+    }
+    selectClip (first);
+    proc.projectChanged();
+    clips.repaint();
+    return (int) tracks.size();
+}
+
+void StaffPaperEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    dropHover = false;
+    int added = 0, failed = 0;
+    for (const auto& path : files)
+        if (isMidiFileName (path))
+        {
+            const int n = importMidiFile (juce::File (path));
+            added += n;
+            if (n == 0) ++failed;
+        }
+    lastKey.clear();
+    lastCommand.clear();
+    notice.clear();
+    if (added > 0) notice << "Added " << added << (added == 1 ? " clip" : " clips") << " from MIDI";
+    if (failed > 0) notice << (notice.isEmpty() ? "" : "    ") << "Couldn't read " << failed << (failed == 1 ? " file" : " files") << " (no notes?)";
+    edited();
+    repaint();
 }

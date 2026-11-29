@@ -2,6 +2,7 @@
 #include "staffpaper/Editor.h"
 #include "staffpaper/KeyMap.h"
 #include "staffpaper/Layout.h"
+#include "staffpaper/MidiImport.h"
 #include "staffpaper/MusicXml.h"
 #include "staffpaper/Playback.h"
 #include "staffpaper/Project.h"
@@ -698,6 +699,87 @@ static void testDynamicsSetStartingVelocity()
     CHECK (! es[1].dynamic);
 }
 
+
+static void testMidiImport()
+{
+    // a played melody: slightly early and late notes snap to 16ths, bar lines get ties
+    std::vector<ImportNote> in {
+        { 0, 950, 60, 90 },              // C4 quarter
+        { PPQ + 10, PPQ / 2 - 20, 62, 70 }, // D4 eighth, a little late
+        { PPQ * 3 / 2 - 15, PPQ / 2, 64, 70 },
+        { PPQ * 3, PPQ * 2, 67, 100 },   // G4 over the bar line: tied
+    };
+    Score s = scoreFromMidiNotes (in);
+    CHECK (s.staves.size() == 1);
+    CHECK (s.numMeasures() == 2);
+    const auto& m0 = s.staves[0].measures[0].layers[0];
+    CHECK (m0.size() == 5); // C, D, E, rest, G (tied)
+    CHECK (m0[0].value == 5 && m0[0].notes[0].pitch.midi() == 60 && m0[0].velocity == 90);
+    CHECK (m0[1].value == 4 && m0[1].notes[0].pitch.midi() == 62);
+    CHECK (m0[3].rest && m0[3].value == 5);
+    CHECK (m0[4].notes[0].pitch.midi() == 67 && m0[4].notes[0].tieToNext);
+    const auto& m1 = s.staves[0].measures[1].layers[0];
+    CHECK (! m1.empty() && m1[0].value == 5 && ! m1[0].notes[0].tieToNext);
+    CHECK (s.contentLength (0, 0, 0) == s.measureCapacity (0));
+    CHECK (s.contentLength (0, 1, 0) == s.measureCapacity (1));
+
+    // and it plays back as it was played (quantized)
+    const auto seq = buildSequence (s);
+    int gNotes = 0;
+    for (const auto& e : seq.events) if (e.note == 67) ++gNotes;
+    CHECK (gNotes == 1); // the tie joins the two halves
+
+    // chords, a second voice, a grand staff, a meter from the file
+    std::vector<ImportNote> piano {
+        { 0, PPQ * 3, 48, 60 }, { 0, PPQ * 3, 55, 60 },              // left hand: dotted half
+        { 0, PPQ, 72, 80 }, { 0, PPQ, 76, 80 },                       // right hand chord
+        { PPQ, PPQ, 74, 80 }, { PPQ * 2, PPQ, 72, 80 },
+        { PPQ * 3 / 2, PPQ / 2, 60, 50 },                             // a short note under the held bass
+    };
+    ImportOptions o;
+    o.meters = { { 0, { 3, 4 } } };
+    Score p = scoreFromMidiNotes (piano, o);
+    CHECK (p.isGrandStaff());
+    CHECK (p.timeSig == (TimeSig { 3, 4 }));
+    CHECK (p.numMeasures() == 1);
+    const auto& rh = p.staves[0].measures[0].layers[0];
+    CHECK (rh.size() == 3 && rh[0].notes.size() == 2);
+    const auto& lh0 = p.staves[1].measures[0].layers[0];
+    CHECK (lh0.size() == 1 && lh0[0].value == 6 && lh0[0].dots == 1 && lh0[0].notes.size() == 2);
+    // middle C goes to the upper staff (split at middle C), so the right hand gets a second layer
+    CHECK (! p.staves[0].measures[0].layers[1].empty());
+
+    // detached playing reads as full values; a real gap stays a rest
+    Score d = scoreFromMidiNotes ({ { 0, PPQ * 6 / 10, 60, 80 }, { PPQ, PPQ * 7 / 10, 62, 80 }, { PPQ * 2, PPQ / 4, 64, 80 } });
+    const auto& de = d.staves[0].measures[0].layers[0];
+    CHECK (de.size() >= 3 && de[0].value == 5 && de[1].value == 5 && de[2].value == 3 && de[3].rest);
+
+    // a held bass let go early, with other notes moving above it
+    Score hb = scoreFromMidiNotes ({ { 0, PPQ * 24 / 10, 48, 70 }, { PPQ, PPQ, 64, 60 }, { PPQ * 2, PPQ, 64, 60 }, { PPQ * 3, PPQ, 48, 70 } },
+                                   [] { ImportOptions o; o.meters = { { 0, { 3, 4 } } }; return o; }());
+    CHECK (hb.staves[0].measures[0].layers[0].size() >= 1);
+    {
+        bool dottedHalf = false;
+        for (int l = 0; l < kLayers; ++l)
+            for (const auto& e : hb.staves[0].measures[0].layers[(size_t) l])
+                if (! e.rest && e.notes[0].pitch.midi() == 48 && e.value == 6 && e.dots == 1 && ! e.notes[0].tieToNext) dottedHalf = true;
+        CHECK (dottedHalf);
+    }
+
+    // very high notes: octave lines come by themselves
+    std::vector<ImportNote> high;
+    for (int i = 0; i < 4; ++i) high.push_back ({ i * PPQ, PPQ, 96 + i, 80 });
+    Score h = scoreFromMidiNotes (high);
+    CHECK (! octaveSpans (h, 0, 0).empty() && octaveSpans (h, 0, 0)[0].shift >= 1);
+
+    // 6/8 groups in dotted quarters
+    ImportOptions six;
+    six.meters = { { 0, { 6, 8 } } };
+    Score c = scoreFromMidiNotes ({ { 0, PPQ * 3 / 2, 67, 80 }, { PPQ * 3 / 2, PPQ / 2, 69, 80 }, { PPQ * 2, PPQ, 71, 80 } }, six);
+    const auto& ce = c.staves[0].measures[0].layers[0];
+    CHECK (ce.size() == 3 && ce[0].value == 5 && ce[0].dots == 1 && ce[2].value == 5 && ce[2].dots == 0);
+}
+
 int main()
 {
     testPitch();
@@ -720,6 +802,7 @@ int main()
     testOverflowChoices();
     testDynamicsSetStartingVelocity();
     testOctaveLines();
+    testMidiImport();
     if (failures == 0) std::printf ("all core tests passed\n");
     return failures == 0 ? 0 : 1;
 }

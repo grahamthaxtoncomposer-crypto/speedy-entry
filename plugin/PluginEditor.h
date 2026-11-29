@@ -11,7 +11,7 @@
 #include <map>
 #include <memory>
 
-class StaffPaperEditor : public juce::AudioProcessorEditor, private juce::Timer
+class StaffPaperEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
     explicit StaffPaperEditor (StaffPaperProcessor&);
@@ -20,6 +20,13 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void paintOverChildren (juce::Graphics&) override;
+
+    // MIDI files dropped on the window become new clips
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
     StaffPaperProcessor& proc;
@@ -84,6 +91,9 @@ private:
 
     // status bar
     juce::String lastKey, lastCommand;
+    juce::String notice; // a one-off message (e.g. after a drop), cleared by the next key
+    bool dropHover = false;
+    int importMidiFile (const juce::File&); // clips added
 
     // overlays
     std::unique_ptr<juce::Component> overlay;
