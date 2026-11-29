@@ -1,3 +1,4 @@
+#include <cstring>
 #include "StaffView.h"
 
 #include "Glyphs.h"
@@ -359,19 +360,39 @@ StaffView::MeasureGeom StaffView::layoutMeasure (int m, float x, bool sysStart)
                 }
                 Key k { onsets[(size_t) i], order };
                 entryKeys[(size_t) s][(size_t) l].push_back (k);
+                // accidentals: one column, more when they stack within a sixth (as drawn)
                 float pr = 0;
-                for (int ni = 0; ni < (int) e.notes.size(); ++ni)
-                    if (score->displayedAccidental (s, m, i, ni, l)) pr = std::max (pr, space * (e.notes[(size_t) ni].parentheses ? 2.2f : 1.4f));
+                {
+                    int col = 0, lastPos = 1000;
+                    const Clef clef = score->clefAtEntry (s, m, i, l);
+                    for (int ni = (int) e.notes.size() - 1; ni >= 0; --ni)
+                        if (score->displayedAccidental (s, m, i, ni, l))
+                        {
+                            const int pos = staffPosition (e.notes[(size_t) ni].pitch.dia, clef);
+                            if (lastPos - pos < 6) ++col; else col = 0;
+                            lastPos = pos;
+                            pr = std::max (pr, space * ((e.notes[(size_t) ni].parentheses ? 2.2f : 1.4f) + 1.1f * (float) col));
+                        }
+                }
+                // a second in a chord puts a head on the left of a down stem
+                bool second = false;
+                for (size_t ni = 1; ni < e.notes.size(); ++ni)
+                    if (e.notes[ni].pitch.dia - e.notes[ni - 1].pitch.dia == 1) second = true;
+                if (second) pr += headWidth() * 0.5f;
                 if (e.clefBefore) pr += space * 3.0f;
                 pre[k] = std::max (pre[k], pr);
-                post[k] = std::max (post[k], (float) e.dots * space * 0.7f);
+                post[k] = std::max (post[k], (float) e.dots * space * 0.7f + (second ? headWidth() * 0.5f : 0.0f));
                 float w;
                 if (e.grace)
                     w = space * 1.7f;
                 else
                 {
                     const double d = (double) std::max<Tick> (e.duration(), PPQ / 16);
-                    w = space * (1.3f + 2.3f * (float) std::sqrt (d / (double) PPQ)) * scale * stretch;
+                    w = space * (1.1f + 2.0f * (float) std::sqrt (d / (double) PPQ)) * scale * stretch;
+                    // never closer than a head, a flag and a gap, or a dynamic's width
+                    float least = headWidth() + space * (e.value <= 4 && ! e.rest ? 1.0f : 0.5f);
+                    if (e.dynamic) least = std::max (least, space * (0.9f + 0.85f * (float) std::strlen (dynamicName (*e.dynamic))));
+                    w = std::max (w, least);
                 }
                 auto it = spacing.find (k);
                 spacing[k] = (it == spacing.end()) ? w : std::min (it->second, w);
@@ -391,8 +412,8 @@ StaffView::MeasureGeom StaffView::layoutMeasure (int m, float x, bool sysStart)
     }
     if (spacing.empty())
     {
-        cx += space * 7.0f * scale * stretch;
-        springs += space * 7.0f * scale;
+        cx += space * 5.0f * scale * stretchEmpty;
+        springsEmpty += space * 5.0f * scale;
     }
     cx += space * 0.6f;
     if (info.repeatEnd) cx += space * 1.4f;
@@ -520,8 +541,8 @@ void StaffView::computeLayoutInner()
     float x = left;
     for (int pass = 0; pass < 2; ++pass)
     {
-        if (pass == 0) stretch = 1.0f;
-        springs = 0;
+        if (pass == 0) stretch = stretchEmpty = 1.0f;
+        springs = springsEmpty = 0;
         geo.measures.clear();
         x = left;
         for (int m = 0; m < score->numMeasures(); ++m)
@@ -531,8 +552,17 @@ void StaffView::computeLayoutInner()
             geo.measures.push_back (std::move (mg));
         }
         const float room = (float) getWidth() - left - x;
-        if (pass > 0 || room <= 1.0f || springs <= 0) break;
-        stretch = juce::jmin (4.0f, 1.0f + room / springs);
+        if (pass > 0 || room <= 1.0f || springs + springsEmpty <= 0) break;
+        // spread evenly up to a little; past that only empty measures widen, so notes stay close together
+        constexpr float maxMusic = 1.35f;
+        const float even = 1.0f + room / (springs + springsEmpty);
+        if (even <= maxMusic || springsEmpty <= 0)
+            stretch = stretchEmpty = juce::jmin (maxMusic, even);
+        else
+        {
+            stretch = maxMusic;
+            stretchEmpty = juce::jmin (12.0f, 1.0f + (room - (maxMusic - 1.0f) * springs) / springsEmpty);
+        }
     }
     geo.totalWidth = x + left;
     geo.totalHeight = stavesBottom;
