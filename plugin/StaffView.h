@@ -224,6 +224,7 @@ private:
     void drawTuplets (juce::Graphics&, int staff, int m, int layer);
     void drawSelection (juce::Graphics&);
     void drawCursor (juce::Graphics&);
+    int cursorOctave() const;
     void drawPlayhead (juce::Graphics&);
     void drawLane (juce::Graphics&);
     void glyph (juce::Graphics&, juce::juce_wchar, float x, float y, float scale = 1.0f);

@@ -450,7 +450,7 @@ void StaffView::computeSpacing()
     {
         // leave room for the crossbar where it is
         const auto c = editor->cursor();
-        const int pos = staffPosition (c.dia, score->clefAtEntry (c.staff, c.measure, c.entry, c.layer));
+        const int pos = staffPosition (c.dia - 7 * cursorOctave(), score->clefAtEntry (c.staff, c.measure, c.entry, c.layer));
         above[(size_t) c.staff] = std::max (above[(size_t) c.staff], pos + 2);
         below[(size_t) c.staff] = std::max (below[(size_t) c.staff], -pos + 2);
     }
@@ -1319,6 +1319,19 @@ void StaffView::drawSelection (juce::Graphics& g)
     }
 }
 
+int StaffView::cursorOctave() const
+{
+    // the octave line over the cursor: the entry it's on, else the one before it
+    if (! editor) return 0;
+    const auto c = editor->cursor();
+    if (c.staff < 0 || c.staff >= (int) octShifts.size()) return 0;
+    const auto& lay = octShifts[(size_t) c.staff][(size_t) c.layer];
+    if (c.measure < 0 || c.measure >= (int) lay.size()) return 0;
+    const auto& ms = lay[(size_t) c.measure];
+    if (c.entry < (int) ms.size()) return ms[(size_t) c.entry];
+    return ms.empty() ? 0 : ms.back();
+}
+
 void StaffView::drawCursor (juce::Graphics& g)
 {
     if (! editor || ! editor->frameActive()) return;
@@ -1350,7 +1363,7 @@ void StaffView::drawCursor (juce::Graphics& g)
     g.setColour (col.withAlpha (0.85f));
     g.fillRect (juce::Rectangle<float> (x - 1.0f, midY - space * 4.5f, 2.0f, space * 9.0f));
     const Clef clef = score->clefAtEntry (c.staff, c.measure, c.entry, c.layer);
-    const int pos = staffPosition (c.dia, clef);
+    const int pos = staffPosition (c.dia - 7 * cursorOctave(), clef); // written, under an octave line
     const float y = yForPos (c.staff, pos);
     g.fillRect (juce::Rectangle<float> (x - space * 1.4f, y - 1.0f, space * 2.8f, 2.0f));
     // ledger hints for a crossbar outside the staff
