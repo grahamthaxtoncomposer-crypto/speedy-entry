@@ -1,8 +1,10 @@
 #include "staffpaper/MusicXml.h"
 
+#include "staffpaper/Editor.h"
 #include "staffpaper/Layout.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -136,6 +138,23 @@ std::string toMusicXml (const Score& s, const std::string& title, const std::str
 
     // open ties and slurs, per staff and layer, in written order
     std::vector<std::array<std::set<int>, kLayers>> openTies ((size_t) nStaves);
+    // octave lines: where each starts (its shift) and the entry it ends after
+    std::vector<std::array<std::map<std::pair<int, int>, int>, kLayers>> octStart ((size_t) nStaves), octStop ((size_t) nStaves);
+    for (int st = 0; st < nStaves; ++st)
+        for (int l = 0; l < kLayers; ++l)
+            for (const auto& sp : octaveSpans (s, st, l))
+            {
+                octStart[(size_t) st][(size_t) l][{ sp.m0, sp.i0 }] = sp.shift;
+                octStop[(size_t) st][(size_t) l][{ sp.m1, sp.i1 }] = sp.shift;
+            }
+    auto octaveDirection = [&] (int shift, bool start, int st, int l, int voice) {
+        // MusicXML keeps the sounding pitch in the notes: 8va shifts the writing down
+        o << "      <direction placement=\"" << (shift > 0 ? "above" : "below") << "\"><direction-type><octave-shift type=\""
+          << (start ? (shift > 0 ? "down" : "up") : "stop") << "\" size=\"" << (std::abs (shift) >= 2 ? 15 : 8) << "\" number=\"" << (l + 1) << "\"/></direction-type>"
+          << "<voice>" << voice << "</voice>";
+        if (nStaves > 1) o << "<staff>" << (st + 1) << "</staff>";
+        o << "</direction>\n";
+    };
     int number = 1;
     for (int m = 0; m < s.numMeasures(); ++m)
     {
@@ -227,6 +246,9 @@ std::string toMusicXml (const Score& s, const std::string& title, const std::str
                         o << "<sound dynamics=\"" << (s.playback.dynamicVelocity[(size_t) *e.dynamic] * 100 / 90) << "\"/></direction>\n";
                     }
 
+                    if (auto it = octStart[(size_t) st][(size_t) l].find ({ m, i }); it != octStart[(size_t) st][(size_t) l].end())
+                        octaveDirection (it->second, true, st, l, voice);
+
                     // beam group of this entry
                     const std::vector<int>* group = nullptr;
                     size_t posInGroup = 0;
@@ -310,6 +332,8 @@ std::string toMusicXml (const Score& s, const std::string& title, const std::str
                         if (! nt.empty()) o << "<notations>" << nt << "</notations>";
                         o << "</note>\n";
                     }
+                    if (auto it = octStop[(size_t) st][(size_t) l].find ({ m, i }); it != octStop[(size_t) st][(size_t) l].end())
+                        octaveDirection (it->second, false, st, l, voice);
                     if (! e.grace)
                     {
                         ties = nextTies;

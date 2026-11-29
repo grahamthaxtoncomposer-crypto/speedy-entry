@@ -772,6 +772,14 @@ static void testMidiImport()
     Score h = scoreFromMidiNotes (high);
     CHECK (! octaveSpans (h, 0, 0).empty() && octaveSpans (h, 0, 0)[0].shift >= 1);
 
+    // octave lines go into MusicXML; the notes keep their sounding pitch
+    {
+        const auto xml = toMusicXml (h, "t", "x");
+        CHECK (xml.find ("<octave-shift type=\"down\" size=\"") != std::string::npos);
+        CHECK (xml.find ("<octave-shift type=\"stop\"") != std::string::npos);
+        CHECK (xml.find ("<octave>7</octave>") != std::string::npos); // C7 stays C7
+    }
+
     // 6/8 groups in dotted quarters
     ImportOptions six;
     six.meters = { { 0, { 6, 8 } } };
