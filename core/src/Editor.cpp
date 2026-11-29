@@ -241,6 +241,15 @@ Entry Editor::makeEntry (int value, bool asRest)
 bool Editor::enterValue (int value, bool forceInsert, bool asRest)
 {
     checkpoint();
+    // Writing on at the end of a full measure carries on in the next one (a new
+    // measure at the end of the clip).
+    if (cur.entry >= (int) entries().size() && ! entries().empty() && ! tupletPending.active()
+        && score.contentLength (cur.staff, cur.measure, cur.layer) >= score.measureCapacity (cur.measure))
+    {
+        ensureMeasure (cur.measure + 1);
+        cur.measure++;
+        cur.entry = 0;
+    }
     auto& es = entries();
     const bool onEntry = cur.entry < (int) es.size();
 
@@ -274,7 +283,7 @@ bool Editor::enterValue (int value, bool forceInsert, bool asRest)
     return true;
 }
 
-int Editor::fitMeasure (int staff, int measure, int layer, bool overwrite)
+int Editor::fitMeasure (int staff, int measure, int layer, bool cascade)
 {
     auto& es = score.staves[staff].measures[measure].layers[layer];
     const Tick cap = score.measureCapacity (measure);
@@ -340,25 +349,9 @@ int Editor::fitMeasure (int staff, int measure, int layer, bool overwrite)
         total = cap;
     }
     ensureMeasure (measure + 1);
-    if (overwrite)
-    {
-        // write over the start of the next measure instead of pushing it along
-        Tick len = 0;
-        for (const auto& e : carry) len += e.duration();
-        const Tick at = score.measureStart (measure + 1);
-        const Tick removedEnd = removeRange (staff, layer, at, at + len);
-        for (auto [v, d] : decomposeTicks (std::max<Tick> (0, removedEnd - (at + len))))
-        {
-            Entry r;
-            r.value = v;
-            r.dots = d;
-            r.rest = true;
-            carry.push_back (r);
-        }
-    }
     auto& next = score.staves[staff].measures[measure + 1].layers[layer];
     next.insert (next.begin(), carry.begin(), carry.end());
-    fitMeasure (staff, measure + 1, layer); // cascade
+    if (cascade) fitMeasure (staff, measure + 1, layer, true); // everything after moves along
     return (int) carry.size();
 }
 
@@ -376,13 +369,25 @@ void Editor::afterEdit (int staff, int measure, int layer)
                 pendingOverflow = { true, staff, measure, 0, layer };
                 onOverflow();
                 return; // the cursor waits until the choice is made
-            case Overflow::Tie: carried = fitMeasure (staff, measure, layer, true); break;
+            case Overflow::Tie:
+            {
+                // into the next measure only; if that one is now too full, ask again about it
+                carried = fitMeasure (staff, measure, layer, false);
+                const bool asking = overflowPolicy == Overflow::Ask && onOverflow;
+                if (measure + 1 < score.numMeasures() && score.contentLength (staff, measure + 1, layer) > score.measureCapacity (measure + 1))
+                {
+                    if (asking) chainedOverflow = { true, staff, measure + 1, 0, layer };
+                    else fitMeasure (staff, measure + 1, layer, true); // nobody to ask: carry on to the end
+
+                }
+                break;
+            }
             case Overflow::Push: carried = fitMeasure (staff, measure, layer); break;
             case Overflow::Meter:
             {
                 const Ref saved = pendingOverflow;
                 pendingOverflow = { true, staff, measure, 0, layer };
-                if (auto ts = fittingMeter())
+                if (auto ts = chosenMeter ? chosenMeter : fittingMeter())
                 {
                     const TimeSig old = score.timeSigAt (measure);
                     if (measure + 1 < score.numMeasures() && ! score.measures[(size_t) measure + 1].timeSig)
@@ -1658,6 +1663,14 @@ std::optional<TimeSig> Editor::fittingMeter() const
     return {};
 }
 
+void Editor::resolveOverflowWithMeter (TimeSig ts)
+{
+    if (! pendingOverflow.valid || ts.num < 1 || ts.den < 1) return;
+    chosenMeter = ts;
+    resolveOverflow (Overflow::Meter);
+    chosenMeter.reset();
+}
+
 void Editor::resolveOverflow (Overflow choice)
 {
     if (! pendingOverflow.valid) return;
@@ -1676,6 +1689,19 @@ void Editor::resolveOverflow (Overflow choice)
     afterEdit (p.staff, p.measure, p.layer);
     pendingOverflow.valid = false;
     forcedOverflow.reset();
+    // a meter that is still too small, or the next measure now too full: ask again
+    Ref again = chainedOverflow;
+    chainedOverflow.valid = false;
+    if (! again.valid && choice == Overflow::Meter && p.measure < score.numMeasures()
+        && score.contentLength (p.staff, p.measure, p.layer) > score.measureCapacity (p.measure))
+        again = p;
+    if (again.valid && onOverflow)
+    {
+        pendingOverflow = again;
+        changed();
+        onOverflow();
+        return;
+    }
     changed();
 }
 

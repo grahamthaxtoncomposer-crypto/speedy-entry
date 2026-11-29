@@ -20,9 +20,18 @@ see `resources/fonts/OFL.txt`).
   **Move to staff** buttons (Cmd+Shift+Up / Down) move a note, or the
   selection, to the other staff. **Clef** button: treble, alto, tenor, bass at
   the insertion bar (Cmd+Option+Shift+1-4).
-- A note that doesn't fit in the measure opens a choice window: tie it over
-  the barline, push the music along, change the time signature, leave it too
-  full, or cancel (keys 1-4, Esc), with "do this every time" (also in Settings).
+- A note that doesn't fit in the measure opens a choice window: 1 push it into
+  the next measure (tied; asks again if that one gets too full), 2 push
+  everything along to the end of the clip, 3 type a time signature for this
+  measure (one that fits is filled in), 4 leave it too full, Esc cancel, with
+  "do this every time" (also in Settings). Writing on past the end of a full
+  measure, or pressing Right past the end, adds measures.
+- Full score: every copy of the plug-in shows the other tracks that use it as
+  staves, like a score (oldest track on top). The Tracks button and the staff
+  names hide, show and reorder them. Click another track's staff to edit its
+  clip from this window; the changes go straight to that track. Copies find
+  each other through a small block of shared memory, also across separate
+  plug-in processes and between the CLAP and VST3 builds.
 - Delete keys: forward delete turns a note into a rest; back delete removes it
   and closes the gap. Enter adds the crossbar's pitch to the note under the bar.
 - Every command has a button: palettes for Notes, Rests, Pitch, Ties & beams,

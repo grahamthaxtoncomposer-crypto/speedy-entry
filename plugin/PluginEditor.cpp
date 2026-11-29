@@ -255,8 +255,8 @@ struct SettingsPanel : public Panel
 
         overflowLabel.setText ("When a note doesn't fit in the measure", juce::dontSendNotification);
         overflowLabel.setColour (juce::Label::textColourId, f);
-        for (auto [id, text] : { std::pair<int, const char*> { 1, "Ask each time" }, { 2, "Tie it over the barline" }, { 3, "Push the music along" },
-                                 { 4, "Change the time signature" }, { 5, "Leave the measure too full" } })
+        for (auto [id, text] : { std::pair<int, const char*> { 1, "Ask each time" }, { 2, "Push into the next measure" }, { 3, "Push everything to the end of the clip" },
+                                 { 4, "Change the time signature (to one that fits)" }, { 5, "Leave the measure too full" } })
             overflowBox.addItem (text, id);
         overflowBox.setSelectedId (proc.overflow + 1, juce::dontSendNotification);
         overflowBox.onChange = [this] { if (setOverflow) setOverflow (overflowBox.getSelectedId() - 1); };
@@ -342,18 +342,20 @@ struct OverflowPanel : public juce::Component
     };
     std::vector<Choice> choices;
     std::vector<std::unique_ptr<IconButton>> buttons;
+    juce::TextEditor num, den;
+    IconButton apply { Icon::None, "Use this meter" };
     juce::ToggleButton always { "Do this every time (you can change it in Settings)" };
-    std::function<void (O, bool)> onChoice; // O::Ask = cancel
+    std::function<void (O, bool, TimeSig)> onChoice; // O::Ask = cancel
     HouseLook& look;
     juce::Rectangle<int> card;
+    int measureNumber;
 
-    OverflowPanel (HouseLook& l, juce::String meterText) : look (l)
+    OverflowPanel (HouseLook& l, TimeSig fits, int measure) : look (l), measureNumber (measure)
     {
         choices = {
-            { O::Tie, "1", "Tie it over the barline", "The rest of the note goes into the next measure, tied, over what was there" },
-            { O::Push, "2", "Push the music along", "The rest goes into the next measure, tied, and everything after moves along" },
-            { O::Meter, "3", meterText.isEmpty() ? juce::String ("Change the time signature") : "Make this measure " + meterText,
-              "A new time signature for this measure only; the next one goes back" },
+            { O::Tie, "1", "Push into the next measure", "The rest goes into the next measure, tied; its music moves along (asks again if that one is too full)" },
+            { O::Push, "2", "Push everything to the end of the clip", "The rest goes on, tied, and all the music after it moves along; measures are added at the end" },
+            { O::Meter, "3", "Change the time signature", "For this measure only; the next one goes back. Type any meter:" },
             { O::Leave, "4", "Leave the measure too full", "Sort it out later" },
             { O::Ask, "Esc", "Cancel", "Take the note back out" },
         };
@@ -363,18 +365,56 @@ struct OverflowPanel : public juce::Component
             b->setWantsKeyboardFocus (false);
             b->setTooltip (c.detail);
             const auto what = c.what;
-            b->onClick = [this, what] { choose (what); };
+            b->onClick = [this, what] {
+                if (what == O::Meter) editMeter();
+                else choose (what);
+            };
             addAndMakeVisible (*b);
             buttons.push_back (std::move (b));
         }
+        for (auto* t : { &num, &den })
+        {
+            t->setInputRestrictions (2, "0123456789");
+            t->setJustification (juce::Justification::centred);
+            t->setFont (HouseLook::uiFont (15.0f));
+            t->setSelectAllWhenFocused (true);
+            t->onReturnKey = [this] { useMeter(); };
+            t->onEscapeKey = [this] { choose (O::Ask); };
+            addAndMakeVisible (*t);
+        }
+        num.setText (juce::String (fits.num), false);
+        den.setText (juce::String (fits.den), false);
+        apply.setWantsKeyboardFocus (false);
+        apply.onClick = [this] { useMeter(); };
+        addAndMakeVisible (apply);
         always.setWantsKeyboardFocus (false);
         addAndMakeVisible (always);
         setWantsKeyboardFocus (true);
     }
 
+    void editMeter()
+    {
+        num.grabKeyboardFocus();
+        num.selectAll();
+    }
+
+    void useMeter()
+    {
+        static const int dens[] = { 1, 2, 4, 8, 16, 32, 64 };
+        const int n = num.getText().getIntValue();
+        const int d = den.getText().getIntValue();
+        const bool ok = n >= 1 && n <= 99 && std::find (std::begin (dens), std::end (dens), d) != std::end (dens);
+        if (! ok)
+        {
+            den.grabKeyboardFocus(); // the bottom number must be 1, 2, 4, 8, 16, 32 or 64
+            return;
+        }
+        if (onChoice) onChoice (O::Meter, always.getToggleState(), TimeSig { n, d });
+    }
+
     void choose (O what)
     {
-        if (onChoice) onChoice (what, always.getToggleState());
+        if (onChoice) onChoice (what, always.getToggleState(), TimeSig {});
     }
 
     bool keyPressed (const juce::KeyPress& k) override
@@ -382,6 +422,7 @@ struct OverflowPanel : public juce::Component
         if (k == juce::KeyPress::escapeKey) { choose (O::Ask); return true; }
         if (k == juce::KeyPress::returnKey) { choose (O::Tie); return true; }
         const auto c = k.getTextCharacter();
+        if (c == '3') { editMeter(); return true; }
         if (c >= '1' && c <= '4') { choose (choices[(size_t) (c - '1')].what); return true; }
         return true; // nothing else gets through while we ask
     }
@@ -399,7 +440,8 @@ struct OverflowPanel : public juce::Component
         g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
         g.setColour (p.ink);
         g.setFont (HouseLook::uiFont (16.0f));
-        g.drawText ("This doesn't fit in the measure", card.reduced (20, 0).withHeight (52).withY (card.getY() + 6), juce::Justification::centredLeft);
+        g.drawText ("This doesn't fit in measure " + juce::String (measureNumber), card.reduced (20, 0).withHeight (52).withY (card.getY() + 6),
+                    juce::Justification::centredLeft);
         g.setColour (p.muted);
         g.setFont (HouseLook::uiFont (12.0f, false));
         for (size_t i = 0; i < buttons.size(); ++i)
@@ -408,16 +450,31 @@ struct OverflowPanel : public juce::Component
             g.drawText (choices[i].key, b.getRight() + 8, b.getY(), 40, b.getHeight(), juce::Justification::centredLeft);
             g.drawText (choices[i].detail, card.getX() + 20, b.getBottom() + 1, card.getWidth() - 40, 16, juce::Justification::centredLeft);
         }
+        // the slash between the meter's numbers
+        g.setColour (p.ink);
+        g.setFont (HouseLook::uiFont (18.0f));
+        g.drawText ("/", num.getRight(), num.getY(), den.getX() - num.getRight(), num.getHeight(), juce::Justification::centred);
     }
 
     void resized() override
     {
-        card = getLocalBounds().withSizeKeepingCentre (std::min (520, getWidth() - 20), std::min (getHeight() - 10, 60 + (int) buttons.size() * 52 + 44));
+        const int rowH = 52, meterRow = 40;
+        card = getLocalBounds().withSizeKeepingCentre (std::min (620, getWidth() - 20),
+                                                       std::min (getHeight() - 10, 60 + (int) buttons.size() * rowH + meterRow + 44));
         auto r = card.reduced (20, 0).withTrimmedTop (58);
-        for (auto& b : buttons)
+        for (size_t i = 0; i < buttons.size(); ++i)
         {
-            b->setBounds (r.removeFromTop (32).withWidth (r.getWidth() - 50));
+            buttons[i]->setBounds (r.removeFromTop (32).withWidth (r.getWidth() - 50));
             r.removeFromTop (20);
+            if (choices[i].what == O::Meter)
+            {
+                auto m = r.removeFromTop (meterRow).withTrimmedBottom (8);
+                num.setBounds (m.removeFromLeft (46));
+                m.removeFromLeft (22);
+                den.setBounds (m.removeFromLeft (46));
+                m.removeFromLeft (12);
+                apply.setBounds (m.removeFromLeft (150));
+            }
         }
         always.setBounds (r.removeFromTop (28));
     }
@@ -884,19 +941,20 @@ void StaffPaperEditor::ClipTitle::paint (juce::Graphics& g)
 void StaffPaperEditor::showOverflowWindow()
 {
     if (! editor || ! editor->overflowPending()) return;
-    juce::String meter;
-    if (auto ts = editor->fittingMeter()) meter << ts->num << "/" << ts->den;
-    auto panel = std::make_unique<OverflowPanel> (look, meter);
-    panel->onChoice = [this] (Editor::Overflow what, bool always) {
+    const auto fits = editor->fittingMeter().value_or (shownScore().timeSigAt (std::max (0, editor->overflowMeasure())));
+    auto panel = std::make_unique<OverflowPanel> (look, fits, editor->overflowMeasure() + 1);
+    panel->onChoice = [this] (Editor::Overflow what, bool always, TimeSig ts) {
         if (always && what != Editor::Overflow::Ask) proc.overflow = (int) what;
+        // (the choice may ask again about the next measure: that window replaces this one)
         if (editor)
         {
             editor->overflowPolicy = (Editor::Overflow) proc.overflow;
-            editor->resolveOverflow (what);
+            if (what == Editor::Overflow::Meter && ts.num > 0) editor->resolveOverflowWithMeter (ts);
+            else editor->resolveOverflow (what);
         }
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StaffPaperEditor> (this)] {
             if (! safe) return;
-            safe->overlay.reset();
+            if (safe->overlay && safe->editor && ! safe->editor->overflowPending()) safe->overlay.reset();
             safe->resized();
             safe->staff.grabKeyboardFocus();
             safe->edited();

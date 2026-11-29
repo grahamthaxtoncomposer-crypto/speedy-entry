@@ -533,13 +533,63 @@ static void testOverflowChoices()
         CHECK (asked && ed.overflowPending());
         CHECK (! ed.perform (Command::EnterValue, 5)); // waits for the answer
         CHECK (ed.fittingMeter() && ed.fittingMeter()->num == 5 && ed.fittingMeter()->den == 4);
+        asked = false;
         ed.resolveOverflow (O::Tie);
-        CHECK (! ed.overflowPending());
+        CHECK (! ed.overflowPending() && ! asked);
         CHECK (s.contentLength (0, 0) == s.measureCapacity (0));
         const auto& m1 = s.staves[0].measures[1].layers[0];
-        CHECK (m1[0].value == 5 && m1[0].notes[0].pitch.dia == 34); // the tied quarter wrote over the half note
-        CHECK (s.contentLength (0, 1) == 2 * PPQ); // tied quarter + rest where the half note was
+        CHECK (m1[0].value == 5 && m1[0].notes[0].pitch.dia == 34); // the tied quarter starts the next measure
+        CHECK (m1[1].notes[0].pitch.dia == 32);                    // and the half note moved along inside it
+        CHECK (s.contentLength (0, 1) == 3 * PPQ);
+        CHECK (s.staves[0].measures[2].layers[0].empty());          // nothing further on moved
         CHECK (ed.cursor().measure == 1);
+    }
+    {
+        // the next measure is full already: it overflows in turn, and we are asked about that one
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        ed.onOverflow = [&asked] { asked = true; };
+        ed.setCursor ({ 0, 1, 0, 32 });
+        for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        for (int i = 0; i < 3; ++i) ed.perform (Command::EnterValue, 5);
+        ed.perform (Command::EnterValue, 6);
+        CHECK (asked && ed.overflowMeasure() == 0);
+        asked = false;
+        ed.resolveOverflow (O::Tie);
+        CHECK (asked && ed.overflowMeasure() == 1);
+        ed.resolveOverflow (O::Leave);
+        CHECK (! ed.overflowPending());
+        CHECK (s.contentLength (0, 1) == 5 * PPQ);
+    }
+    {
+        // a meter of your own: too small asks again, a big enough one settles it
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        setup (s, ed, asked);
+        asked = false;
+        ed.resolveOverflowWithMeter ({ 3, 4 });
+        CHECK (asked && ed.overflowMeasure() == 0);
+        ed.resolveOverflowWithMeter ({ 6, 4 });
+        CHECK (! ed.overflowPending());
+        CHECK (s.timeSigAt (0) == (TimeSig { 6, 4 }));
+        CHECK (s.timeSigAt (1) == (TimeSig { 4, 4 }));
+    }
+    {
+        // writing on past the end of a full last measure starts a new measure
+        Score s = Score::makeEmpty (1);
+        Editor ed (s);
+        bool asked = false;
+        ed.onOverflow = [&asked] { asked = true; };
+        ed.setCursor ({ 0, 0, 0, 30 });
+        for (int i = 0; i < 6; ++i) ed.perform (Command::EnterValue, 5);
+        CHECK (! asked);
+        CHECK (s.numMeasures() == 2);
+        CHECK (s.staves[0].measures[1].layers[0].size() == 2);
+        for (int i = 0; i < 4; ++i) ed.perform (Command::NextEntry);
+        CHECK (s.numMeasures() >= 3); // Right past the end adds measures too
     }
     {
         Score s = Score::makeEmpty (3);

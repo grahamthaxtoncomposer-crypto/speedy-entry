@@ -113,8 +113,9 @@ public:
     enum class Overflow
     {
         Ask,   // call onOverflow and wait for resolveOverflow (Push when nobody asks)
-        Tie,   // split it with a tie over the barline, writing over the start of the next measure
-        Push,  // split it with a tie and push the following music along (rebar)
+        Tie,   // split it with a tie over the barline into the next measure, whose music moves along inside it
+               // (if that measure is then too full, ask again about it)
+        Push,  // split it with a tie and push all the following music along to the end of the clip (rebar)
         Meter, // give the measure a time signature that fits
         Leave  // leave the measure too full
     };
@@ -123,6 +124,10 @@ public:
     bool overflowPending() const { return pendingOverflow.valid; }
     // Settle the measure that was too full. Ask = cancel (undo the entry).
     void resolveOverflow (Overflow choice);
+    // Settle it with this time signature for the measure (asks again if it still doesn't fit).
+    void resolveOverflowWithMeter (TimeSig ts);
+    // The measure waiting for a choice.
+    int overflowMeasure() const { return pendingOverflow.valid ? pendingOverflow.measure : -1; }
     // A meter that fits the too-full measure (e.g. 5/4), if there is one.
     std::optional<TimeSig> fittingMeter() const;
 
@@ -158,9 +163,11 @@ private:
 
     bool enterValue (int value, bool forceInsert, bool asRest);
     Entry makeEntry (int value, bool asRest);
-    int fitMeasure (int staff, int measure, int layer, bool overwrite = false); // returns entries carried into the next measure
+    int fitMeasure (int staff, int measure, int layer, bool cascade = true); // returns entries carried into the next measure
     Ref pendingOverflow;
     std::optional<Overflow> forcedOverflow;
+    std::optional<TimeSig> chosenMeter;
+    Ref chainedOverflow;
     void afterEdit (int staff, int measure, int layer);
     void audition (const Ref& r);
     void extendSelection (int delta);
