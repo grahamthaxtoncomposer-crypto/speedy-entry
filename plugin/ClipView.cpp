@@ -77,13 +77,14 @@ void ClipView::resized()
 
 juce::Rectangle<int> ClipView::slotsArea() const
 {
-    return { 104, 0, juce::jmax (0, getWidth() - 104 - 74 - rightReserve), getHeight() };
+    return { 106, 0, juce::jmax (0, getWidth() - 106 - 74 - rightReserve), getHeight() };
 }
 
 juce::Rectangle<int> ClipView::slotArea (int i) const
 {
     const auto a = slotsArea();
-    return { a.getX() + i * (kSlot + kGap) - juce::roundToInt (scroll), 6, kSlot, getHeight() - 12 };
+    // slots sit kPad inside the lane, so the first one's edge and selection ring are never cut off
+    return { a.getX() + kPad + i * (kSlot + kGap) - juce::roundToInt (scroll), 6, kSlot, getHeight() - 12 };
 }
 
 juce::Rectangle<int> ClipView::launchButton (int i) const
@@ -94,7 +95,7 @@ juce::Rectangle<int> ClipView::launchButton (int i) const
 int ClipView::visibleSlots() const
 {
     // every clip, then empty slots out to the edge (at least one)
-    const int fit = (int) std::ceil ((slotsArea().getWidth() + scroll) / (float) (kSlot + kGap));
+    const int fit = (int) std::ceil ((slotsArea().getWidth() - kPad + scroll) / (float) (kSlot + kGap));
     return std::max ((int) project.clips.size() + 1, fit);
 }
 
@@ -108,7 +109,7 @@ int ClipView::slotAt (juce::Point<int> p) const
 
 void ClipView::scrollToSelected()
 {
-    const auto a = slotsArea();
+    const auto a = slotsArea().reduced (kPad, 0);
     if (a.getWidth() <= 0) { scroll = 0; return; }
     const auto r = slotArea (project.selectedClip).translated (juce::roundToInt (scroll), 0);
     if (r.getX() - scroll < a.getX()) scroll = (float) (r.getX() - a.getX());
@@ -120,7 +121,7 @@ void ClipView::scrollToSelected()
 void ClipView::paint (juce::Graphics& g)
 {
     {
-        const float total = (float) ((int) project.clips.size() + 1) * (kSlot + kGap);
+        const float total = (float) ((int) project.clips.size() + 1) * (kSlot + kGap) + 2 * kPad;
         scroll = juce::jlimit (0.0f, std::max (0.0f, total - (float) slotsArea().getWidth()), scroll);
     }
     const bool dark = theme.bg.getPerceivedBrightness() < 0.5f;
@@ -132,7 +133,7 @@ void ClipView::paint (juce::Graphics& g)
     quantize.setButtonText (juce::String ("Q  ") + launchQuantizeName (project.quantize));
 
     // the launcher lane: a recessed strip the slots sit in
-    const auto lane = slotsArea().toFloat().reduced (0, 3).expanded (3, 0);
+    const auto lane = slotsArea().toFloat().reduced (0, 3);
     g.setColour (dark ? juce::Colours::black.withAlpha (0.25f) : juce::Colours::black.withAlpha (0.05f));
     g.fillRoundedRectangle (lane, 8.0f);
 
@@ -376,7 +377,7 @@ void ClipView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDe
 {
     const float total = (float) ((int) project.clips.size() + 1) * (kSlot + kGap);
     const float d = (std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY) * 300.0f;
-    scroll = juce::jlimit (0.0f, std::max (0.0f, total - (float) slotsArea().getWidth()), scroll - d);
+    scroll = juce::jlimit (0.0f, std::max (0.0f, total + 2 * kPad - (float) slotsArea().getWidth()), scroll - d);
     repaint();
 }
 

@@ -513,6 +513,32 @@ static void testChordAndDeleteKeys()
     CHECK (s.staves[0].measures[0].layers[0][0].notes.size() == 2);
 }
 
+static void testFillOnLeave()
+{
+    Score s = Score::makeEmpty (3);
+    Editor ed (s);
+    ed.fillOnLeave = true;
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::EnterValue, 4); // a quarter and an eighth: 1.5 beats
+    CHECK (s.staves[0].measures[0].layers[0].size() == 2); // still writing here: nothing added
+    ed.perform (Command::NextMeasure);
+    const auto& m0 = s.staves[0].measures[0].layers[0];
+    CHECK (s.contentLength (0, 0) == s.measureCapacity (0));
+    CHECK (m0.size() == 4 && m0[2].rest && m0[2].value == 4 && m0[3].rest && m0[3].value == 6); // eighth rest, half rest
+    // an empty measure you only pass through stays empty
+    ed.perform (Command::NextMeasure);
+    CHECK (s.staves[0].measures[1].layers[0].empty());
+    // closing the frame counts as leaving
+    ed.setCursor ({ 0, 2, 0, 30 });
+    ed.perform (Command::EnterValue, 6);
+    ed.setFrameActive (false);
+    CHECK (s.contentLength (0, 2) == s.measureCapacity (2));
+    // undo takes the rests back with the note
+    ed.perform (Command::Undo);
+    CHECK (s.staves[0].measures[2].layers[0].empty());
+}
+
 static void testOverflowChoices()
 {
     using O = Editor::Overflow;
@@ -844,6 +870,7 @@ int main()
     testOverflowChoices();
     testDynamicsSetStartingVelocity();
     testOctaveLines();
+    testFillOnLeave();
     testMidiImport();
     if (failures == 0) std::printf ("all core tests passed\n");
     return failures == 0 ? 0 : 1;

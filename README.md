@@ -50,7 +50,11 @@ see `resources/fonts/OFL.txt`).
   Shift+I insert mode
 - Four layers (voices): `'` switches layer 1/2, Cmd+Option+1-4, or the 1-4
   buttons. Other layers are greyed while you type.
-- Speedy and Select tools. Select by dragging (snaps to the grid: free, 128th
+- Speedy and Select tools, each with its own second row: Speedy has Insert and
+  the entry palettes (Notes, Rests, Pitch, Ties & beams), Select has the grid and
+  the Select palette; Articulations, Octaves, Dynamics and Move are in both.
+  Leaving a measure you were writing in fills the rest of it with rests.
+- Selecting: Select by dragging (snaps to the grid: free, 128th
   to double whole, or whole measures), Shift+arrows, Cmd+A. Cmd+C / Cmd+X /
   Cmd+V copy, cut and paste, also between clips.
 - Dynamics pppp to ffff (Option+D or the measure menu), each a fixed velocity

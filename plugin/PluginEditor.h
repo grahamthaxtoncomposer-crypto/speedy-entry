@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "ClipView.h"
@@ -83,7 +85,10 @@ private:
     {
         juce::String name;
         std::vector<PaletteItem> items;
+        int tools = 3; // which tools show it: 1 Speedy, 2 Select
     };
+    bool paletteForTool (int index) const;
+    std::array<int, 2> lastPalette { 0, -1 }; // the palette last open with each tool
     std::vector<Palette> palettes;
     std::vector<std::unique_ptr<IconButton>> paletteTabs, paletteButtons;
     int openPalette = 0;

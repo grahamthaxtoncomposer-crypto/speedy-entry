@@ -1,4 +1,5 @@
 #include "staffpaper/Editor.h"
+#include "staffpaper/MidiImport.h"
 
 #include <limits>
 
@@ -48,13 +49,41 @@ void Editor::setCursor (Cursor c)
     frame = true;
     clampCursor();
     navigated();
+    fillLeftMeasure();
 }
 
 void Editor::setFrameActive (bool on)
 {
     frame = on;
     message = on ? "" : "Entry frame closed (Esc opens it again)";
+    fillLeftMeasure();
     if (onChange) onChange();
+}
+
+void Editor::fillLeftMeasure()
+{
+    // Like Speedy Entry: leave a measure you were writing in and the rest of it becomes rests.
+    if (! fillOnLeave || ! lastEdited.valid || pendingOverflow.valid) return;
+    if (frame && cur.staff == lastEdited.staff && cur.measure == lastEdited.measure && cur.layer == lastEdited.layer) return;
+    const auto e = lastEdited;
+    lastEdited.valid = false;
+    if (e.staff >= (int) score.staves.size() || e.measure >= score.numMeasures()) return;
+    auto& es = score.staves[(size_t) e.staff].measures[(size_t) e.measure].layers[(size_t) e.layer];
+    if (es.empty()) return;
+    const Tick have = score.contentLength (e.staff, e.measure, e.layer);
+    const Tick cap = score.measureCapacity (e.measure);
+    if (have <= 0 || have >= cap) return;
+    for (const auto& [value, dots] : beatValues (have, cap - have, score.timeSigAt (e.measure)))
+    {
+        Entry r;
+        r.rest = true;
+        r.value = value;
+        r.dots = dots;
+        es.push_back (r);
+    }
+    filling = true;
+    changed();
+    filling = false;
 }
 
 Clipboard& Editor::clipboard()
@@ -376,6 +405,7 @@ int Editor::fitMeasure (int staff, int measure, int layer, bool cascade)
 
 void Editor::afterEdit (int staff, int measure, int layer)
 {
+    if (! filling) lastEdited = { true, staff, measure, layer };
     const int before = (int) score.staves[staff].measures[measure].layers[layer].size();
     int carried = 0;
     if (score.contentLength (staff, measure, layer) > score.measureCapacity (measure))
@@ -567,6 +597,15 @@ void Editor::startTuplet (int actual, int normal)
 // ---------------------------------------------------------------- commands
 
 bool Editor::perform (Command cmd, int arg)
+{
+    if (cmd == Command::Undo || cmd == Command::Redo) lastEdited.valid = false;
+    const bool ok = performInner (cmd, arg);
+    if (cmd == Command::Undo || cmd == Command::Redo) lastEdited.valid = false;
+    else fillLeftMeasure();
+    return ok;
+}
+
+bool Editor::performInner (Command cmd, int arg)
 {
     message.clear();
     // a too-full measure waits for its answer (undo also cancels it)

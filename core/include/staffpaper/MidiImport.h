@@ -6,6 +6,7 @@
 
 #include "staffpaper/Score.h"
 
+#include <utility>
 #include <vector>
 
 namespace staffpaper
@@ -35,5 +36,9 @@ struct ImportOptions
 
 // High or low notes get octave lines when the score is drawn, like any others.
 Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& options = {});
+
+// Written values {value, dots} for `len` ticks starting `rel` into a measure of
+// this meter, split so the beats show (used for notes and for filling rests).
+std::vector<std::pair<int, int>> beatValues (Tick rel, Tick len, const TimeSig& meter);
 
 } // namespace staffpaper

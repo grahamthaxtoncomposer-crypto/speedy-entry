@@ -69,7 +69,7 @@ private:
     IconButton stopAll { Icon::Stop }, song { Icon::None, "SONG" }, quantize { Icon::None, "Q" };
     juce::TextEditor nameEditor;
 
-    static constexpr int kSlot = 58, kGap = 4;
+    static constexpr int kSlot = 58, kGap = 4, kPad = 6;
     juce::Rectangle<int> slotsArea() const;
     juce::Rectangle<int> slotArea (int i) const; // i >= size() are empty slots
     juce::Rectangle<int> launchButton (int i) const;

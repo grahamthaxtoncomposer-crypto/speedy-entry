@@ -78,6 +78,14 @@ std::vector<Piece> splitDuration (Tick rel, Tick len, Tick beat)
 }
 } // namespace
 
+std::vector<std::pair<int, int>> beatValues (Tick rel, Tick len, const TimeSig& meter)
+{
+    std::vector<std::pair<int, int>> out;
+    if (len <= 0) return out;
+    for (const auto& p : splitDuration (rel, len, beatOf (meter))) out.push_back ({ p.value, p.dots });
+    return out;
+}
+
 Score scoreFromMidiNotes (std::vector<ImportNote> notes, const ImportOptions& opt)
 {
     const Tick grid = std::max<Tick> (opt.grid, baseTicksForValue (1));

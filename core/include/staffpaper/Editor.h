@@ -61,6 +61,8 @@ public:
     explicit Editor (Score& score);
 
     // Run a command. Returns false when nothing changed (so the caller can let the key through).
+    // Leaving a measure you were writing in fills the rest of it with rests (the plug-in turns this on).
+    bool fillOnLeave = false;
     bool perform (Command cmd, int arg = 0);
     bool perform (const Binding& b) { return perform (b.command, b.arg); }
 
@@ -206,6 +208,11 @@ private:
     void clampCursor();
     void changed();
     void navigated() { last.valid = false; }
+    // The measure (staff, layer) last edited: once the cursor leaves it, what's left of it fills with rests.
+    struct EditedMeasure { bool valid = false; int staff = 0, measure = 0, layer = 0; } lastEdited;
+    bool filling = false;
+    void fillLeftMeasure();
+    bool performInner (Command cmd, int arg);
     bool moveEntry (int delta);
     bool alterTarget (int delta, bool wholeMeasure);
     bool enharmonic (bool wholeMeasure);

@@ -750,6 +750,7 @@ void StaffPaperEditor::bindEditor()
     const int clipNow = remote.active ? remote.clip : prj.selectedClip;
     const bool sameClip = editor != nullptr && editorClip == clipNow && editorUid == uidNow;
     editor = std::make_unique<Editor> (shownScore());
+    editor->fillOnLeave = true; // leaving a measure you were writing in fills it with rests
     if (sameClip) editor->setCursor (oldCursor);
     if (proc.tool == 1) editor->setFrameActive (false);
     editorClip = clipNow;
@@ -850,7 +851,23 @@ void StaffPaperEditor::refreshToolbar()
     hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
     speedyTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
     selectTool.setToggleState (proc.tool == 1, juce::dontSendNotification);
-    gridBox.setEnabled (proc.tool == 1);
+    // each tool has its own second row: Speedy's has Insert and the entry palettes, Select's the grid and selection
+    {
+        const bool speedy = proc.tool != 1;
+        const bool changed = insertButton.isVisible() != speedy || gridBox.isVisible() == speedy;
+        insertButton.setVisible (speedy);
+        gridBox.setVisible (! speedy);
+        if (! paletteForTool (openPalette))
+        {
+            int want = lastPalette[(size_t) (speedy ? 0 : 1)];
+            if (! paletteForTool (want))
+                for (int i = 0; i < (int) palettes.size(); ++i)
+                    if (paletteForTool (i)) { want = i; break; }
+            showPalette (want);
+        }
+        else if (changed)
+            resized();
+    }
 
     auto& prj = proc.project;
     const int sel = prj.selectedClip;
@@ -1103,6 +1120,15 @@ void StaffPaperEditor::buildPalettes()
     navP.items.push_back (item (C::MeasureMenu, 0, u ("Measure\xe2\x80\xa6"), "Meter, key, barlines, repeats, endings...", Icon::Menu));
     palettes.push_back (navP);
 
+    // the hierarchy: entering music belongs to Speedy, selecting to Select; marks and moving to both
+    for (auto& pal : palettes)
+    {
+        if (pal.name == "Notes" || pal.name == "Rests" || pal.name == "Pitch" || pal.name == "Ties & beams") pal.tools = 1;
+        if (pal.name == "Select") pal.tools = 2;
+    }
+    for (int i = 0; i < (int) palettes.size(); ++i)
+        if (palettes[(size_t) i].name == "Select") lastPalette[1] = i;
+
     for (int i = 0; i < (int) palettes.size(); ++i)
     {
         auto b = std::make_unique<IconButton> (Icon::None, palettes[(size_t) i].name);
@@ -1117,9 +1143,16 @@ void StaffPaperEditor::buildPalettes()
     showPalette (juce::jlimit (0, (int) palettes.size() - 1, openPalette));
 }
 
+bool StaffPaperEditor::paletteForTool (int index) const
+{
+    if (index < 0 || index >= (int) palettes.size()) return false;
+    return (palettes[(size_t) index].tools & (proc.tool == 1 ? 2 : 1)) != 0;
+}
+
 void StaffPaperEditor::showPalette (int index)
 {
     openPalette = index;
+    lastPalette[(size_t) (proc.tool == 1 ? 1 : 0)] = index;
     for (int i = 0; i < (int) paletteTabs.size(); ++i)
         paletteTabs[(size_t) i]->setToggleState (i == index, juce::dontSendNotification);
     paletteButtons.clear();
@@ -1430,26 +1463,37 @@ void StaffPaperEditor::resized()
     {
         auto b = row (r.removeFromTop (kToolbarH));
         std::vector<std::vector<Item>> groups;
-        groups.push_back ({ { &speedyTool, fit (speedyTool), 0 }, { &selectTool, fit (selectTool), 8 }, { &insertButton, fit (insertButton), 0 } });
+        groups.push_back ({ { &speedyTool, fit (speedyTool), 0 }, { &selectTool, fit (selectTool), 0 } });
         std::vector<Item> layers;
         layers.push_back ({ &layerCaption, 44, 6 });
         for (int l = 0; l < kLayers; ++l) layers.push_back ({ &layerButtons[l], 34, 0 });
         groups.push_back (layers);
         groups.push_back ({ { &clefButton, std::max (100, fit (clefButton)), 8 }, { &grandStaffButton, fit (grandStaffButton), 8 },
                             { &staffUpButton, 38, 0 }, { &staffDownButton, 38, 8 }, { &scoreButton, fit (scoreButton), 0 } });
-        groups.push_back ({ { &gridBox, 150, 0 } });
         layoutRow (b, groups, separators, false);
     }
 
     // palette row: tabs, then the open palette's buttons, widened to fill the row
     {
         auto b = row (r.removeFromTop (kPaletteH));
+        // the tool's own control first: Insert for Speedy, the grid for Select
+        std::vector<Item> lead;
+        if (proc.tool == 1) lead.push_back ({ &gridBox, 150, 0 });
+        else lead.push_back ({ &insertButton, fit (insertButton), 0 });
+        // then only the palettes this tool uses
         std::vector<Item> tabs;
+        std::vector<size_t> shownTabs;
         for (size_t i = 0; i < paletteTabs.size(); ++i)
         {
-            paletteTabs[i]->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0)
-                                               | (i + 1 < paletteTabs.size() ? juce::Button::ConnectedOnRight : 0));
-            tabs.push_back ({ paletteTabs[i].get(), paletteTabs[i]->idealWidth() + 6, 0 });
+            const bool on = paletteForTool ((int) i);
+            paletteTabs[i]->setVisible (on);
+            if (on) shownTabs.push_back (i);
+        }
+        for (size_t k = 0; k < shownTabs.size(); ++k)
+        {
+            auto& t = paletteTabs[shownTabs[k]];
+            t->setConnectedEdges ((k > 0 ? juce::Button::ConnectedOnLeft : 0) | (k + 1 < shownTabs.size() ? juce::Button::ConnectedOnRight : 0));
+            tabs.push_back ({ t.get(), t->idealWidth() + 6, 0 });
         }
         int tabsW = 0;
         for (auto& t : tabs) tabsW += t.w;
@@ -1457,12 +1501,14 @@ void StaffPaperEditor::resized()
         int buttonsW = 0;
         for (auto& pb : paletteButtons) buttonsW += std::max (38, pb->idealWidth()) + gapButtons;
         buttonsW -= gapButtons;
-        const int room = b.getWidth() - tabsW - 20 - buttonsW;
+        int leadW = 0;
+        for (auto& it : lead) leadW += it.w;
+        const int room = b.getWidth() - leadW - 20 - tabsW - 20 - buttonsW;
         // share the spare room out over the buttons (up to a sensible size)
         const int extra = paletteButtons.empty() ? 0 : juce::jlimit (0, 26, room / (int) paletteButtons.size());
         std::vector<Item> buttons;
         for (auto& pb : paletteButtons) buttons.push_back ({ pb.get(), std::max (38, pb->idealWidth()) + extra, gapButtons });
-        layoutRow (b, { tabs, buttons }, separators, true);
+        layoutRow (b, { lead, tabs, buttons }, separators, true);
     }
 
     r.removeFromBottom (kStatusH);
