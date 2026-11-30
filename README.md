@@ -39,9 +39,13 @@ see `resources/fonts/OFL.txt`).
   each other through a small block of shared memory, also across separate
   plug-in processes and between the CLAP and VST3 builds.
 - Delete keys: forward delete turns a note into a rest; back delete removes it
-  and closes the gap. Enter adds the crossbar's pitch to the note under the bar.
-- Every command has a button: palettes for Notes, Rests, Pitch, Ties & beams,
-  Articulations, Dynamics, Select and Move. Tooltips show the keys.
+  and closes the gap in the measure. Cmd+Delete, the Delete... buttons and
+  Delete in the Select tool ask how: turn into rests, close the gap in the
+  measure (rests fill its end), or close the gap in the whole clip (the music
+  after moves back and is barred again), or Cancel. "Do this every time" and
+  Settings make the choice stick. Enter adds the crossbar's pitch to the note
+  under the bar.
+- Every command has a button in a palette. Tooltips show the keys.
 - Speedy-style entry with the Mac keys: number keys 1-8 (64th to double whole),
   arrows for pitch, `.` dot, `+`/`-` half steps, `9` respell, `*` accidental,
   `=`/`T` tie, Option+number tuplets (Option+1 any ratio), Option+Shift+number
@@ -52,7 +56,10 @@ see `resources/fonts/OFL.txt`).
   buttons. Other layers are greyed while you type.
 - Speedy and Select tools, each with its own second row: Speedy has Insert and
   the entry palettes (Notes, Rests, Pitch, Ties & beams), Select has the grid and
-  the Select palette; Articulations, Octaves, Dynamics and Move are in both.
+  its own palettes for the selected music (Select, Edit, Transpose, Rhythm,
+  Stems & beams: transpose by step, half step or octave, double or halve the
+  note values, flip stems, join beams); Articulations, Octaves, Dynamics and
+  Move are in both and act on every selected note.
   Leaving a measure you were writing in fills the rest of it with rests.
 - Selecting: Select by dragging (snaps to the grid: free, 128th
   to double whole, or whole measures), Shift+arrows, Cmd+A. Cmd+C / Cmd+X /
@@ -77,8 +84,10 @@ see `resources/fonts/OFL.txt`).
   long notes tie over bar lines, voices go into layers (highest in layer 1),
   a grand staff when the notes need both clefs, meter and key from the file,
   each note keeps its velocity. High notes get octave lines by themselves.
-- Pick a slur, dynamic, staccato, tenuto or accent by clicking it: dotted lines
-  and handles show its notes; drag a handle to another note, Delete removes it
+- Pick a slur, tie, dynamic, staccato, tenuto, accent, octave line, clef
+  change, key or time signature change by clicking it: dotted lines and
+  handles show its notes (drag a handle to another note), Delete removes it;
+  after a deleted clef or signature the one before it carries on
 - **Commands** button (Cmd+K) lists every command; the key map is a text file
   you can edit
 

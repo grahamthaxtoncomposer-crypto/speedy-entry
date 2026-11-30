@@ -142,6 +142,7 @@ void StaffPaperProcessor::cacheState()
     xml.setAttribute ("tool", tool);
     xml.setAttribute ("grid", grid);
     xml.setAttribute ("overflow", overflow);
+    xml.setAttribute ("delete", deleteMode);
     xml.setAttribute ("zoom", zoom);
     xml.setAttribute ("tempo", ownTempo.load());
     xml.setAttribute ("uid", juce::String::toHexString ((juce::int64) scoreUid));
@@ -226,6 +227,7 @@ void StaffPaperProcessor::applyState (const juce::String& text)
     tool = xml->getIntAttribute ("tool", 0);
     grid = xml->getIntAttribute ("grid", 0);
     overflow = juce::jlimit (0, 4, xml->getIntAttribute ("overflow", 0));
+    deleteMode = juce::jlimit (0, 3, xml->getIntAttribute ("delete", 0));
     zoom = (float) xml->getDoubleAttribute ("zoom", 9.0);
     ownTempo.store (xml->getDoubleAttribute ("tempo", 120.0));
     if (xml->hasAttribute ("uid"))

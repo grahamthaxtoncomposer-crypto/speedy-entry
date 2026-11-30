@@ -155,6 +155,7 @@ private:
     void showColourMenu();
     void showClefMenu();
     void showOverflowWindow();
+    void showDeleteWindow();
     void buildPalettes();
     void showPalette (int index);
     juce::String keysFor (staffpaper::Command, int arg) const;

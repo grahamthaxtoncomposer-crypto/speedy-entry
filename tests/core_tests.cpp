@@ -350,8 +350,12 @@ static void testCopyPaste()
     // clear leaves rests
     ed.setCursor ({ 0, 2, 0, 30 });
     ed.perform (Command::SelectMeasure);
-    ed.perform (Command::DeleteEntry);
+    ed.perform (Command::ClearToRest);
     CHECK (s.staves[0].measures[2].layers[0].size() == 4 && s.staves[0].measures[2].layers[0][0].rest);
+    // back delete on a selection closes the gap in the measure (a whole rest fills it)
+    ed.perform (Command::DeleteEntry);
+    CHECK (s.staves[0].measures[2].layers[0].size() == 1 && s.staves[0].measures[2].layers[0][0].rest
+           && s.staves[0].measures[2].layers[0][0].value == 7);
 }
 
 static void testDynamics()
@@ -848,6 +852,129 @@ static void testMidiImport()
     CHECK (ce.size() == 3 && ce[0].value == 5 && ce[0].dots == 1 && ce[2].value == 5 && ce[2].dots == 0);
 }
 
+
+static void testDeleteMusic()
+{
+    using D = Editor::DeleteMode;
+    // two measures of quarters: C D E F | G A B C
+    auto setup = [] (Score& s, Editor& ed) {
+        s = Score::makeEmpty (3);
+        ed.setCursor ({ 0, 0, 0, 28 });
+        for (int d : { 28, 29, 30, 31, 32, 33, 34, 35 })
+        {
+            auto c = ed.cursor();
+            c.dia = d;
+            ed.setCursor (c);
+            ed.perform (Command::EnterValue, 5);
+        }
+    };
+    auto dia = [] (const Score& s, int m, int i) { const auto& e = s.staves[0].measures[(size_t) m].layers[0][(size_t) i]; return e.rest ? -1 : e.notes[0].pitch.dia; };
+    {
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.deleteMusic (D::Rests));
+        CHECK (s.staves[0].measures[0].layers[0].size() == 4 && dia (s, 0, 1) == -1 && dia (s, 0, 2) == 30);
+    }
+    {
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.deleteMusic (D::CloseMeasure));
+        // C E F and a quarter rest at the end; the next measure is untouched
+        CHECK (dia (s, 0, 0) == 28 && dia (s, 0, 1) == 30 && dia (s, 0, 2) == 31 && dia (s, 0, 3) == -1);
+        CHECK (s.contentLength (0, 0) == 4 * PPQ && dia (s, 1, 0) == 32);
+    }
+    {
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        CHECK (ed.deleteMusic (D::CloseClip));
+        // D E F G | A B C and a quarter rest; the measure after stays empty
+        CHECK (dia (s, 0, 0) == 29 && dia (s, 0, 3) == 32 && dia (s, 1, 0) == 33 && dia (s, 1, 2) == 35 && dia (s, 1, 3) == -1);
+        CHECK (s.staves[0].measures[2].layers[0].empty());
+        ed.perform (Command::Undo);
+        CHECK (dia (s, 0, 0) == 28);
+    }
+    {
+        // an eighth taken out of a whole clip: the music after moves half a beat, tied over the barline
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setSelection ({ true, 0, 0, PPQ, 2 * PPQ });
+        CHECK (ed.deleteMusic (D::CloseClip));
+        CHECK (dia (s, 0, 1) == 30 && dia (s, 0, 3) == 32 && dia (s, 1, 0) == 33);
+        CHECK (s.contentLength (0, 0) == 4 * PPQ && s.contentLength (0, 1) == 4 * PPQ);
+        CHECK (! ed.selection().active);
+    }
+    {
+        // the box: Ask calls back; the key commands don't ask
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        bool asked = false;
+        ed.onDeleteAsk = [&] { asked = true; };
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.perform (Command::DeleteMusic) && asked && dia (s, 0, 1) == 29);
+        ed.deletePolicy = D::CloseMeasure;
+        asked = false;
+        CHECK (ed.perform (Command::DeleteMusic) && ! asked && dia (s, 0, 1) == 30);
+    }
+    {
+        // a tie into deleted music goes; a slur starting in it moves to the next note
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        auto& m0 = s.staves[0].measures[0].layers[0];
+        m0[0].notes[0].tieToNext = true;
+        m0[1].slurStart = true;
+        m0[3].slurEnd = true;
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.deleteMusic (D::CloseMeasure));
+        CHECK (! m0[0].notes[0].tieToNext && m0[1].slurStart && m0[2].slurEnd);
+    }
+    {
+        // transposing and doubling the selection
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setSelection ({ true, 0, 0, 0, 2 * PPQ });
+        CHECK (ed.perform (Command::Transpose, 1) && dia (s, 0, 0) == 29 && dia (s, 0, 1) == 30 && dia (s, 0, 2) == 30);
+        CHECK (ed.perform (Command::Transpose, 3) && s.staves[0].measures[0].layers[0][0].notes[0].pitch.midi() == 63);
+        CHECK (ed.perform (Command::Transpose, 6) && s.staves[0].measures[0].layers[0][0].notes[0].pitch.midi() == 51);
+        CHECK (ed.perform (Command::DoubleDurations));
+        // two halves, then the rest moved along: E F | G A B C | 
+        CHECK (s.staves[0].measures[0].layers[0][0].value == 6 && s.staves[0].measures[0].layers[0].size() == 2);
+        CHECK (dia (s, 1, 0) == 30 && dia (s, 2, 0) == 34);
+        CHECK (ed.selection().end == 4 * PPQ);
+        CHECK (ed.perform (Command::HalveDurations) && s.staves[0].measures[0].layers[0].size() == 4 && dia (s, 1, 0) == 32);
+        // articulations go on every selected note
+        CHECK (ed.perform (Command::Staccato));
+        CHECK (s.staves[0].measures[0].layers[0][0].staccato && s.staves[0].measures[0].layers[0][1].staccato
+               && ! s.staves[0].measures[0].layers[0][2].staccato);
+    }
+    {
+        // clefs, signatures and ties picked and deleted
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        s.staves[0].measures[1].clefChange = Clef::Bass;
+        s.measures[1].timeSig = TimeSig { 3, 4 };
+        s.measures[1].keyFifths = 2;
+        s.staves[0].measures[0].layers[0][2].clefBefore = Clef::Alto;
+        s.staves[0].measures[0].layers[0][0].notes[0].tieToNext = true;
+        CHECK (ed.removeMark (6, 0, 0, 1, -1, 1, -1) && ! s.staves[0].measures[1].clefChange);
+        CHECK (ed.removeMark (6, 0, 0, 0, 2, 0, 2) && ! s.staves[0].measures[0].layers[0][2].clefBefore);
+        CHECK (ed.removeMark (7, 0, 0, 1, -1, 1, -1) && ! s.measures[1].timeSig);
+        CHECK (ed.removeMark (8, 0, 0, 1, -1, 1, -1) && ! s.measures[1].keyFifths);
+        CHECK (ed.removeMark (9, 0, 0, 0, 0, 0, 0) && ! s.staves[0].measures[0].layers[0][0].notes[0].tieToNext);
+        CHECK (! ed.removeMark (7, 0, 0, 0, -1, 0, -1)); // the opening meter stays
+    }
+}
+
 int main()
 {
     testPitch();
@@ -872,6 +999,7 @@ int main()
     testOctaveLines();
     testFillOnLeave();
     testMidiImport();
+    testDeleteMusic();
     if (failures == 0) std::printf ("all core tests passed\n");
     return failures == 0 ? 0 : 1;
 }

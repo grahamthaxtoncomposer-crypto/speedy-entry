@@ -130,7 +130,8 @@ public:
     // or move its ends to other notes (the change is kept, the automatic lines leave it alone).
     bool removeOctaveLine (int staff, int layer, const OctaveSpan& line);
     bool reshapeOctaveLine (int staff, int layer, const OctaveSpan& line, int m0, int i0, int m1, int i1);
-    // Other marks picked on the staff (kind 1 slur, 2 dynamic, 3 staccato, 4 tenuto, 5 accent),
+    // Other marks picked on the staff (kind 1 slur, 2 dynamic, 3 staccato, 4 tenuto, 5 accent, 6 clef change
+    // (i0 -1 = at the start of measure m0), 7 time signature, 8 key signature (of measure m0), 9 tie (of note i1)),
     // on note (m0, i0) (a slur runs to (m1, i1)): take it off, or move it (a slur's end) to another note.
     bool removeMark (int kind, int staff, int layer, int m0, int i0, int m1, int i1);
     bool moveMark (int kind, int staff, int layer, int m0, int i0, int m1, int i1, int end, int toM, int toI);
@@ -156,6 +157,26 @@ public:
     int overflowMeasure() const { return pendingOverflow.valid ? pendingOverflow.measure : -1; }
     // A meter that fits the too-full measure (e.g. 5/4), if there is one.
     std::optional<TimeSig> fittingMeter() const;
+
+    // Deleting music: the selection, or the note or rest at the insertion bar.
+    enum class DeleteMode
+    {
+        Ask,          // call onDeleteAsk and wait for deleteMusic (Rests when nobody asks)
+        Rests,        // turn it into rests of the same length; nothing moves
+        CloseMeasure, // close the gap in the measure: the music after it moves left, rests fill the end of the measure
+        CloseClip     // close the gap in the whole clip: all the music after it moves left and is barred again
+    };
+    DeleteMode deletePolicy = DeleteMode::Ask;
+    std::function<void()> onDeleteAsk;
+    bool deleteMusic (DeleteMode how);
+    // Something that Command::DeleteMusic would delete.
+    bool hasMusicToDelete() const;
+
+    // Transpose the selection (or the note at the insertion bar): kind 1 up a step,
+    // 2 down a step, 3 up a half step, 4 down a half step, 5 up an octave, 6 down an octave.
+    bool transpose (int kind);
+    // Double or halve the note values of the selection; the music after it moves along.
+    bool scaleDurations (bool doubleThem);
 
     // Called after every change; the plugin rebuilds playback from it.
     std::function<void()> onChange;
@@ -216,6 +237,14 @@ private:
     bool moveEntry (int delta);
     bool alterTarget (int delta, bool wholeMeasure);
     bool enharmonic (bool wholeMeasure);
+    // the commands that act on every selected entry when there is a selection
+    bool applyToSelection (Command cmd);
+    void forSelected (const std::function<void (Entry&, int staff, int measure, int layer, int index)>& f);
+    // the run of entries of one staff's layer from measure m0 to the end, laid out into measures again from m0
+    void rebarFrom (int staff, int layer, int m0, std::vector<Entry> run);
+    void padMeasure (int staff, int measure, int layer);
+    void trimMeasuresTo (int count);
+    bool deleteRange (int staff, int layer, Tick from, Tick to, DeleteMode how, int onlyM = -1, int onlyI = -1);
 };
 
 // Split a length into tie-able note values (largest first, dotted where possible).

@@ -777,7 +777,7 @@ void StaffView::paint (juce::Graphics& g)
     {
         g.setColour (theme.muted);
         g.setFont (juce::FontOptions (12.0f));
-        g.drawText (tool == Tool::Select ? "Select: drag over music, Cmd+C / Cmd+V" : "Click a measure or press Esc to enter notes",
+        g.drawText (tool == Tool::Select ? "Select: click or drag over music; Delete asks how" : "Click a measure or press Esc to enter notes",
                     getLocalBounds().withTrimmedBottom ((int) laneHeight()).reduced (10, 6), juce::Justification::topRight);
     }
     drawLane (g);
@@ -892,32 +892,46 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
     bool clefHere = sysStart;
     for (int s = 0; s < nStaves; ++s)
         if (score->staves[(size_t) s].measures[(size_t) m].clefChange) clefHere = true;
+    // clef changes, key and time signatures can be picked (and deleted); the opening ones can't
+    auto staffBox = [this] (int s, float x, float w) {
+        return juce::Rectangle<float> (x - space * 0.3f, yForPos (s, 4) - space * 1.2f, w + space * 0.6f, space * 6.4f);
+    };
+    auto headerHit = [&] (int kind, int s, juce::Rectangle<float> box) {
+        const auto c = box.getCentre();
+        addHit (kind, s, 0, m, -1, m, -1, box, c, c, c, c, false);
+    };
     if (clefHere)
     {
+        const float w = sysStart ? clefWidth() : space * 2.8f;
         for (int s = 0; s < nStaves; ++s)
             if (sysStart || score->staves[(size_t) s].measures[(size_t) m].clefChange)
             {
-                g.setColour (staffInk (s));
+                const bool change = score->staves[(size_t) s].measures[(size_t) m].clefChange.has_value();
+                g.setColour (change && isPicked (6, s, 0, m, -1) ? theme.selection() : staffInk (s));
                 drawClef (g, score->clefAt (s, m), s, hx, ! sysStart);
+                if (change && m > 0) headerHit (6, s, staffBox (s, hx, w - space * 0.6f));
             }
-        hx += (sysStart ? clefWidth() : space * 2.8f);
+        hx += w;
     }
     if ((sysStart && score->keyAt (m) != 0) || info.keyFifths)
     {
         const int k = score->keyAt (m);
+        const float w = (float) std::abs (k) * space * 1.0f + (k != 0 ? space * 0.6f : 0.0f);
         for (int s = 0; s < nStaves; ++s)
         {
-            g.setColour (staffInk (s));
+            g.setColour (info.keyFifths && isPicked (8, s, 0, m, -1) ? theme.selection() : staffInk (s));
             drawKeySig (g, k, score->clefAt (s, m), s, hx);
+            if (info.keyFifths && m > 0) headerHit (8, s, staffBox (s, hx, std::max (w, space * 1.6f) - space * 0.4f));
         }
-        hx += (float) std::abs (k) * space * 1.0f + (k != 0 ? space * 0.6f : 0.0f);
+        hx += w;
     }
     if ((m == 0) || info.timeSig)
     {
         for (int s = 0; s < nStaves; ++s)
         {
-            g.setColour (staffInk (s));
+            g.setColour (m > 0 && isPicked (7, s, 0, m, -1) ? theme.selection() : staffInk (s));
             drawTimeSig (g, score->timeSigAt (m), s, hx);
+            if (m > 0) headerHit (7, s, staffBox (s, hx, space * 2.2f));
         }
         hx += space * 2.8f;
     }
@@ -975,8 +989,8 @@ juce::Colour StaffView::entryColour (int s, int m, int l, int i, const Entry& e,
 {
     if (isOther (s)) return e.hidden ? theme.hidden.withAlpha (0.4f) : otherInk (s);
     // the note(s) a picked mark belongs to take the selection colour
-    if (! forMarks && picked.active && picked.staff == s && picked.layer == l
-        && ((m == picked.span.m0 && i == picked.span.i0) || (m == picked.span.m1 && i == picked.span.i1)))
+    if (! forMarks && picked.active && picked.kind <= 9 && picked.staff == s && picked.layer == l
+        && ((m == picked.span.m0 && i == picked.span.i0) || (picked.kind <= 5 && m == picked.span.m1 && i == picked.span.i1)))
         return theme.selection();
     if (editor && editor->selection().active)
     {
@@ -1008,7 +1022,11 @@ void StaffView::drawEntry (juce::Graphics& g, int s, int m, int l, int i)
         float clefX = eg.x - space * 3.0f;
         for (int ni = 0; ni < (int) e.notes.size(); ++ni)
             if (score->displayedAccidental (s, m, i, ni, l)) { clefX -= space * 1.4f; break; }
+        if (isPicked (6, s, l, m, i)) g.setColour (theme.selection());
         drawClef (g, *e.clefBefore, s, clefX, true);
+        const auto box = juce::Rectangle<float> (clefX - space * 0.3f, yForPos (s, 4) - space * 1.2f, space * 2.6f, space * 6.4f);
+        addHit (6, s, l, m, i, m, i, box, box.getCentre(), box.getCentre(), box.getCentre(), box.getCentre(), false);
+        g.setColour (markCol);
     }
 
     if (e.dynamic)
@@ -1277,8 +1295,9 @@ void StaffView::drawTiesAndSlurs (juce::Graphics& g)
                 {
                     const auto& n2 = entryAt (refs[r + 1]);
                     const auto& eg2 = geomAt (refs[r + 1]);
-                    for (const auto& n : e.notes)
+                    for (int ni = 0; ni < (int) e.notes.size(); ++ni)
                     {
+                        const auto& n = e.notes[(size_t) ni];
                         if (! n.tieToNext || n2.rest) continue;
                         bool match = false;
                         for (const auto& m2 : n2.notes) match = match || m2.pitch.midi() == n.pitch.midi();
@@ -1286,7 +1305,16 @@ void StaffView::drawTiesAndSlurs (juce::Graphics& g)
                         const int pos = staffPosition (n.pitch.dia, clef);
                         const bool above = ! eg.stemUp;
                         const float y = yForPos (s, pos) + (above ? -space * 0.5f : space * 0.5f);
-                        curve (eg.x + headWidth() + space * 0.2f, y, eg2.x - space * 0.2f, y, above, space * 0.5f);
+                        const float x0 = eg.x + headWidth() + space * 0.2f, x1 = eg2.x - space * 0.2f;
+                        const bool tiePicked = isPicked (9, s, l, refs[r].m, refs[r].i) && picked.span.i1 == ni;
+                        if (tiePicked) g.setColour (theme.selection());
+                        curve (x0, y, x1, y, above, space * 0.5f);
+                        if (tiePicked) g.setColour (entryColour (s, refs[r].m, l, refs[r].i, e, true));
+                        // the tie's middle picks it (the ends belong to the notes)
+                        const float mx0 = x0 + (x1 - x0) * 0.2f, mx1 = x1 - (x1 - x0) * 0.2f;
+                        const auto box = juce::Rectangle<float> (mx0, above ? y - space * 0.9f : y - space * 0.1f, std::max (space, mx1 - mx0), space);
+                        addHit (9, s, l, refs[r].m, refs[r].i, refs[r].m, ni, box, box.getCentre(), box.getCentre(), box.getCentre(),
+                                box.getCentre(), false);
                     }
                 }
 
@@ -1484,9 +1512,21 @@ void StaffView::drawPicked (juce::Graphics& g)
 {
     const auto* h = pickedHit();
     if (! h) return;
-    // dotted lines from the mark to the note(s) it belongs to, with handles to drag them to other notes
     const auto col = theme.selection();
     g.setColour (col);
+    if (h->kind >= 6)
+    {
+        // clefs, signatures and ties don't move to other notes: a dotted box shows what is picked
+        if (h->kind == 9) return; // the tie itself is coloured
+        juce::Path p;
+        p.addRoundedRectangle (h->area, space * 0.4f);
+        juce::Path d;
+        const float dash[] = { 2.0f, 3.0f };
+        juce::PathStrokeType (1.2f).createDashedStroke (d, p, dash, 2);
+        g.fillPath (d);
+        return;
+    }
+    // dotted lines from the mark to the note(s) it belongs to, with handles to drag them to other notes
     auto dotted = [&] (juce::Point<float> a, juce::Point<float> b) {
         juce::Path p;
         p.startNewSubPath (a);
@@ -1813,6 +1853,14 @@ bool StaffView::keyPressed (const juce::KeyPress& kp)
         }
         if (kp == juce::KeyPress::escapeKey) return true;
     }
+    // the Select tool: Delete and Backspace ask how to delete the selected music
+    if (tool == Tool::Select && (kp == juce::KeyPress::deleteKey || kp == juce::KeyPress::backspaceKey)
+        && ! kp.getModifiers().isAnyModifierKeyDown())
+    {
+        if (onKey) onKey (kp == juce::KeyPress::deleteKey ? "delete" : "backspace", "DeleteMusic");
+        runCommand (Command::DeleteMusic);
+        return true;
+    }
     const auto candidates = keyCandidates (kp);
     if (candidates.empty()) return false;
     for (const auto& k : candidates)
@@ -1850,7 +1898,8 @@ bool StaffView::runCommand (Command cmd, int arg)
             return true;
         }
         case Command::GrandStaff: case Command::SetClef: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
-        case Command::OctaveLine:
+        case Command::OctaveLine: case Command::DeleteMusic: case Command::DoubleDurations: case Command::HalveDurations:
+        case Command::Transpose:
             spacingDirty = true;
             break;
         default: break;
@@ -1966,7 +2015,7 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
     drag = Drag::None;
 
     // octave lines: drag a picked line's end to another note, or pick a line
-    if (const auto* h = pickedHit())
+    if (const auto* h = pickedHit(); h && h->kind < 6)
         for (int end = 0; end < (h->twoEnds ? 2 : 1); ++end)
         {
             const auto pt = (end == 0 ? h->startNote : h->endNote) - juce::Point<float> (scrollX, scrollY);
@@ -2292,7 +2341,7 @@ void StaffView::showMeasureMenu (int m, juce::Rectangle<int> area)
         time.addSubMenu ("Other " + juce::String (num) + "/...", sub);
     }
     if (m > 0 && score->measures[(size_t) m].timeSig)
-        time.addItem ("Remove meter change", act ([m] (Score& s) { s.measures[(size_t) m].timeSig.reset(); }));
+        time.addItem ("Delete the time signature change", act ([m] (Score& s) { s.measures[(size_t) m].timeSig.reset(); }));
     menu.addSubMenu ("Time signature", time);
 
     juce::PopupMenu key;
@@ -2302,7 +2351,7 @@ void StaffView::showMeasureMenu (int m, juce::Rectangle<int> area)
             else s.measures[(size_t) m].keyFifths = k;
         }));
     if (m > 0 && score->measures[(size_t) m].keyFifths)
-        key.addItem ("Remove key change", act ([m] (Score& s) { s.measures[(size_t) m].keyFifths.reset(); }));
+        key.addItem ("Delete the key signature change", act ([m] (Score& s) { s.measures[(size_t) m].keyFifths.reset(); }));
     menu.addSubMenu ("Key signature", key);
 
     juce::PopupMenu clefStart, clefHere;
@@ -2325,13 +2374,13 @@ void StaffView::showMeasureMenu (int m, juce::Rectangle<int> area)
         }));
     }
     if (hasEntry && score->staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer][(size_t) entry].clefBefore)
-        clefHere.addItem ("Remove clef change here", act ([m, staff, entry, layer] (Score& s) {
+        clefHere.addItem ("Delete the clef change here", act ([m, staff, entry, layer] (Score& s) {
             s.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer][(size_t) entry].clefBefore.reset();
         }));
     if (m > 0 && score->staves[(size_t) staff].measures[(size_t) m].clefChange)
-        clefStart.addItem ("Remove clef change", act ([m, staff] (Score& s) { s.staves[(size_t) staff].measures[(size_t) m].clefChange.reset(); }));
+        clefStart.addItem ("Delete the clef change", act ([m, staff] (Score& s) { s.staves[(size_t) staff].measures[(size_t) m].clefChange.reset(); }));
     menu.addSubMenu ("Clef at start of measure", clefStart);
-    menu.addSubMenu ("Clef before the note at the cursor", clefHere, hasEntry);
+    menu.addSubMenu ("Clef before the note at the insertion bar", clefHere, hasEntry);
 
     juce::PopupMenu dyn;
     for (int d = 0; d < (int) Dynamic::Count; ++d)
@@ -2342,7 +2391,7 @@ void StaffView::showMeasureMenu (int m, juce::Rectangle<int> area)
             if (on) e.dynamic.reset(); else e.dynamic = (Dynamic) d;
         }));
     }
-    menu.addSubMenu ("Dynamic at the cursor", dyn, hasEntry);
+    menu.addSubMenu ("Dynamic at the insertion bar", dyn, hasEntry);
 
     juce::PopupMenu bars;
     for (int b = 0; b < (int) Barline::Count; ++b)

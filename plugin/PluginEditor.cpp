@@ -13,14 +13,14 @@ using namespace staffpaper;
 namespace
 {
 const char* kGroups[][2] = {
-    { "Entering notes", "EnterValue InsertValue EnterRestValue Dot StartTuplet TupletDialog AddChordNote RemoveChordNote ToggleRest ClearToRest DeleteEntry GraceNote SlashGraceNote ToggleInsertMode" },
+    { "Entering notes", "EnterValue InsertValue EnterRestValue Dot StartTuplet TupletDialog AddChordNote RemoveChordNote ToggleRest ClearToRest DeleteEntry DeleteMusic GraceNote SlashGraceNote ToggleInsertMode" },
     { "Pitch and accidentals", "RaiseHalfStep LowerHalfStep RaiseHalfStepMeasure LowerHalfStepMeasure Enharmonic EnharmonicMeasure ToggleAccidental FreezeAccidental AccidentalParens" },
     { "Ties, beams, stems", "TieNext TiePrevious BreakJoinBeam ResetBeams FlatBeam FreezeStem AutoStem HideEntry" },
     { "Layers (voices)", "ToggleVoice SetLayer" },
     { "Articulations, slurs, dynamics (these change playback)", "Staccato Tenuto Accent SlurStart SlurEnd DynamicsMenu SetDynamic" },
     { "Staves and clefs", "GrandStaff SetClef MoveToStaffAbove MoveToStaffBelow" },
     { "Moving around", "CursorUp CursorDown OctaveUp OctaveDown PrevEntry NextEntry PrevMeasure NextMeasure StaffUp StaffDown ToggleFrame PrevClip NextClip" },
-    { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste ClearSelection" },
+    { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste ClearSelection DeleteMusic Transpose DoubleDurations HalveDurations" },
     { "General", "Undo Redo MeasureMenu ShowCommands" },
 };
 
@@ -64,8 +64,17 @@ juce::String describeCommand (Command c, int arg)
         case Command::SelectNext: return "Extend selection right";
         case Command::SelectPrev: return "Extend selection left";
         case Command::ToggleInsertMode: return "Insert mode on / off";
-        case Command::ClearToRest: return "Turn the note into a rest";
-        case Command::DeleteEntry: return "Delete the note and close the gap";
+        case Command::ClearToRest: return "Turn into a rest (nothing moves)";
+        case Command::DeleteEntry: return "Delete and close the gap in the measure";
+        case Command::DeleteMusic: return "Delete... (asks how: turn into rests, close the gap in the measure or the whole clip)";
+        case Command::ClearSelection: return "Turn the selected music into rests";
+        case Command::Transpose:
+        {
+            static const char* t[] = { "Up a step", "Down a step", "Up a half step", "Down a half step", "Up an octave", "Down an octave" };
+            return juce::String ("Transpose: ") + t[juce::jlimit (1, 6, arg) - 1];
+        }
+        case Command::DoubleDurations: return "Double the note values";
+        case Command::HalveDurations: return "Halve the note values";
         case Command::MoveToStaffAbove: return "Move the note to the staff above";
         case Command::MoveToStaffBelow: return "Move the note to the staff below";
         case Command::GrandStaff: return "Grand staff on / off (splits at middle C)";
@@ -175,9 +184,11 @@ struct KeysPanel : public Panel
         }
         out << "Mouse\n";
         out << "  Speedy tool: click a measure to put the insertion bar there and open the entry frame.\n";
-        out << "  Select tool: drag over music to select it (snaps to the Grid), click a note, double-click a measure.\n";
+        out << "  Select tool: drag over music to select it (snaps to the Grid), click a note, Shift-click to add, double-click a measure.\n";
+        out << "  Select tool: Delete or Backspace asks how to delete (turn into rests, close the gap in the measure or the whole clip).\n";
+        out << "  Click a slur, tie, dynamic, articulation, octave line, clef change, key or time signature to select it; Delete removes it.\n";
         out << "  Velocity lane: drag a dot up or down (all selected notes move together); double-click resets it.\n";
-        out << "  Right-click a measure (or " << friendlyKey ({ 'm', ModAlt }) << ") for meter, key, clefs, barlines, repeats, endings, dynamics.\n";
+        out << "  Right-click a measure (or " << friendlyKey ({ 'm', ModAlt }) << ") for time and key signatures, clefs, barlines, repeats, endings, dynamics.\n";
         out << "  Cmd + mouse wheel zooms. Space goes to Bitwig (play / stop).\n";
         text.setText (out, false);
     }
@@ -208,9 +219,9 @@ struct SettingsPanel : public Panel
     juce::Label offsetLabel;
     juce::Slider offset;
     juce::TextButton classical { "Classical defaults" };
-    juce::Label overflowLabel;
-    juce::ComboBox overflowBox;
-    std::function<void (int)> setOverflow;
+    juce::Label overflowLabel, deleteLabel;
+    juce::ComboBox overflowBox, deleteBox;
+    std::function<void (int)> setOverflow, setDeleteMode;
     StaffPaperProcessor& proc;
     std::function<void()> onChanged;
     std::function<bool()> getMidiEntry;
@@ -263,6 +274,16 @@ struct SettingsPanel : public Panel
         overflowBox.onChange = [this] { if (setOverflow) setOverflow (overflowBox.getSelectedId() - 1); };
         addAndMakeVisible (overflowLabel);
         addAndMakeVisible (overflowBox);
+
+        deleteLabel.setText ("When you delete notes", juce::dontSendNotification);
+        deleteLabel.setColour (juce::Label::textColourId, f);
+        for (auto [id, text] : { std::pair<int, const char*> { 1, "Ask each time" }, { 2, "Turn into rests" }, { 3, "Close the gap in the measure" },
+                                 { 4, "Close the gap in the whole clip" } })
+            deleteBox.addItem (text, id);
+        deleteBox.setSelectedId (proc.deleteMode + 1, juce::dontSendNotification);
+        deleteBox.onChange = [this] { if (setDeleteMode) setDeleteMode (deleteBox.getSelectedId() - 1); };
+        addAndMakeVisible (deleteLabel);
+        addAndMakeVisible (deleteBox);
 
         classical.onClick = [this] {
             const PlaybackSettings d;
@@ -330,6 +351,9 @@ struct SettingsPanel : public Panel
         r.removeFromTop (12);
         overflowLabel.setBounds (r.removeFromTop (24));
         overflowBox.setBounds (r.removeFromTop (30).removeFromLeft (260));
+        r.removeFromTop (12);
+        deleteLabel.setBounds (r.removeFromTop (24));
+        deleteBox.setBounds (r.removeFromTop (30).removeFromLeft (260));
     }
 };
 // The window that asks what to do with a note that doesn't fit in the measure.
@@ -344,7 +368,7 @@ struct OverflowPanel : public juce::Component
     std::vector<Choice> choices;
     std::vector<std::unique_ptr<IconButton>> buttons;
     juce::TextEditor num, den;
-    IconButton apply { Icon::None, "Use this meter" };
+    IconButton apply { Icon::None, "Use this time signature" };
     juce::ToggleButton always { "Do this every time (you can change it in Settings)" };
     std::function<void (O, bool, TimeSig)> onChoice; // O::Ask = cancel
     HouseLook& look;
@@ -356,7 +380,7 @@ struct OverflowPanel : public juce::Component
         choices = {
             { O::Tie, "1", "Push into the next measure", "The rest goes into the next measure, tied; its music moves along (asks again if that one is too full)" },
             { O::Push, "2", "Push everything to the end of the clip", "The rest goes on, tied, and all the music after it moves along; measures are added at the end" },
-            { O::Meter, "3", "Change the time signature", "For this measure only; the next one goes back. Type any meter:" },
+            { O::Meter, "3", "Change the time signature", "For this measure only; the next one goes back. Type any time signature:" },
             { O::Leave, "4", "Leave the measure too full", "Sort it out later" },
             { O::Ask, "Esc", "Cancel", "Take the note back out" },
         };
@@ -481,6 +505,99 @@ struct OverflowPanel : public juce::Component
     }
 };
 
+// The window that asks how to delete notes: the same look and wording as the one above.
+struct DeletePanel : public juce::Component
+{
+    using D = Editor::DeleteMode;
+    struct Choice
+    {
+        D what;
+        juce::String key, title, detail;
+    };
+    std::vector<Choice> choices;
+    std::vector<std::unique_ptr<IconButton>> buttons;
+    juce::ToggleButton always { "Do this every time (you can change it in Settings)" };
+    std::function<void (D, bool)> onChoice; // D::Ask = cancel
+    HouseLook& look;
+    juce::Rectangle<int> card;
+    juce::String heading;
+
+    DeletePanel (HouseLook& l, const juce::String& what) : look (l), heading ("Delete " + what)
+    {
+        choices = {
+            { D::Rests, "1", "Turn into rests", "Same length; nothing moves" },
+            { D::CloseMeasure, "2", "Close the gap in the measure", "The music after it in the measure moves left; rests fill the end of the measure" },
+            { D::CloseClip, "3", "Close the gap in the whole clip", "All the music after it moves left and is barred again, to the end of the clip" },
+            { D::Ask, "Esc", "Cancel", "Keep the music as it is" },
+        };
+        for (auto& c : choices)
+        {
+            auto b = std::make_unique<IconButton> (Icon::None, c.title);
+            b->setWantsKeyboardFocus (false);
+            b->setTooltip (c.detail);
+            const auto what = c.what;
+            b->onClick = [this, what] { choose (what); };
+            addAndMakeVisible (*b);
+            buttons.push_back (std::move (b));
+        }
+        always.setWantsKeyboardFocus (false);
+        addAndMakeVisible (always);
+        setWantsKeyboardFocus (true);
+    }
+
+    void choose (D what)
+    {
+        if (onChoice) onChoice (what, always.getToggleState());
+    }
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey) { choose (D::Ask); return true; }
+        if (k == juce::KeyPress::returnKey) { choose (D::Rests); return true; }
+        const auto c = k.getTextCharacter();
+        if (c >= '1' && c <= '3') { choose (choices[(size_t) (c - '1')].what); return true; }
+        return true; // nothing else gets through while we ask
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& p = look.palette();
+        g.fillAll (juce::Colours::black.withAlpha (look.isDark() ? 0.45f : 0.2f));
+        auto r = card.toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (r.translated (0, 4).expanded (2), 14.0f);
+        g.setColour (p.panel);
+        g.fillRoundedRectangle (r, 12.0f);
+        g.setColour (p.line);
+        g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+        g.setColour (p.ink);
+        g.setFont (HouseLook::uiFont (16.0f));
+        g.drawText (heading, card.reduced (20, 0).withHeight (52).withY (card.getY() + 6), juce::Justification::centredLeft);
+        g.setColour (p.muted);
+        g.setFont (HouseLook::uiFont (12.0f, false));
+        for (size_t i = 0; i < buttons.size(); ++i)
+        {
+            const auto b = buttons[i]->getBounds();
+            g.drawText (choices[i].key, b.getRight() + 8, b.getY(), 40, b.getHeight(), juce::Justification::centredLeft);
+            g.drawText (choices[i].detail, card.getX() + 20, b.getBottom() + 1, card.getWidth() - 40, 16, juce::Justification::centredLeft);
+        }
+    }
+
+    void resized() override
+    {
+        const int rowH = 52;
+        card = getLocalBounds().withSizeKeepingCentre (std::min (620, getWidth() - 20),
+                                                       std::min (getHeight() - 10, 60 + (int) buttons.size() * rowH + 44));
+        auto r = card.reduced (20, 0).withTrimmedTop (58);
+        for (auto& b : buttons)
+        {
+            b->setBounds (r.removeFromTop (32).withWidth (r.getWidth() - 50));
+            r.removeFromTop (20);
+        }
+        always.setBounds (r.removeFromTop (28));
+    }
+};
+
 } // namespace
 
 // --------------------------------------------------------------------------- editor
@@ -547,7 +664,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearButton.setClickingTogglesState (true);
     hearButton.setTooltip ("Hear notes: play each note once, short, as you enter it");
     hearButton.onClick = [this] { proc.project.audition = hearButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
-    exportButton.setTooltip ("Export this clip as MusicXML (.musicxml or compressed .mxl) for Finale, Dorico, Sibelius, MuseScore...");
+    exportButton.setTooltip ("Export this clip as MusicXML (.musicxml or compressed .mxl) for Dorico, Sibelius, MuseScore and other notation apps");
     exportButton.onClick = [this] { exportMusicXml(); };
     dragButton.setTooltip ("Drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
     dragButton.onStateChange = [this] {
@@ -610,7 +727,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     speedyTool.setConnectedEdges (juce::Button::ConnectedOnRight);
     selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
     speedyTool.setTooltip ("Speedy entry: click a measure and type (Esc leaves or re-enters the frame)");
-    selectTool.setTooltip ("Select: drag over music, then Cmd+C / Cmd+X / Cmd+V");
+    selectTool.setTooltip ("Select: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
     speedyTool.onClick = [this] {
         proc.tool = 0;
         staff.setTool (StaffView::Tool::Speedy);
@@ -762,6 +879,11 @@ void StaffPaperEditor::bindEditor()
     editor->onOverflow = [this] {
         juce::Component::SafePointer<StaffPaperEditor> safe (this);
         juce::MessageManager::callAsync ([safe] { if (safe) safe->showOverflowWindow(); });
+    };
+    editor->deletePolicy = (Editor::DeleteMode) juce::jlimit (0, 3, proc.deleteMode);
+    editor->onDeleteAsk = [this] {
+        juce::Component::SafePointer<StaffPaperEditor> safe (this);
+        juce::MessageManager::callAsync ([safe] { if (safe) safe->showDeleteWindow(); });
     };
     editor->onAudition = [this] (const std::vector<int>& notes, int channel) {
         // another track's notes would sound on this track's instrument, so they stay quiet
@@ -961,6 +1083,43 @@ void StaffPaperEditor::ClipTitle::paint (juce::Graphics& g)
     }
 }
 
+void StaffPaperEditor::showDeleteWindow()
+{
+    if (! editor || ! editor->hasMusicToDelete() || overlay) return;
+    const auto& sel = editor->selection();
+    juce::String what = "this note";
+    if (sel.active) what = "the selected music";
+    else
+    {
+        const int t = editor->targetEntry();
+        const auto& c = editor->cursor();
+        const auto& es = shownScore().staves[(size_t) c.staff].measures[(size_t) c.measure].layers[(size_t) c.layer];
+        if (t >= 0 && t < (int) es.size() && es[(size_t) t].rest) what = "this rest";
+    }
+    auto panel = std::make_unique<DeletePanel> (look, what);
+    panel->onChoice = [this] (Editor::DeleteMode how, bool always) {
+        if (always && how != Editor::DeleteMode::Ask)
+        {
+            proc.deleteMode = (int) how;
+            if (editor) editor->deletePolicy = how;
+        }
+        if (editor && how != Editor::DeleteMode::Ask) editor->deleteMusic (how);
+        // never delete the window from inside its own button
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StaffPaperEditor> (this)] {
+            if (! safe) return;
+            safe->overlay.reset();
+            safe->resized();
+            safe->staff.markSpacingDirty();
+            safe->staff.grabKeyboardFocus();
+            safe->edited();
+        });
+    };
+    overlay = std::move (panel);
+    addAndMakeVisible (*overlay);
+    resized();
+    overlay->grabKeyboardFocus();
+}
+
 void StaffPaperEditor::showOverflowWindow()
 {
     if (! editor || ! editor->overflowPending()) return;
@@ -1034,8 +1193,8 @@ void StaffPaperEditor::buildPalettes()
     notesP.items.push_back (item (C::TupletDialog, 0, "n:m", "Tuplet with any ratio"));
     notesP.items.push_back (item (C::GraceNote, 0, {}, "Grace note", Icon::None, glyph (0xE562), 22.0f, 3.0f));
     notesP.items.push_back (item (C::SlashGraceNote, 0, {}, "Slashed grace note", Icon::None, glyph (0xE560), 22.0f, 3.0f));
-    notesP.items.push_back (item (C::ClearToRest, 0, "To rest", "Turn the note into a rest (the music after it stays put)"));
-    notesP.items.push_back (item (C::DeleteEntry, 0, {}, "Delete the note or rest and close the gap (the music after it moves left)", Icon::Trash));
+    notesP.items.push_back (item (C::ClearToRest, 0, "To rest", "Turn into a rest: same length, nothing moves"));
+    notesP.items.push_back (item (C::DeleteMusic, 0, {}, u ("Delete\xe2\x80\xa6 asks how: turn into rests, close the gap in the measure, or in the whole clip"), Icon::Trash));
     palettes.push_back (notesP);
 
     Palette restsP { "Rests", {} };
@@ -1054,20 +1213,61 @@ void StaffPaperEditor::buildPalettes()
     pitchP.items.push_back (item (C::ToggleAccidental, 0, "Show / hide acc.", "Show a courtesy accidental, or hide it"));
     pitchP.items.push_back (item (C::AccidentalParens, 0, "( acc )", "Accidental in parentheses"));
     pitchP.items.push_back (item (C::FreezeAccidental, 0, "Freeze acc.", "Freeze the accidental"));
-    pitchP.items.push_back (item (C::OctaveUp, 0, "8va up", "Crossbar up an octave"));
-    pitchP.items.push_back (item (C::OctaveDown, 0, "8va down", "Crossbar down an octave"));
+    pitchP.items.push_back (item (C::OctaveUp, 0, u ("\xe2\x86\x91 Octave"), "Crossbar up an octave"));
+    pitchP.items.push_back (item (C::OctaveDown, 0, u ("\xe2\x86\x93 Octave"), "Crossbar down an octave"));
     palettes.push_back (pitchP);
 
     Palette tiesP { "Ties & beams", {} };
     tiesP.items.push_back (item (C::TieNext, 0, "Tie", "Tie to the next note"));
     tiesP.items.push_back (item (C::TiePrevious, 0, "Tie back", "Tie to the previous note"));
     tiesP.items.push_back (item (C::BreakJoinBeam, 0, "Break / join beam", "Break the beam before this note, or join it"));
-    tiesP.items.push_back (item (C::ResetBeams, 0, "Reset beams", "Beam by the meter again"));
+    tiesP.items.push_back (item (C::ResetBeams, 0, "Reset beams", "Beam by the time signature again"));
     tiesP.items.push_back (item (C::FlatBeam, 0, "Flat beam", "Flat beam"));
-    tiesP.items.push_back (item (C::FreezeStem, 0, u ("Stem \xe2\x86\x95"), "Flip the stem up or down"));
+    tiesP.items.push_back (item (C::FreezeStem, 0, u ("Flip stem"), "Flip the stem up or down"));
     tiesP.items.push_back (item (C::AutoStem, 0, "Auto stem", "Stem direction back to automatic"));
     tiesP.items.push_back (item (C::HideEntry, 0, "Hide", "Hide or show the note or rest"));
     palettes.push_back (tiesP);
+
+    // the Select tool's own palettes (they act on the selected music)
+    Palette selP { "Select", {}, 2 };
+    selP.items.push_back (item (C::SelectPrev, 0, u ("\xe2\x86\x90 Extend"), "Extend the selection left"));
+    selP.items.push_back (item (C::SelectNext, 0, u ("Extend \xe2\x86\x92"), "Extend the selection right"));
+    selP.items.push_back (item (C::SelectMeasure, 0, "Measure", "Select the measure"));
+    selP.items.push_back (item (C::SelectAll, 0, "All", "Select everything"));
+    palettes.push_back (selP);
+
+    Palette editP { "Edit", {}, 2 };
+    editP.items.push_back (item (C::Copy, 0, "Copy", "Copy", Icon::Copy));
+    editP.items.push_back (item (C::Cut, 0, "Cut", "Cut (rests take its place)", Icon::Cut));
+    editP.items.push_back (item (C::Paste, 0, "Paste", "Paste at the insertion bar", Icon::Paste));
+    editP.items.push_back (item (C::ClearToRest, 0, "To rests", "Turn into rests: same length, nothing moves"));
+    editP.items.push_back (item (C::DeleteMusic, 0, u ("Delete\xe2\x80\xa6"), "Asks how: turn into rests, close the gap in the measure, or in the whole clip (Delete key)", Icon::Trash));
+    palettes.push_back (editP);
+
+    Palette transP { "Transpose", {}, 2 };
+    transP.items.push_back (item (C::Transpose, 1, u ("\xe2\x86\x91 Step"), "Up a step (in the key)"));
+    transP.items.push_back (item (C::Transpose, 2, u ("\xe2\x86\x93 Step"), "Down a step (in the key)"));
+    transP.items.push_back (item (C::Transpose, 3, u ("\xe2\x86\x91 Half step"), "Up a half step"));
+    transP.items.push_back (item (C::Transpose, 4, u ("\xe2\x86\x93 Half step"), "Down a half step"));
+    transP.items.push_back (item (C::Transpose, 5, u ("\xe2\x86\x91 Octave"), "Up an octave"));
+    transP.items.push_back (item (C::Transpose, 6, u ("\xe2\x86\x93 Octave"), "Down an octave"));
+    transP.items.push_back (item (C::MoveToStaffAbove, 0, u ("\xe2\x86\x91 Staff"), "Move to the staff above (grand staff)"));
+    transP.items.push_back (item (C::MoveToStaffBelow, 0, u ("\xe2\x86\x93 Staff"), "Move to the staff below (grand staff)"));
+    palettes.push_back (transP);
+
+    Palette rhyP { "Rhythm", {}, 2 };
+    rhyP.items.push_back (item (C::DoubleDurations, 0, "Double", "Double the note values; the music after moves along"));
+    rhyP.items.push_back (item (C::HalveDurations, 0, "Halve", "Halve the note values; the music after moves back"));
+    palettes.push_back (rhyP);
+
+    Palette stemP { "Stems & beams", {}, 2 };
+    stemP.items.push_back (item (C::FreezeStem, 0, "Flip stems", "Flip the stems up or down"));
+    stemP.items.push_back (item (C::AutoStem, 0, "Auto stems", "Stems back to automatic"));
+    stemP.items.push_back (item (C::BreakJoinBeam, 0, "Join beams", "Beam the selected notes together, or back to the time signature"));
+    stemP.items.push_back (item (C::ResetBeams, 0, "Reset beams", "Beam by the time signature again"));
+    stemP.items.push_back (item (C::FlatBeam, 0, "Flat beams", "Flat beams"));
+    stemP.items.push_back (item (C::HideEntry, 0, "Hide", "Hide or show the notes and rests"));
+    palettes.push_back (stemP);
 
     Palette artP { "Articulations", {} };
     artP.items.push_back (item (C::Staccato, 0, {}, "Staccato (plays short)", Icon::None, glyph (Glyph::staccatoAbove), 26.0f, 6.0f));
@@ -1096,36 +1296,22 @@ void StaffPaperEditor::buildPalettes()
                                     Icon::None, glyph (Glyph::dynamics[d]), 24.0f, 1.0f));
     palettes.push_back (dynP);
 
-    Palette selP { "Select", {} };
-    selP.items.push_back (item (C::SelectPrev, 0, u ("\xe2\x86\x90 Extend"), "Extend the selection left"));
-    selP.items.push_back (item (C::SelectNext, 0, u ("Extend \xe2\x86\x92"), "Extend the selection right"));
-    selP.items.push_back (item (C::SelectMeasure, 0, "Measure", "Select the measure"));
-    selP.items.push_back (item (C::SelectAll, 0, "All", "Select everything"));
-    selP.items.push_back (item (C::Copy, 0, "Copy", "Copy", Icon::Copy));
-    selP.items.push_back (item (C::Cut, 0, "Cut", "Cut", Icon::Cut));
-    selP.items.push_back (item (C::Paste, 0, "Paste", "Paste at the insertion bar", Icon::Paste));
-    selP.items.push_back (item (C::ClearSelection, 0, "Clear", "Clear the selected music (rests remain)", Icon::Erase));
-    palettes.push_back (selP);
-
     Palette navP { "Move", {} };
     navP.items.push_back (item (C::ToggleFrame, 0, "Frame", "Leave the entry frame, or go back into the last measure"));
     navP.items.push_back (item (C::PrevEntry, 0, u ("\xe2\x86\x90 Note"), "Previous note"));
     navP.items.push_back (item (C::NextEntry, 0, u ("Note \xe2\x86\x92"), "Next note"));
     navP.items.push_back (item (C::PrevMeasure, 0, u ("\xe2\x86\x90 Measure"), "Previous measure"));
     navP.items.push_back (item (C::NextMeasure, 0, u ("Measure \xe2\x86\x92"), "Next measure"));
-    navP.items.push_back (item (C::StaffUp, 0, u ("\xe2\x86\x91 Staff"), "Cursor to the staff above"));
-    navP.items.push_back (item (C::StaffDown, 0, u ("\xe2\x86\x93 Staff"), "Cursor to the staff below"));
+    navP.items.push_back (item (C::StaffUp, 0, u ("\xe2\x86\x91 Staff"), "Insertion bar to the staff above"));
+    navP.items.push_back (item (C::StaffDown, 0, u ("\xe2\x86\x93 Staff"), "Insertion bar to the staff below"));
     navP.items.push_back (item (C::PrevClip, 0, u ("\xe2\x86\x90 Clip"), "Previous clip"));
     navP.items.push_back (item (C::NextClip, 0, u ("Clip \xe2\x86\x92"), "Next clip"));
-    navP.items.push_back (item (C::MeasureMenu, 0, u ("Measure\xe2\x80\xa6"), "Meter, key, barlines, repeats, endings...", Icon::Menu));
+    navP.items.push_back (item (C::MeasureMenu, 0, u ("Measure\xe2\x80\xa6"), "Time signature, key signature, clefs, barlines, repeats, endings...", Icon::Menu));
     palettes.push_back (navP);
 
-    // the hierarchy: entering music belongs to Speedy, selecting to Select; marks and moving to both
+    // the hierarchy: entering music belongs to Speedy, changing a selection to Select; marks and moving to both
     for (auto& pal : palettes)
-    {
         if (pal.name == "Notes" || pal.name == "Rests" || pal.name == "Pitch" || pal.name == "Ties & beams") pal.tools = 1;
-        if (pal.name == "Select") pal.tools = 2;
-    }
     for (int i = 0; i < (int) palettes.size(); ++i)
         if (palettes[(size_t) i].name == "Select") lastPalette[1] = i;
 
@@ -1197,6 +1383,10 @@ void StaffPaperEditor::showSettings()
     panel->setOverflow = [this] (int o) {
         proc.overflow = o;
         if (editor) editor->overflowPolicy = (Editor::Overflow) o;
+    };
+    panel->setDeleteMode = [this] (int d) {
+        proc.deleteMode = d;
+        if (editor) editor->deletePolicy = (Editor::DeleteMode) d;
     };
     panel->refreshToggles();
     overlay = std::move (panel);
@@ -1504,10 +1694,11 @@ void StaffPaperEditor::resized()
         int leadW = 0;
         for (auto& it : lead) leadW += it.w;
         const int room = b.getWidth() - leadW - 20 - tabsW - 20 - buttonsW;
-        // share the spare room out over the buttons (up to a sensible size)
-        const int extra = paletteButtons.empty() ? 0 : juce::jlimit (0, 26, room / (int) paletteButtons.size());
+        // share the spare room out over the buttons (up to a sensible size); when short of room, they narrow a little
+        const int n = std::max (1, (int) paletteButtons.size());
+        const int extra = juce::jlimit (-12, 26, room < 0 ? (room - n + 1) / n : room / n);
         std::vector<Item> buttons;
-        for (auto& pb : paletteButtons) buttons.push_back ({ pb.get(), std::max (38, pb->idealWidth()) + extra, gapButtons });
+        for (auto& pb : paletteButtons) buttons.push_back ({ pb.get(), std::max (30, std::max (38, pb->idealWidth()) + extra), gapButtons });
         layoutRow (b, { lead, tabs, buttons }, separators, true);
     }
 

@@ -92,6 +92,11 @@ enum class Command
     GrandStaff,         // single staff <-> grand staff (split at middle C, which goes up top)
     SetClef,            // arg = 1 treble, 2 bass, 3 alto, 4 tenor, 5 treble 8vb, 6 treble 8va, 7 bass 8vb, 8 bass 8va
     OctaveLine,         // arg = 1 8va, 2 8vb, 3 15ma, 4 15mb, 0 remove: over the selection, or on the note
+    // selection editing
+    DeleteMusic,        // delete the selection or note: asks how (turn into rests, close the gap in the measure or the clip)
+    Transpose,          // arg = 1 up a step, 2 down a step, 3 up a half step, 4 down a half step, 5 up an octave, 6 down an octave
+    DoubleDurations,
+    HalveDurations,
     Count
 };
 

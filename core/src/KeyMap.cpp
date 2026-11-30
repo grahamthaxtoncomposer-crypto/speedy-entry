@@ -86,6 +86,10 @@ namespace
         { Command::GrandStaff, "GrandStaff" },
         { Command::SetClef, "SetClef" },
         { Command::OctaveLine, "OctaveLine" },
+        { Command::DeleteMusic, "DeleteMusic" },
+        { Command::Transpose, "Transpose" },
+        { Command::DoubleDurations, "DoubleDurations" },
+        { Command::HalveDurations, "HalveDurations" },
     };
 
     struct KeyName
@@ -272,6 +276,9 @@ shift+delete = RemoveChordNote
 shift+backspace = RemoveChordNote
 backspace = DeleteEntry
 delete = ClearToRest
+# (Staff Paper) asks how: turn into rests, close the gap in the measure, or in the whole clip
+ctrl+backspace = DeleteMusic
+ctrl+delete = DeleteMusic
 
 # --- accidentals and spelling
 plus = RaiseHalfStep

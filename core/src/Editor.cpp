@@ -621,7 +621,13 @@ bool Editor::performInner (Command cmd, int arg)
         case Command::ToggleFrame: case Command::Undo: case Command::Redo: case Command::Copy: case Command::Cut:
         case Command::Paste: case Command::SelectAll: case Command::ClearSelection: case Command::DeleteEntry:
         case Command::ClearToRest: case Command::SetDynamic: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
-        case Command::GrandStaff: case Command::SetClef: case Command::OctaveLine:
+        case Command::GrandStaff: case Command::SetClef: case Command::OctaveLine: case Command::DeleteMusic:
+        case Command::Transpose: case Command::DoubleDurations: case Command::HalveDurations:
+            break;
+        case Command::Staccato: case Command::Tenuto: case Command::Accent: case Command::SlurStart: case Command::SlurEnd:
+        case Command::HideEntry: case Command::FreezeStem: case Command::AutoStem: case Command::FlatBeam: case Command::ResetBeams:
+        case Command::BreakJoinBeam:
+            if (! frame && ! sel.active) return false;
             break;
         default:
             if (! frame) return false;
@@ -635,15 +641,28 @@ bool Editor::performInner (Command cmd, int arg)
         case Command::ClearToRest: case Command::SetDynamic: case Command::Undo: case Command::Redo: case Command::ToggleFrame:
         case Command::Staccato: case Command::Tenuto: case Command::Accent:
         case Command::MoveToStaffAbove: case Command::MoveToStaffBelow: case Command::SetClef: case Command::OctaveLine:
+        case Command::SlurStart: case Command::SlurEnd: case Command::HideEntry: case Command::FreezeStem: case Command::AutoStem:
+        case Command::FlatBeam: case Command::ResetBeams: case Command::BreakJoinBeam:
+        case Command::DeleteMusic: case Command::Transpose: case Command::DoubleDurations: case Command::HalveDurations:
             break;
         default:
             sel.active = false;
             selAnchor = -1;
     }
 
+    if (sel.active && applyToSelection (cmd)) return true;
+
     switch (cmd)
     {
         case Command::None: return false;
+
+        case Command::DeleteMusic:
+            if (! hasMusicToDelete()) return false;
+            if (deletePolicy == DeleteMode::Ask && onDeleteAsk) { onDeleteAsk(); return true; }
+            return deleteMusic (deletePolicy == DeleteMode::Ask ? DeleteMode::Rests : deletePolicy);
+        case Command::Transpose: return transpose (arg);
+        case Command::DoubleDurations: return scaleDurations (true);
+        case Command::HalveDurations: return scaleDurations (false);
 
         case Command::EnterValue: return enterValue (std::clamp (arg, 1, 8), false, false);
         case Command::InsertValue: return enterValue (std::clamp (arg, 1, 8), true, false);
@@ -756,7 +775,7 @@ bool Editor::performInner (Command cmd, int arg)
 
         case Command::DeleteEntry:
         {
-            if (sel.active) return clearSelectionMusic();
+            if (sel.active) return deleteMusic (DeleteMode::CloseMeasure);
             if (! frame) return false;
             Ref r;
             if (! targetRef (r)) return false;
@@ -1850,24 +1869,44 @@ bool Editor::removeMark (int kind, int staff, int layer, int m0, int i0, int m1,
         return staff >= 0 && staff < (int) score.staves.size() && layer >= 0 && layer < kLayers && m >= 0 && m < score.numMeasures()
                && i >= 0 && i < (int) score.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer].size();
     };
+    if (kind == 6 || kind == 7 || kind == 8)
+    {
+        // a clef, time signature or key change: what came before it carries on
+        if (staff < 0 || staff >= (int) score.staves.size() || m0 < 0 || m0 >= score.numMeasures()) return false;
+        auto& sm = score.staves[(size_t) staff].measures[(size_t) m0];
+        auto& info = score.measures[(size_t) m0];
+        if (kind == 6 && i0 >= 0 && ! valid (m0, i0)) return false;
+        auto* entryClef = kind == 6 && i0 >= 0 ? &sm.layers[(size_t) layer][(size_t) i0].clefBefore : nullptr;
+        const bool has = kind == 6 ? (entryClef ? entryClef->has_value() : sm.clefChange.has_value())
+                                   : (kind == 7 ? info.timeSig.has_value() : info.keyFifths.has_value());
+        if (! has || (m0 == 0 && kind != 6) || (m0 == 0 && kind == 6 && i0 < 0)) return false;
+        checkpoint();
+        if (kind == 6) { if (entryClef) entryClef->reset(); else sm.clefChange.reset(); message = "Clef change deleted"; }
+        if (kind == 7) { info.timeSig.reset(); message = "Time signature change deleted"; }
+        if (kind == 8) { info.keyFifths.reset(); message = "Key signature change deleted"; }
+        changed();
+        return true;
+    }
     if (! valid (m0, i0)) return false;
     auto& e = score.staves[(size_t) staff].measures[(size_t) m0].layers[(size_t) layer][(size_t) i0];
+    if (kind == 9 && (i1 < 0 || i1 >= (int) e.notes.size())) return false;
     checkpoint();
     switch (kind)
     {
+        case 9: e.notes[(size_t) i1].tieToNext = false; message = "Tie deleted"; break;
         case 1:
             e.slurStart = false;
             if (valid (m1, i1)) score.staves[(size_t) staff].measures[(size_t) m1].layers[(size_t) layer][(size_t) i1].slurEnd = false;
-            message = "Slur removed";
+            message = "Slur deleted";
             break;
         case 2:
             e.dynamic.reset();
             resetVelocitiesFrom (staff, score.measureStart (m0) + score.onsetOf (staff, m0, layer, i0));
-            message = "Dynamic removed";
+            message = "Dynamic deleted";
             break;
-        case 3: e.staccato = false; message = "Staccato removed"; break;
-        case 4: e.tenuto = false; message = "Tenuto removed"; break;
-        case 5: e.accent = false; message = "Accent removed"; break;
+        case 3: e.staccato = false; message = "Staccato deleted"; break;
+        case 4: e.tenuto = false; message = "Tenuto deleted"; break;
+        case 5: e.accent = false; message = "Accent deleted"; break;
         default: undoStack.pop_back(); return false;
     }
     changed();
@@ -2041,6 +2080,496 @@ void Editor::resolveOverflow (Overflow choice)
         return;
     }
     changed();
+}
+
+
+// ---------------------------------------------------------------- deleting, transposing and changing the selection
+
+namespace
+{
+struct LayerPos { int m, i; Tick t; };
+std::vector<LayerPos> layerPositions (const Score& s, int staff, int layer)
+{
+    std::vector<LayerPos> out;
+    for (int m = 0; m < s.numMeasures(); ++m)
+    {
+        Tick t = s.measureStart (m);
+        const auto& es = s.staves[(size_t) staff].measures[(size_t) m].layers[(size_t) layer];
+        for (int i = 0; i < (int) es.size(); ++i)
+        {
+            out.push_back ({ m, i, t });
+            t += es[(size_t) i].duration();
+        }
+    }
+    return out;
+}
+
+Entry restLike (const Entry& e)
+{
+    Entry r;
+    r.value = e.value;
+    r.dots = e.dots;
+    r.tuplet = e.tuplet;
+    r.tupletStart = e.tupletStart;
+    r.rest = true;
+    return r;
+}
+
+bool allRests (const std::vector<Entry>& es)
+{
+    return std::all_of (es.begin(), es.end(), [] (const Entry& e) { return e.rest; });
+}
+} // namespace
+
+void Editor::forSelected (const std::function<void (Entry&, int, int, int, int)>& f)
+{
+    if (! sel.active) return;
+    for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
+        for (int l = 0; l < kLayers; ++l)
+            for (int m = score.measureAtTick (sel.start); m < score.numMeasures() && score.measureStart (m) < sel.end; ++m)
+            {
+                auto& es = score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l];
+                Tick t = score.measureStart (m);
+                for (int i = 0; i < (int) es.size(); ++i)
+                {
+                    if (t >= sel.start && t < sel.end) f (es[(size_t) i], st, m, l, i);
+                    t += es[(size_t) i].duration();
+                }
+            }
+}
+
+bool Editor::applyToSelection (Command cmd)
+{
+    switch (cmd)
+    {
+        case Command::Staccato: case Command::Tenuto: case Command::Accent: case Command::HideEntry:
+        case Command::FlatBeam: case Command::FreezeStem: case Command::AutoStem: case Command::ResetBeams:
+        case Command::BreakJoinBeam: case Command::SlurStart: case Command::SlurEnd:
+            break;
+        default:
+            return false;
+    }
+    // does every selected note have it already? then the button takes it off
+    int notes = 0, have = 0;
+    forSelected ([&] (Entry& e, int, int, int, int) {
+        if (e.rest && cmd != Command::HideEntry) return;
+        ++notes;
+        switch (cmd)
+        {
+            case Command::Staccato: have += e.staccato; break;
+            case Command::Tenuto: have += e.tenuto; break;
+            case Command::Accent: have += e.accent; break;
+            case Command::HideEntry: have += e.hidden; break;
+            case Command::FlatBeam: have += e.flatBeam; break;
+            case Command::FreezeStem: have += e.stem == StemDir::Up; break;
+            default: break;
+        }
+    });
+    if (notes == 0)
+    {
+        message = "No notes in the selection";
+        return true;
+    }
+    checkpoint();
+    const bool on = have < notes;
+    if (cmd == Command::SlurStart || cmd == Command::SlurEnd || cmd == Command::BreakJoinBeam)
+    {
+        // a slur from the first selected note to the last; beams joined right through
+        for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                std::vector<Entry*> in;
+                for (const auto& p : layerPositions (score, st, l))
+                {
+                    auto& e = score.staves[(size_t) st].measures[(size_t) p.m].layers[(size_t) l][(size_t) p.i];
+                    if (p.t >= sel.start && p.t < sel.end && ! e.rest && ! e.grace) in.push_back (&e);
+                }
+                if (in.size() < 2) continue;
+                if (cmd == Command::BreakJoinBeam)
+                {
+                    bool joined = true;
+                    for (size_t k = 1; k < in.size(); ++k) joined = joined && in[k]->beam == BeamMode::JoinBefore;
+                    for (size_t k = 1; k < in.size(); ++k) in[k]->beam = joined ? BeamMode::Auto : BeamMode::JoinBefore;
+                }
+                else
+                {
+                    const bool has = in.front()->slurStart && in.back()->slurEnd;
+                    for (auto* e : in) e->slurStart = e->slurEnd = false;
+                    if (! has) { in.front()->slurStart = true; in.back()->slurEnd = true; }
+                }
+            }
+    }
+    else
+        forSelected ([&] (Entry& e, int, int, int, int) {
+            if (e.rest && cmd != Command::HideEntry) return;
+            switch (cmd)
+            {
+                case Command::Staccato: e.staccato = on; if (on) e.tenuto = false; break;
+                case Command::Tenuto: e.tenuto = on; if (on) e.staccato = false; break;
+                case Command::Accent: e.accent = on; break;
+                case Command::HideEntry: e.hidden = on; break;
+                case Command::FlatBeam: e.flatBeam = on; break;
+                case Command::FreezeStem: e.stem = on ? StemDir::Up : StemDir::Down; break;
+                case Command::AutoStem: e.stem = StemDir::Auto; break;
+                case Command::ResetBeams: e.beam = BeamMode::Auto; e.flatBeam = false; break;
+                default: break;
+            }
+        });
+    changed();
+    return true;
+}
+
+bool Editor::hasMusicToDelete() const
+{
+    if (sel.active) return true;
+    Ref r;
+    return targetRef (r);
+}
+
+void Editor::padMeasure (int staff, int measure, int layer)
+{
+    auto& es = score.staves[(size_t) staff].measures[(size_t) measure].layers[(size_t) layer];
+    const Tick have = score.contentLength (staff, measure, layer);
+    const Tick cap = score.measureCapacity (measure);
+    if (have >= cap) return;
+    for (const auto& [value, dots] : beatValues (have, cap - have, score.timeSigAt (measure)))
+    {
+        Entry r;
+        r.rest = true;
+        r.value = value;
+        r.dots = dots;
+        es.push_back (r);
+    }
+}
+
+void Editor::trimMeasuresTo (int count)
+{
+    // measures added only to hold rests go again
+    while (score.numMeasures() > std::max (1, count))
+    {
+        const int m = score.numMeasures() - 1;
+        bool empty = true;
+        for (const auto& st : score.staves)
+            for (const auto& es : st.measures[(size_t) m].layers) empty = empty && es.empty();
+        if (! empty) break;
+        score.removeMeasure (m);
+    }
+}
+
+void Editor::rebarFrom (int staff, int layer, int m0, std::vector<Entry> run)
+{
+    auto& st = score.staves[(size_t) staff];
+    for (int m = m0; m < score.numMeasures(); ++m) st.measures[(size_t) m].layers[(size_t) layer].clear();
+    st.measures[(size_t) m0].layers[(size_t) layer] = std::move (run);
+    fitMeasure (staff, m0, layer, true);
+    // tidy up: no rests after the music ends, every measure up to it full
+    auto& stf = score.staves[(size_t) staff];
+    int lastMusic = -1;
+    for (int m = 0; m < score.numMeasures(); ++m)
+        if (! allRests (stf.measures[(size_t) m].layers[(size_t) layer])) lastMusic = m;
+    for (int m = m0; m < score.numMeasures(); ++m)
+    {
+        auto& es = stf.measures[(size_t) m].layers[(size_t) layer];
+        if (allRests (es) && (layer > 0 || m > lastMusic)) es.clear();
+        else padMeasure (staff, m, layer);
+    }
+}
+
+bool Editor::deleteRange (int staff, int layer, Tick from, Tick to, DeleteMode how, int onlyM, int onlyI)
+{
+    auto pos = layerPositions (score, staff, layer);
+    auto at = [&] (size_t k) -> Entry& { return score.staves[(size_t) staff].measures[(size_t) pos[k].m].layers[(size_t) layer][(size_t) pos[k].i]; };
+    std::vector<bool> gone (pos.size(), false);
+    int first = -1, lastK = -1;
+    for (size_t k = 0; k < pos.size(); ++k)
+    {
+        const bool in = onlyM >= 0 ? (pos[k].m == onlyM && pos[k].i == onlyI) : (pos[k].t >= from && pos[k].t < to);
+        if (! in) continue;
+        gone[k] = true;
+        if (first < 0) first = (int) k;
+        lastK = (int) k;
+    }
+    if (first < 0) return false;
+    if (how == DeleteMode::Rests)
+    {
+        bool any = false;
+        for (int k = first; k <= lastK; ++k) any = any || ! at ((size_t) k).rest || at ((size_t) k).grace;
+        if (! any) return false; // only rests: nothing to do
+    }
+
+    // nothing stays tied into the deleted music
+    if (first > 0)
+        for (auto& n : at ((size_t) first - 1).notes) n.tieToNext = false;
+    // slurs, dynamics and octave lines that begin or end in it move to the music either side
+    const int before = first - 1;
+    const size_t after = (size_t) lastK + 1;
+    int open = 0, octOpen = 0;
+    bool orphanSlurEnd = false, orphanOctEnd = false;
+    int octShift = 0;
+    std::optional<Dynamic> dyn;
+    for (int k = first; k <= lastK; ++k)
+    {
+        const auto& e = at ((size_t) k);
+        if (e.slurEnd) { if (open > 0) --open; else orphanSlurEnd = true; }
+        if (e.slurStart) ++open;
+        if (e.octaveStart != 0) { ++octOpen; octShift = e.octaveStart; }
+        if (e.octaveEnd) { if (octOpen > 0) --octOpen; else orphanOctEnd = true; }
+        if (e.dynamic && ! dyn) dyn = e.dynamic;
+    }
+    if (before >= 0)
+    {
+        if (orphanSlurEnd) at ((size_t) before).slurEnd = true;
+        if (orphanOctEnd) at ((size_t) before).octaveEnd = true;
+    }
+    if (after < pos.size())
+    {
+        auto& n = at (after);
+        if (open > 0) n.slurStart = true;
+        if (octOpen > 0 && n.octaveStart == 0) n.octaveStart = octShift;
+        if (dyn && ! n.dynamic) n.dynamic = dyn;
+    }
+
+    const int mFirst = pos[(size_t) first].m, mLast = pos[(size_t) lastK].m;
+    auto& stf = score.staves[(size_t) staff];
+    if (how == DeleteMode::Rests)
+    {
+        for (int m = mFirst; m <= mLast; ++m)
+        {
+            auto& es = stf.measures[(size_t) m].layers[(size_t) layer];
+            std::vector<Entry> kept;
+            for (size_t k = 0; k < pos.size(); ++k)
+            {
+                if (pos[k].m != m) continue;
+                const auto& e = es[(size_t) pos[k].i];
+                if (! gone[k]) kept.push_back (e);
+                else if (! e.grace) kept.push_back (restLike (e)); // grace notes just go
+            }
+            es = std::move (kept);
+            if (layer > 0 && allRests (es)) es.clear();
+        }
+        return true;
+    }
+
+    if (how == DeleteMode::CloseMeasure)
+    {
+        for (int m = mFirst; m <= mLast; ++m)
+        {
+            auto& es = stf.measures[(size_t) m].layers[(size_t) layer];
+            std::vector<Entry> kept;
+            bool tupletHead = false;
+            for (size_t k = 0; k < pos.size(); ++k)
+            {
+                if (pos[k].m != m) continue;
+                auto e = es[(size_t) pos[k].i];
+                if (gone[k]) { tupletHead = tupletHead || e.tupletStart; continue; }
+                if (tupletHead && e.tuplet.active()) e.tupletStart = true;
+                tupletHead = false;
+                kept.push_back (e);
+            }
+            es = std::move (kept);
+            if (layer > 0 && allRests (es)) es.clear();
+            else if (layer == 0 || ! es.empty()) padMeasure (staff, m, layer);
+        }
+        return true;
+    }
+
+    // close the gap in the whole clip: everything from the first measure on, as one run, barred again
+    std::vector<Entry> run;
+    bool tupletHead = false;
+    for (int m = mFirst; m < score.numMeasures(); ++m)
+    {
+        Tick had = 0;
+        for (size_t k = 0; k < pos.size(); ++k)
+        {
+            if (pos[k].m != m) continue;
+            auto e = stf.measures[(size_t) m].layers[(size_t) layer][(size_t) pos[k].i];
+            had += e.duration();
+            if (gone[k]) { tupletHead = tupletHead || e.tupletStart; continue; }
+            if (tupletHead && e.tuplet.active()) e.tupletStart = true;
+            tupletHead = false;
+            run.push_back (e);
+        }
+        // an empty or short measure keeps its place in time
+        const Tick cap = score.measureCapacity (m);
+        if (had < cap)
+            for (const auto& [value, dots] : beatValues (had, cap - had, score.timeSigAt (m)))
+            {
+                Entry r;
+                r.rest = true;
+                r.value = value;
+                r.dots = dots;
+                run.push_back (r);
+            }
+    }
+    rebarFrom (staff, layer, mFirst, std::move (run));
+    return true;
+}
+
+bool Editor::deleteMusic (DeleteMode how)
+{
+    if (how == DeleteMode::Ask) how = DeleteMode::Rests;
+    if (! hasMusicToDelete()) return false;
+    checkpoint();
+    const int measuresBefore = score.numMeasures();
+    bool any = false;
+    Tick from = 0;
+    if (sel.active)
+    {
+        from = sel.start;
+        for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
+            for (int l = 0; l < kLayers; ++l)
+                if (deleteRange (st, l, sel.start, sel.end, how)) any = true;
+        if (any)
+            for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st) resetVelocitiesFrom (st, from);
+    }
+    else
+    {
+        Ref r;
+        targetRef (r);
+        from = score.measureStart (r.measure) + score.onsetOf (r.staff, r.measure, r.layer, r.entry);
+        any = deleteRange (r.staff, r.layer, from, from, how, r.measure, r.entry);
+        if (any) resetVelocitiesFrom (r.staff, from);
+        if (any && how != DeleteMode::Rests && r.staff == cur.staff && r.measure == cur.measure && r.layer == cur.layer
+            && r.entry < cur.entry)
+            cur.entry--;
+    }
+    if (! any)
+    {
+        undoStack.pop_back();
+        message = "Nothing to delete";
+        return false;
+    }
+    trimMeasuresTo (measuresBefore);
+    switch (how)
+    {
+        case DeleteMode::Rests: message = "Turned into rests"; break;
+        case DeleteMode::CloseMeasure: message = "Closed the gap in the measure"; break;
+        default: message = "Closed the gap in the whole clip"; break;
+    }
+    if (how != DeleteMode::Rests) { sel.active = false; selAnchor = -1; }
+    last.valid = false;
+    lastEdited.valid = false;
+    clampCursor();
+    changed();
+    return true;
+}
+
+bool Editor::transpose (int kind)
+{
+    kind = std::clamp (kind, 1, 6);
+    std::vector<std::pair<Entry*, int>> targets; // entry, measure (for the key)
+    if (sel.active)
+        forSelected ([&] (Entry& e, int, int m, int, int) { if (! e.rest) targets.push_back ({ &e, m }); });
+    else
+    {
+        Ref r;
+        if (targetRef (r) && ! entriesAt (r)[(size_t) r.entry].rest) targets.push_back ({ &entriesAt (r)[(size_t) r.entry], r.measure });
+    }
+    if (targets.empty())
+    {
+        message = "No notes to transpose";
+        return false;
+    }
+    checkpoint();
+    for (auto [e, m] : targets)
+    {
+        const int key = score.keyAt (m);
+        for (auto& n : e->notes)
+        {
+            auto& p = n.pitch;
+            switch (kind)
+            {
+                case 1: case 2:
+                    p.dia = std::clamp (p.dia + (kind == 1 ? 1 : -1), 0, 74);
+                    p.alter = keyAlterForStep (key, p.step());
+                    break;
+                case 3: case 4:
+                {
+                    const int midi = std::clamp (p.midi() + (kind == 3 ? 1 : -1), 0, 127);
+                    p = spellMidi (midi, key);
+                    break;
+                }
+                default:
+                    p.dia = std::clamp (p.dia + (kind == 5 ? 7 : -7), 0, 74);
+                    break;
+            }
+            n.accidental = AccidentalMode::Auto;
+        }
+        e->sortNotes();
+    }
+    static const char* said[] = { "", "Up a step", "Down a step", "Up a half step", "Down a half step", "Up an octave", "Down an octave" };
+    message = said[kind];
+    changed();
+    return true;
+}
+
+bool Editor::scaleDurations (bool doubleThem)
+{
+    if (! sel.active)
+    {
+        message = "Select the music first";
+        return false;
+    }
+    // can every selected value change?
+    bool ok = true, any = false;
+    forSelected ([&] (Entry& e, int, int, int, int) {
+        any = true;
+        ok = ok && (doubleThem ? e.value < 8 : e.value > 1);
+    });
+    if (! any || ! ok)
+    {
+        message = doubleThem ? "Can't double past a double whole note" : "Can't halve past a 64th";
+        return false;
+    }
+    checkpoint();
+    const int measuresBefore = score.numMeasures();
+    const int m0 = score.measureAtTick (sel.start);
+    Tick newEnd = sel.start;
+    for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
+        for (int l = 0; l < kLayers; ++l)
+        {
+            const auto pos = layerPositions (score, st, l);
+            std::vector<Entry> run;
+            bool changedHere = false;
+            Tick t = score.measureStart (m0);
+            for (int m = m0; m < score.numMeasures(); ++m)
+            {
+                Tick had = 0;
+                for (const auto& p : pos)
+                {
+                    if (p.m != m) continue;
+                    auto e = score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l][(size_t) p.i];
+                    had += e.duration();
+                    if (p.t >= sel.start && p.t < sel.end)
+                    {
+                        e.value += doubleThem ? 1 : -1;
+                        changedHere = true;
+                    }
+                    run.push_back (e);
+                    if (p.t < sel.end) newEnd = std::max (newEnd, t + e.duration());
+                    t += e.duration();
+                }
+                const Tick cap = score.measureCapacity (m);
+                if (had < cap)
+                    for (const auto& [value, dots] : beatValues (had, cap - had, score.timeSigAt (m)))
+                    {
+                        Entry r;
+                        r.rest = true;
+                        r.value = value;
+                        r.dots = dots;
+                        run.push_back (r);
+                        t += r.duration();
+                    }
+            }
+            if (changedHere) rebarFrom (st, l, m0, std::move (run));
+        }
+    trimMeasuresTo (measuresBefore);
+    sel.end = std::max (sel.start + 1, newEnd);
+    message = doubleThem ? "Doubled the note values" : "Halved the note values";
+    last.valid = false;
+    clampCursor();
+    changed();
+    return true;
 }
 
 } // namespace staffpaper

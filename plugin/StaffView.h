@@ -40,6 +40,7 @@ public:
     static juce::String gridName (int g);
 
     void setShowVelocityLane (bool on) { showLane = on; repaint(); }
+    void markSpacingDirty() { spacingDirty = true; repaint(); }
 
     // Other tracks' staves, drawn with this score like a full score. Their
     // measures line up with this score's; they can't be edited here.
@@ -172,7 +173,8 @@ private:
     // octave lines, worked out while laying out (notes are lent to the drawing at their written octave)
     std::vector<std::array<std::vector<staffpaper::OctaveSpan>, staffpaper::kLayers>> octSpans;
     std::vector<std::array<std::vector<std::vector<int>>, staffpaper::kLayers>> octShifts;
-    // a mark that can be picked: 0 octave line, 1 slur, 2 dynamic, 3 staccato, 4 tenuto, 5 accent
+    // a mark that can be picked: 0 octave line, 1 slur, 2 dynamic, 3 staccato, 4 tenuto, 5 accent,
+    // 6 clef change, 7 time signature, 8 key signature (measure m0, entry i0 or -1), 9 tie (note i1)
     struct LineHit
     {
         int kind;
