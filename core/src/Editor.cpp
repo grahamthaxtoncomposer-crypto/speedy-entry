@@ -62,7 +62,7 @@ void Editor::setFrameActive (bool on)
 
 void Editor::fillLeftMeasure()
 {
-    // Like Speedy Entry: leave a measure you were writing in and the rest of it becomes rests.
+    // Like classic note entry: leave a measure you were writing in and the rest of it becomes rests.
     if (! fillOnLeave || ! lastEdited.valid || pendingOverflow.valid) return;
     if (frame && cur.staff == lastEdited.staff && cur.measure == lastEdited.measure && cur.layer == lastEdited.layer) return;
     const auto e = lastEdited;

@@ -277,7 +277,7 @@ static void testBeams()
     CHECK (groups[0].size() == 4);
 }
 
-static void testFinaleMacKeys()
+static void testClassicMacKeys()
 {
     const auto km = KeyMap::defaults();
     KeyStroke k;
@@ -987,7 +987,7 @@ int main()
     testScheduler();
     testSerialization();
     testBeams();
-    testFinaleMacKeys();
+    testClassicMacKeys();
     testLayers();
     testCopyPaste();
     testDynamics();

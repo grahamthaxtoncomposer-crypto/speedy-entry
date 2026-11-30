@@ -183,7 +183,7 @@ struct KeysPanel : public Panel
             out << "\n";
         }
         out << "Mouse\n";
-        out << "  Speedy tool: click a measure to put the insertion bar there and open the entry frame.\n";
+        out << "  Entry tool: click a measure to put the insertion bar there and open the entry frame.\n";
         out << "  Select tool: drag over music to select it (snaps to the Grid), click a note, Shift-click to add, double-click a measure.\n";
         out << "  Select tool: Delete or Backspace asks how to delete (turn into rests, close the gap in the measure or the whole clip).\n";
         out << "  Click a slur, tie, dynamic, articulation, octave line, clef change, key or time signature to select it; Delete removes it.\n";
@@ -610,7 +610,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
 
     std::vector<juce::Button*> all { &newClip, &dupClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
-                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &speedyTool, &selectTool,
+                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool,
                                      &insertButton, &clefButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
@@ -722,15 +722,15 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     };
 
     // tools
-    speedyTool.setRadioGroupId (55);
+    entryTool.setRadioGroupId (55);
     selectTool.setRadioGroupId (55);
-    speedyTool.setConnectedEdges (juce::Button::ConnectedOnRight);
+    entryTool.setConnectedEdges (juce::Button::ConnectedOnRight);
     selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    speedyTool.setTooltip ("Speedy entry: click a measure and type (Esc leaves or re-enters the frame)");
+    entryTool.setTooltip ("Entry: click a measure and type (Esc leaves or re-enters the frame)");
     selectTool.setTooltip ("Select: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
-    speedyTool.onClick = [this] {
+    entryTool.onClick = [this] {
         proc.tool = 0;
-        staff.setTool (StaffView::Tool::Speedy);
+        staff.setTool (StaffView::Tool::Entry);
         if (editor && ! editor->frameActive()) editor->setFrameActive (true);
         refreshToolbar();
         staff.grabKeyboardFocus();
@@ -832,7 +832,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     proc.onTrackInfo = [this] { applyTheme(); };
 
     staff.setStaffSpace (proc.zoom);
-    staff.setTool (proc.tool == 1 ? StaffView::Tool::Select : StaffView::Tool::Speedy);
+    staff.setTool (proc.tool == 1 ? StaffView::Tool::Select : StaffView::Tool::Entry);
     gridBox.setSelectedId (juce::jlimit (0, 10, proc.grid) + 1, juce::dontSendNotification);
     staff.setGrid (proc.grid >= 10 ? 11 : proc.grid);
     bindEditor();
@@ -971,17 +971,17 @@ void StaffPaperEditor::refreshToolbar()
         b->setVisible (own);
     tempoSlider.setEnabled (own);
     hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
-    speedyTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
+    entryTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
     selectTool.setToggleState (proc.tool == 1, juce::dontSendNotification);
-    // each tool has its own second row: Speedy's has Insert and the entry palettes, Select's the grid and selection
+    // each tool has its own second row: Entry's has Insert and the entry palettes, Select's the grid and selection
     {
-        const bool speedy = proc.tool != 1;
-        const bool changed = insertButton.isVisible() != speedy || gridBox.isVisible() == speedy;
-        insertButton.setVisible (speedy);
-        gridBox.setVisible (! speedy);
+        const bool entryRow = proc.tool != 1;
+        const bool changed = insertButton.isVisible() != entryRow || gridBox.isVisible() == entryRow;
+        insertButton.setVisible (entryRow);
+        gridBox.setVisible (! entryRow);
         if (! paletteForTool (openPalette))
         {
-            int want = lastPalette[(size_t) (speedy ? 0 : 1)];
+            int want = lastPalette[(size_t) (entryRow ? 0 : 1)];
             if (! paletteForTool (want))
                 for (int i = 0; i < (int) palettes.size(); ++i)
                     if (paletteForTool (i)) { want = i; break; }
@@ -1309,7 +1309,7 @@ void StaffPaperEditor::buildPalettes()
     navP.items.push_back (item (C::MeasureMenu, 0, u ("Measure\xe2\x80\xa6"), "Time signature, key signature, clefs, barlines, repeats, endings...", Icon::Menu));
     palettes.push_back (navP);
 
-    // the hierarchy: entering music belongs to Speedy, changing a selection to Select; marks and moving to both
+    // the hierarchy: entering music belongs to Entry, changing a selection to Select; marks and moving to both
     for (auto& pal : palettes)
         if (pal.name == "Notes" || pal.name == "Rests" || pal.name == "Pitch" || pal.name == "Ties & beams") pal.tools = 1;
     for (int i = 0; i < (int) palettes.size(); ++i)
@@ -1653,7 +1653,7 @@ void StaffPaperEditor::resized()
     {
         auto b = row (r.removeFromTop (kToolbarH));
         std::vector<std::vector<Item>> groups;
-        groups.push_back ({ { &speedyTool, fit (speedyTool), 0 }, { &selectTool, fit (selectTool), 0 } });
+        groups.push_back ({ { &entryTool, fit (entryTool), 0 }, { &selectTool, fit (selectTool), 0 } });
         std::vector<Item> layers;
         layers.push_back ({ &layerCaption, 44, 6 });
         for (int l = 0; l < kLayers; ++l) layers.push_back ({ &layerButtons[l], 34, 0 });
@@ -1666,7 +1666,7 @@ void StaffPaperEditor::resized()
     // palette row: tabs, then the open palette's buttons, widened to fill the row
     {
         auto b = row (r.removeFromTop (kPaletteH));
-        // the tool's own control first: Insert for Speedy, the grid for Select
+        // the tool's own control first: Insert for Entry, the grid for Select
         std::vector<Item> lead;
         if (proc.tool == 1) lead.push_back ({ &gridBox, 150, 0 });
         else lead.push_back ({ &insertButton, fit (insertButton), 0 });

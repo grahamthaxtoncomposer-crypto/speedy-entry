@@ -205,9 +205,9 @@ bool parseKey (const std::string& textIn, KeyStroke& out)
     return false;
 }
 
-// The default map follows the published Speedy Entry keyboard commands
+// The default map follows the widely published classic note-entry keyboard commands
 // (non-MIDI entry: arrows place the pitch, number keys enter the note).
-// Lines marked "(Staff Paper)" are additions for features Speedy Entry
+// Lines marked "(Staff Paper)" are additions for features the classic workflow
 // handled with other tools.
 const char* KeyMap::defaultText()
 {
@@ -216,7 +216,7 @@ const char* KeyMap::defaultText()
 # Modifiers: ctrl+ (Command on Mac), alt+ (Option on Mac), shift+
 # Named keys: up down left right enter backspace delete insert tab esc
 #             home end pageup pagedown space equals plus minus hash
-# The defaults follow the published Speedy Entry keys for the Mac. Where a
+# The defaults follow the classic note-entry keys for the Mac. Where a
 # second key is listed it is an alias (Cmd instead of Option, laptop keys).
 
 # --- durations: 1 = 64th, 2 = 32nd, 3 = 16th, 4 = eighth, 5 = quarter, 6 = half, 7 = whole, 8 = double whole

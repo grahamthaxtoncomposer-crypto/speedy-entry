@@ -48,7 +48,7 @@ public:
     juce::String keyMapProblems;
     bool darkMode = true;
     float zoom = 9.0f;
-    int tool = 0;      // 0 = Speedy entry, 1 = select
+    int tool = 0;      // 0 = Entry, 1 = select
     int grid = 0;      // selection grid, see StaffView::setGrid
     int overflow = 0;  // staffpaper::Editor::Overflow: what to do when a note doesn't fit (0 = ask)
     int deleteMode = 0; // staffpaper::Editor::DeleteMode: what deleting music does (0 = ask)

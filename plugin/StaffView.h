@@ -28,7 +28,7 @@ public:
 
     enum class Tool
     {
-        Speedy, // click places the insertion bar and opens the entry frame
+        Entry,  // click places the insertion bar and opens the entry frame
         Select  // click and drag select music
     };
     void setTool (Tool t);
@@ -132,7 +132,7 @@ private:
     float scrollX = 0, scrollY = 0;
     double playheadTick = -1;
     bool followCursor = true;
-    Tool tool = Tool::Speedy;
+    Tool tool = Tool::Entry;
     int grid = 0;
     bool showLane = true;
 

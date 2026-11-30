@@ -63,7 +63,7 @@ private:
     juce::Slider tempoSlider;
 
     // main toolbar
-    IconButton speedyTool { Icon::Pencil, "Speedy" }, selectTool { Icon::Arrow, "Select" }, insertButton { Icon::Insert, "Insert" };
+    IconButton entryTool { Icon::Pencil, "Entry" }, selectTool { Icon::Arrow, "Select" }, insertButton { Icon::Insert, "Insert" };
     IconButton layerButtons[staffpaper::kLayers];
     juce::Label layerCaption;
     IconButton clefButton, grandStaffButton { Icon::None, "Grand staff" };
@@ -85,7 +85,7 @@ private:
     {
         juce::String name;
         std::vector<PaletteItem> items;
-        int tools = 3; // which tools show it: 1 Speedy, 2 Select
+        int tools = 3; // which tools show it: 1 Entry, 2 Select
     };
     bool paletteForTool (int index) const;
     std::array<int, 2> lastPalette { 0, -1 }; // the palette last open with each tool

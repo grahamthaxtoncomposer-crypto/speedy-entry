@@ -1,5 +1,5 @@
 // Staff Paper — the keyboard-driven note entry editor.
-// Behaves like a classic "speedy" entry frame: an insertion bar moves through
+// Behaves like a classic entry frame: an insertion bar moves through
 // the entries of a measure, a crossbar marks the pitch, and number keys enter
 // notes of a given value at the crossbar.
 #pragma once

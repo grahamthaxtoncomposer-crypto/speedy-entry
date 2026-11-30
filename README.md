@@ -1,7 +1,7 @@
 # F--k you, Piano Roll!
 
 A note-effect plugin for Bitwig (CLAP, plus VST3) that lets you write music on a
-staff with a classic speedy keyboard workflow: arrow keys place the pitch,
+staff with a classic keyboard entry workflow: arrow keys place the pitch,
 number keys enter the note. It plays the notes as MIDI into the instrument after
 it on the track, in time with Bitwig.
 
@@ -46,7 +46,7 @@ see `resources/fonts/OFL.txt`).
   Settings make the choice stick. Enter adds the crossbar's pitch to the note
   under the bar.
 - Every command has a button in a palette. Tooltips show the keys.
-- Speedy-style entry with the Mac keys: number keys 1-8 (64th to double whole),
+- Keyboard entry with the Mac keys: number keys 1-8 (64th to double whole),
   arrows for pitch, `.` dot, `+`/`-` half steps, `9` respell, `*` accidental,
   `=`/`T` tie, Option+number tuplets (Option+1 any ratio), Option+Shift+number
   rests, Enter chord note, `;` grace, `` ` `` slashed grace, `/` beams, `L` stem,
@@ -54,7 +54,7 @@ see `resources/fonts/OFL.txt`).
   Shift+I insert mode
 - Four layers (voices): `'` switches layer 1/2, Cmd+Option+1-4, or the 1-4
   buttons. Other layers are greyed while you type.
-- Speedy and Select tools, each with its own second row: Speedy has Insert and
+- Entry and Select tools, each with its own second row: Entry has Insert and
   the entry palettes (Notes, Rests, Pitch, Ties & beams), Select has the grid and
   its own palettes for the selected music (Select, Edit, Transpose, Rhythm,
   Stems & beams: transpose by step, half step or octave, double or halve the
