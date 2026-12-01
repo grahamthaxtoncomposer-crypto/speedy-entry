@@ -1320,7 +1320,7 @@ void StaffPaperEditor::buildPalettes()
         notesP.items.push_back (item (C::EnterValue, v, {}, juce::String (valueNames[v]) + " note", Icon::None, glyph (notes[v]), 22.0f, 3.0f));
     notesP.items.push_back (item (C::Dot, 0, {}, "Dot (add or remove)", Icon::None, glyph (Glyph::augmentationDot), 30.0f, 0.0f));
     notesP.items.push_back (item (C::StartTuplet, 3, {}, "Triplet", Icon::None, glyph (0xE883), 22.0f, 8.0f));
-    notesP.items.push_back (item (C::TupletDialog, 0, u ("Tuplet\xe2\x80\xa6"), "Tuplet with any ratio (5:4, 7:8...)"));
+    notesP.items.push_back (item (C::TupletDialog, 0, "x:y", "Tuplet with any ratio (5:4, 7:8...)"));
     notesP.items.push_back (item (C::GraceNote, 0, {}, "Grace note", Icon::None, glyph (0xE562), 22.0f, 3.0f));
     notesP.items.push_back (item (C::SlashGraceNote, 0, {}, "Slashed grace note", Icon::None, glyph (0xE560), 22.0f, 3.0f));
     notesP.items.push_back (item (C::DeleteMusic, 0, u ("Delete\xe2\x80\xa6"), u ("Asks how: turn into rests, close the gap in the measure, or in the whole clip"), Icon::Trash));
