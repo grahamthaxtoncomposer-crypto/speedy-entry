@@ -1017,6 +1017,9 @@ static void testKeys()
     CHECK (bs.keyFifths == -1 && bs.keyName == keyCode (2, 1) && bs.measures[2].keyName == keyCode (9, 0) && *bs.measures[2].keyFifths == 3);
     // deleting the key change forgets its name too
     CHECK (ed.removeMark (8, 0, 0, 2, -1, 2, -1) && s.keyNameAt (3) == keyCode (2, 1));
+    // deleting the opening key too: back to C major
+    CHECK (ed.removeMark (8, 0, 0, 0, -1, 0, -1) && s.keyAt (3) == 0 && s.keyNameAt (3) == -1);
+    CHECK (! ed.removeMark (8, 0, 0, 0, -1, 0, -1)); // nothing left to delete
 }
 
 int main()

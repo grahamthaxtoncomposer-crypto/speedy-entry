@@ -82,10 +82,6 @@ juce::juce_wchar clefGlyph (Clef c)
     }
 }
 
-const char* kKeyNames[15] = { "Cb major / Ab minor", "Gb major / Eb minor", "Db major / Bb minor", "Ab major / F minor",
-                              "Eb major / C minor", "Bb major / G minor", "F major / D minor", "C major / A minor",
-                              "G major / E minor", "D major / B minor", "A major / F# minor", "E major / C# minor",
-                              "B major / G# minor", "F# major / D# minor", "C# major / A# minor" };
 } // namespace
 
 
@@ -917,11 +913,13 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
     {
         const int k = score->keyAt (m);
         const float w = (float) std::abs (k) * space * 1.0f + (k != 0 ? space * 0.6f : 0.0f);
+        // a key change, or the opening key if it isn't C major (deleting that one goes back to C major)
+        const bool pickable = m > 0 ? info.keyFifths.has_value() : (score->keyFifths != 0 || score->keyName > 0);
         for (int s = 0; s < nStaves; ++s)
         {
-            g.setColour (info.keyFifths && isPicked (8, s, 0, m, -1) ? theme.selection() : staffInk (s));
+            g.setColour (pickable && isPicked (8, s, 0, m, -1) ? theme.selection() : staffInk (s));
             drawKeySig (g, k, score->clefAt (s, m), s, hx);
-            if (info.keyFifths && m > 0) headerHit (8, s, staffBox (s, hx, std::max (w, space * 1.6f) - space * 0.4f));
+            if (pickable && (m > 0 || sysStart)) headerHit (8, s, staffBox (s, hx, std::max (w, space * 1.6f) - space * 0.4f));
         }
         hx += w;
     }
@@ -1843,6 +1841,7 @@ bool StaffView::keyPressed (const juce::KeyPress& kp)
         const auto p = picked;
         picked.active = false;
         repaint();
+        if (onPickChanged) onPickChanged();
         if (kp == juce::KeyPress::deleteKey || kp == juce::KeyPress::backspaceKey)
         {
             if (p.kind == 0) editor->removeOctaveLine (p.staff, p.layer, p.span);
@@ -1888,7 +1887,8 @@ bool StaffView::runCommand (Command cmd, int arg)
         case Command::DynamicsMenu: showDynamicsMenu(); return true;
         case Command::ShowCommands:
         case Command::PrevClip:
-        case Command::NextClip: if (onWindowCommand) onWindowCommand (cmd); return true;
+        case Command::NextClip:
+        case Command::KeyMenu: if (onWindowCommand) onWindowCommand (cmd); return true;
         case Command::MeasureMenu:
         {
             computeLayout();
@@ -1899,7 +1899,7 @@ bool StaffView::runCommand (Command cmd, int arg)
         }
         case Command::GrandStaff: case Command::SetClef: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
         case Command::OctaveLine: case Command::DeleteMusic: case Command::DoubleDurations: case Command::HalveDurations:
-        case Command::Transpose:
+        case Command::Transpose: case Command::SetKey: case Command::SetMeter:
             spacingDirty = true;
             break;
         default: break;
@@ -2033,9 +2033,10 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             {
                 picked = { true, h.kind, h.staff, h.layer, h.span };
                 repaint();
+                if (onPickChanged) onPickChanged();
                 return;
             }
-        if (picked.active) { picked.active = false; repaint(); }
+        if (picked.active) { picked.active = false; repaint(); if (onPickChanged) onPickChanged(); }
     }
 
     // the full score: a staff's name, or another track's staff
@@ -2211,6 +2212,12 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
 void StaffView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (! editor || ! score) return;
+    if (picked.active && (picked.kind == 7 || picked.kind == 8))
+    {
+        // double-click a key or time signature: straight to its dropdowns
+        if (onEditSignature) onEditSignature (picked.kind);
+        return;
+    }
     if (showLane && laneArea().contains (e.position))
     {
         // double-click a velocity: back to the dynamics' level
@@ -2292,6 +2299,33 @@ void StaffView::showDynamicsMenu()
                             safe->repaint();
                         });
 }
+// ---------------------------------------------------------------- key choices
+
+void addKeyChoices (juce::PopupMenu& menu, int curFifths, int curCode, std::function<void (int, int)> onPick, bool allScales)
+{
+    using staffpaper::keyFifthsFor; using staffpaper::keyCode; using staffpaper::scaleName; using staffpaper::kScaleCount;
+    auto u = [] (const char* utf8) { return juce::String (juce::CharPointer_UTF8 (utf8)); };
+    static const char* roots[12] = { "C", "C\xe2\x99\xaf / D\xe2\x99\xad", "D", "E\xe2\x99\xad", "E", "F",
+                                     "F\xe2\x99\xaf / G\xe2\x99\xad", "G", "A\xe2\x99\xad", "A", "B\xe2\x99\xad", "B" };
+    const int cur = curCode >= 0 ? curCode : keyCode (((curFifths * 7) % 12 + 12) % 12, 0);
+    for (int r = 0; r < 12; ++r)
+    {
+        juce::PopupMenu sub;
+        for (int sc = 0; sc < kScaleCount; ++sc)
+        {
+            // major, minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian; a Bitwig scale already in use stays listed
+            if (! allScales && sc > 6 && keyCode (r, sc) != cur) continue;
+            const int f = keyFifthsFor (r, sc);
+            const juce::String acc = f == 0 ? u ("no sharps or flats")
+                                            : juce::String (std::abs (f)) + (f > 0 ? u ("\xe2\x99\xaf") : u ("\xe2\x99\xad"));
+            const int code = keyCode (r, sc);
+            sub.addItem (juce::String (scaleName (sc)) + "      " + acc, true, code == cur, [onPick, f, code] { onPick (f, code); });
+            if (allScales && (sc == 6 || sc == 13 || sc == 18)) sub.addSeparator(); // modes | other heptatonic | blues and symmetric | pentatonic and triads
+        }
+        menu.addSubMenu (u (roots[r]), sub, true, nullptr, cur / 32 == r);
+    }
+}
+
 // ---------------------------------------------------------------- measure menu
 
 void StaffView::showMeasureMenu (int m, juce::Rectangle<int> area)
@@ -2345,13 +2379,19 @@ void StaffView::showMeasureMenu (int m, juce::Rectangle<int> area)
     menu.addSubMenu ("Time signature", time);
 
     juce::PopupMenu key;
-    for (int k = -7; k <= 7; ++k)
-        key.addItem (kKeyNames[k + 7], true, score->keyAt (m) == k, act ([m, k] (Score& s) {
-            if (m == 0) s.keyFifths = k;
-            else s.measures[(size_t) m].keyFifths = k;
-        }));
+    addKeyChoices (key, score->keyAt (m), score->keyNameAt (m), [safe, m] (int f, int code) {
+        if (safe && safe->editor && safe->editor->setKeyAt (m, f, code))
+        {
+            safe->spacingDirty = true;
+            if (safe->onScoreEdited) safe->onScoreEdited();
+            safe->repaint();
+        }
+    });
     if (m > 0 && score->measures[(size_t) m].keyFifths)
-        key.addItem ("Delete the key signature change", act ([m] (Score& s) { s.measures[(size_t) m].keyFifths.reset(); }));
+    {
+        key.addSeparator();
+        key.addItem ("Delete the key change", act ([m] (Score& s) { s.measures[(size_t) m].keyFifths.reset(); s.measures[(size_t) m].keyName = -1; }));
+    }
     menu.addSubMenu ("Key signature", key);
 
     juce::PopupMenu clefStart, clefHere;

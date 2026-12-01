@@ -1893,6 +1893,17 @@ bool Editor::removeMark (int kind, int staff, int layer, int m0, int i0, int m1,
         auto* entryClef = kind == 6 && i0 >= 0 ? &sm.layers[(size_t) layer][(size_t) i0].clefBefore : nullptr;
         const bool has = kind == 6 ? (entryClef ? entryClef->has_value() : sm.clefChange.has_value())
                                    : (kind == 7 ? info.timeSig.has_value() : info.keyFifths.has_value());
+        if (kind == 8 && m0 == 0)
+        {
+            // the opening key: with no key signature left the key is C major
+            if (score.keyFifths == 0 && score.keyName <= 0) return false;
+            checkpoint();
+            score.keyFifths = 0;
+            score.keyName = -1;
+            message = "Key signature deleted: C major";
+            changed();
+            return true;
+        }
         if (! has || (m0 == 0 && kind != 6) || (m0 == 0 && kind == 6 && i0 < 0)) return false;
         checkpoint();
         if (kind == 6) { if (entryClef) entryClef->reset(); else sm.clefChange.reset(); message = "Clef change deleted"; }

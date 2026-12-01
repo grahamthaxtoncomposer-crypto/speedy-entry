@@ -15,6 +15,11 @@
 #include <map>
 #include <vector>
 
+// Bitwig-style key menu: twelve roots, each a submenu of the 23 scales, the current key ticked.
+// onPick gets (fifths, keyCode) for the chosen root and scale. Without allScales (key not synced to Bitwig)
+// only major, minor and the church modes are offered; Bitwig's other scales stay known in the background.
+void addKeyChoices (juce::PopupMenu& menu, int curFifths, int curCode, std::function<void (int, int)> onPick, bool allScales = false);
+
 class StaffView : public juce::Component
 {
 public:
@@ -75,6 +80,11 @@ public:
     std::function<void (const juce::String&, const juce::String&)> onKey;
     // Called after a menu or the mouse changed the score.
     std::function<void()> onScoreEdited;
+    // a mark was picked or let go on the staff; double-clicking a key or time signature asks to edit it (kind 7 or 8)
+    std::function<void()> onPickChanged;
+    std::function<void (int kind)> onEditSignature;
+    // the measure of a picked mark of this kind (7 time signature, 8 key signature), -1 if none is picked
+    int pickedMeasure (int kind) const { return picked.active && picked.kind == kind ? picked.span.m0 : -1; }
     // Called for commands the window handles (show commands).
     std::function<void (staffpaper::Command)> onWindowCommand;
 

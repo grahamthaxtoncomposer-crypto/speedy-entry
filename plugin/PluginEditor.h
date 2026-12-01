@@ -72,6 +72,9 @@ private:
     IconButton scoreButton { Icon::Bars, "Tracks" };
     IconButton staffUpButton { Icon::StaffUp }, staffDownButton { Icon::StaffDown };
     juce::ComboBox gridBox;
+    juce::ComboBox tonicBox, scaleBox; // the key from a measure: tonic and scale (major, minor, church modes)
+    int keyMeasure() const;            // the picked key change, else the measure at the insertion bar or selection
+    void applyKeyFromBoxes();
 
     // palettes: a row of tabs, and the open palette's buttons beside them
     struct PaletteItem
