@@ -61,6 +61,19 @@ int clefMiddleLine (Clef);
 // Alteration a key signature gives to a step. keyFifths: -7 (7 flats) ... +7 (7 sharps).
 int keyAlterForStep (int keyFifths, int step);
 
+// Keys by root and scale, like Bitwig 6's project key: 12 roots (pitch class, 0 = C) and these scales.
+constexpr int kScaleCount = 23;
+const char* scaleName (int scale);
+// The key signature a root and scale is written with: modes take their parent major key's
+// signature, minor-type scales the minor signature, the rest the root's major signature.
+int keyFifthsFor (int root, int scale);
+// A key as stored with the music: root * 32 + scale, or -1 = only the signature is known.
+inline int keyCode (int root, int scale) { return root * 32 + scale; }
+// "D Dorian", "E\u266d major"... (UTF-8); a bare signature reads as its major key.
+std::string keyDisplayName (int fifths, int code);
+// MusicXML mode for a scale ("major", "dorian"...), or nullptr when it has none.
+const char* scaleXmlMode (int scale);
+
 struct TimeSig
 {
     int num = 4;
@@ -188,6 +201,7 @@ struct MeasureInfo
 {
     std::optional<TimeSig> timeSig; // meter change at this measure
     std::optional<int> keyFifths;   // key change at this measure
+    int keyName = -1;               // its root and scale (keyCode), -1 = just the signature
     Barline barline = Barline::Single; // barline at the END of the measure
     bool repeatStart = false;
     bool repeatEnd = false;
@@ -239,6 +253,7 @@ struct Score
 {
     TimeSig timeSig;   // opening meter
     int keyFifths = 0; // opening key
+    int keyName = -1;  // its root and scale (keyCode), -1 = just the signature
     std::vector<MeasureInfo> measures;
     std::vector<Staff> staves;
     PlaybackSettings playback;
@@ -255,6 +270,7 @@ struct Score
 
     TimeSig timeSigAt (int measure) const;
     int keyAt (int measure) const;
+    int keyNameAt (int measure) const; // keyCode of the key in force, -1 if only the signature is known
     Clef clefAt (int staff, int measure) const; // clef in force at the START of a measure
     // Clef in force at an entry (includes mid-measure changes); entry == size() = end of measure.
     Clef clefAtEntry (int staff, int measure, int entry, int layer = 0) const;

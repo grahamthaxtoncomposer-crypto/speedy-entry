@@ -97,6 +97,10 @@ enum class Command
     Transpose,          // arg = 1 up a step, 2 down a step, 3 up a half step, 4 down a half step, 5 up an octave, 6 down an octave
     DoubleDurations,
     HalveDurations,
+    // staff settings
+    SetKey,             // arg = fifths + 8 (1 = 7 flats ... 8 = C ... 15 = 7 sharps): that major key from the measure
+    KeyMenu,            // handled by the UI: every root and scale
+    SetMeter,           // arg = num * 100 + den: time signature from the measure
     Count
 };
 

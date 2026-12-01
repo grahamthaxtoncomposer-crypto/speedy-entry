@@ -975,6 +975,50 @@ static void testDeleteMusic()
     }
 }
 
+static void testKeys()
+{
+    // signatures for roots and scales (Bitwig 6's list)
+    CHECK (kScaleCount == 23);
+    CHECK (keyFifthsFor (0, 0) == 0);    // C major
+    CHECK (keyFifthsFor (9, 1) == 0);    // A minor
+    CHECK (keyFifthsFor (2, 2) == 0);    // D Dorian
+    CHECK (keyFifthsFor (4, 3) == 0);    // E Phrygian
+    CHECK (keyFifthsFor (5, 4) == 0);    // F Lydian
+    CHECK (keyFifthsFor (7, 5) == 0);    // G Mixolydian
+    CHECK (keyFifthsFor (11, 6) == 0);   // B Locrian
+    CHECK (keyFifthsFor (2, 0) == 2);    // D major
+    CHECK (keyFifthsFor (0, 1) == -3);   // C minor
+    CHECK (keyFifthsFor (0, 8) == -3);   // C harmonic minor: minor signature
+    CHECK (keyFifthsFor (6, 0) == 6);    // F# major keeps its sharps
+    CHECK (keyFifthsFor (3, 1) == -6);   // E flat minor
+    CHECK (keyFifthsFor (1, 0) == -5);   // D flat major, not C# (7 sharps)
+    CHECK (keyDisplayName (0, keyCode (2, 2)) == "D Dorian");
+    CHECK (keyDisplayName (-3, keyCode (3, 0)) == "E\xe2\x99\xad major");
+    CHECK (keyDisplayName (2, -1) == "D major");
+    // set from the toolbar, saved and loaded with the clip
+    Score s = Score::makeEmpty (4);
+    Editor ed (s);
+    ed.setCursor ({ 0, 2, 0, 30 });
+    CHECK (ed.targetMeasure() == 2);
+    CHECK (ed.setKeyAt (2, keyFifthsFor (2, 2), keyCode (2, 2)));
+    CHECK (s.keyAt (2) == 0 && s.keyNameAt (3) == keyCode (2, 2) && s.keyNameAt (1) == -1);
+    CHECK (ed.perform (Command::SetKey, 8 + 3) && s.keyAt (2) == 3 && s.keyNameAt (2) == keyCode (9, 0));
+    CHECK (ed.perform (Command::SetMeter, 608) && s.timeSigAt (2) == (TimeSig { 6, 8 }) && s.timeSigAt (1) == (TimeSig { 4, 4 }));
+    ed.setKeyAt (0, -1, keyCode (2, 1)); // D minor from the start
+    Project p;
+    p.clips.clear();
+    Clip c;
+    c.score = s;
+    p.clips.push_back (c);
+    Project back;
+    std::string err;
+    CHECK (Project::fromText (p.toText(), back, &err));
+    const auto& bs = back.clips[0].score;
+    CHECK (bs.keyFifths == -1 && bs.keyName == keyCode (2, 1) && bs.measures[2].keyName == keyCode (9, 0) && *bs.measures[2].keyFifths == 3);
+    // deleting the key change forgets its name too
+    CHECK (ed.removeMark (8, 0, 0, 2, -1, 2, -1) && s.keyNameAt (3) == keyCode (2, 1));
+}
+
 int main()
 {
     testPitch();
@@ -1000,6 +1044,7 @@ int main()
     testFillOnLeave();
     testMidiImport();
     testDeleteMusic();
+    testKeys();
     if (failures == 0) std::printf ("all core tests passed\n");
     return failures == 0 ? 0 : 1;
 }

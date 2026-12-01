@@ -132,9 +132,9 @@ namespace
 
     void writeScore (Writer& w, const Score& s)
     {
-        w.tok ("score").num (4).nl();
+        w.tok ("score").num (5).nl();
         w.tok ("title").str (s.title).nl();
-        w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok ("key").num (s.keyFifths).nl();
+        w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok ("key").num (s.keyFifths).num (s.keyName).nl();
         const auto& pb = s.playback;
         w.tok ("playback").real (pb.normalLength).real (pb.staccatoLength).num (pb.staccatoVelocity)
             .real (pb.tenutoLength).real (pb.legatoOverlap).real (pb.slurEndLength)
@@ -147,7 +147,7 @@ namespace
         {
             w.tok ("m");
             if (m.timeSig) w.num (m.timeSig->num).num (m.timeSig->den); else w.num (0).num (0);
-            if (m.keyFifths) w.num (1).num (*m.keyFifths); else w.num (0).num (0);
+            if (m.keyFifths) w.num (m.keyName >= 0 ? 2 + m.keyName : 1).num (*m.keyFifths); else w.num (0).num (0);
             w.num ((int) m.barline).num (m.repeatStart).num (m.repeatEnd).num (m.repeatTimes)
                 .num (m.endingMask).num (m.pickupLength).nl();
         }
@@ -188,7 +188,7 @@ namespace
         s = Score {};
         r.expect ("score");
         const auto version = r.num();
-        if (version < 1 || version > 4) r.fail ("unsupported score version");
+        if (version < 1 || version > 5) r.fail ("unsupported score version");
         r.expect ("title");
         s.title = r.str();
         r.expect ("meter");
@@ -196,6 +196,7 @@ namespace
         s.timeSig.den = (int) std::max (1LL, r.num());
         r.expect ("key");
         s.keyFifths = (int) r.num();
+        if (version >= 5) s.keyName = std::max (-1, (int) r.num());
         r.expect ("playback");
         auto& pb = s.playback;
         pb.normalLength = r.real();
@@ -222,9 +223,10 @@ namespace
             MeasureInfo m;
             const int tn = (int) r.num(), td = (int) r.num();
             if (tn > 0 && td > 0) m.timeSig = TimeSig { tn, td };
-            const bool hasKey = r.num() != 0;
+            const auto keyFlag = r.num();
             const int k = (int) r.num();
-            if (hasKey) m.keyFifths = k;
+            if (keyFlag != 0) m.keyFifths = k;
+            if (keyFlag >= 2) m.keyName = (int) (keyFlag - 2);
             m.barline = clampEnum ((long long) r.num(), Barline::Count);
             m.repeatStart = r.num() != 0;
             m.repeatEnd = r.num() != 0;

@@ -623,6 +623,7 @@ bool Editor::performInner (Command cmd, int arg)
         case Command::ClearToRest: case Command::SetDynamic: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
         case Command::GrandStaff: case Command::SetClef: case Command::OctaveLine: case Command::DeleteMusic:
         case Command::Transpose: case Command::DoubleDurations: case Command::HalveDurations:
+        case Command::SetKey: case Command::KeyMenu: case Command::SetMeter:
             break;
         case Command::Staccato: case Command::Tenuto: case Command::Accent: case Command::SlurStart: case Command::SlurEnd:
         case Command::HideEntry: case Command::FreezeStem: case Command::AutoStem: case Command::FlatBeam: case Command::ResetBeams:
@@ -644,6 +645,7 @@ bool Editor::performInner (Command cmd, int arg)
         case Command::SlurStart: case Command::SlurEnd: case Command::HideEntry: case Command::FreezeStem: case Command::AutoStem:
         case Command::FlatBeam: case Command::ResetBeams: case Command::BreakJoinBeam:
         case Command::DeleteMusic: case Command::Transpose: case Command::DoubleDurations: case Command::HalveDurations:
+        case Command::SetKey: case Command::KeyMenu: case Command::SetMeter:
             break;
         default:
             sel.active = false;
@@ -661,6 +663,18 @@ bool Editor::performInner (Command cmd, int arg)
             if (deletePolicy == DeleteMode::Ask && onDeleteAsk) { onDeleteAsk(); return true; }
             return deleteMusic (deletePolicy == DeleteMode::Ask ? DeleteMode::Rests : deletePolicy);
         case Command::Transpose: return transpose (arg);
+        case Command::SetKey:
+        {
+            const int f = std::clamp (arg - 8, -7, 7);
+            return setKeyAt (targetMeasure(), f, keyCode (((f * 7) % 12 + 12) % 12, 0));
+        }
+        case Command::KeyMenu: return false; // the UI shows it
+        case Command::SetMeter:
+        {
+            const int num = arg / 100, den = arg % 100;
+            if (num < 1 || den < 1) return false;
+            return setTimeSigAt (targetMeasure(), TimeSig { num, den });
+        }
         case Command::DoubleDurations: return scaleDurations (true);
         case Command::HalveDurations: return scaleDurations (false);
 
@@ -1883,7 +1897,7 @@ bool Editor::removeMark (int kind, int staff, int layer, int m0, int i0, int m1,
         checkpoint();
         if (kind == 6) { if (entryClef) entryClef->reset(); else sm.clefChange.reset(); message = "Clef change deleted"; }
         if (kind == 7) { info.timeSig.reset(); message = "Time signature change deleted"; }
-        if (kind == 8) { info.keyFifths.reset(); message = "Key signature change deleted"; }
+        if (kind == 8) { info.keyFifths.reset(); info.keyName = -1; message = "Key signature change deleted"; }
         changed();
         return true;
     }
@@ -2568,6 +2582,44 @@ bool Editor::scaleDurations (bool doubleThem)
     message = doubleThem ? "Doubled the note values" : "Halved the note values";
     last.valid = false;
     clampCursor();
+    changed();
+    return true;
+}
+
+
+int Editor::targetMeasure() const
+{
+    if (sel.active) return std::clamp (score.measureAtTick (sel.start), 0, score.numMeasures() - 1);
+    return std::clamp (cur.measure, 0, score.numMeasures() - 1);
+}
+
+bool Editor::setKeyAt (int m, int fifths, int code)
+{
+    if (m < 0 || m >= score.numMeasures()) return false;
+    fifths = std::clamp (fifths, -7, 7);
+    checkpoint();
+    if (m == 0)
+    {
+        score.keyFifths = fifths;
+        score.keyName = code;
+    }
+    else
+    {
+        score.measures[(size_t) m].keyFifths = fifths;
+        score.measures[(size_t) m].keyName = code;
+    }
+    message = "Key: " + keyDisplayName (fifths, code) + " from measure " + std::to_string (m + 1);
+    changed();
+    return true;
+}
+
+bool Editor::setTimeSigAt (int m, TimeSig ts)
+{
+    if (m < 0 || m >= score.numMeasures() || ts.num < 1 || ts.den < 1) return false;
+    checkpoint();
+    if (m == 0) score.timeSig = ts;
+    else score.measures[(size_t) m].timeSig = ts;
+    message = "Time signature " + std::to_string (ts.num) + "/" + std::to_string (ts.den) + " from measure " + std::to_string (m + 1);
     changed();
     return true;
 }

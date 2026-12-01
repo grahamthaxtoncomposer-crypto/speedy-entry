@@ -8,7 +8,7 @@ enum class Icon
     None,
     Play, Stop, Rewind, Undo, Redo, Plus, Minus, Duplicate, Trash, Loop, Sliders, Keyboard,
     Export, Drag, Sun, Moon, Speaker, Pencil, Arrow, Insert, StaffUp, StaffDown, Rename,
-    Copy, Cut, Paste, Erase, Bars, Menu
+    Copy, Cut, Paste, Erase, Bars, Menu, Staff
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).

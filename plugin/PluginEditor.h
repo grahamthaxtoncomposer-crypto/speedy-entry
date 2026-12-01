@@ -63,10 +63,12 @@ private:
     juce::Slider tempoSlider;
 
     // main toolbar
-    IconButton entryTool { Icon::Pencil, "Entry" }, selectTool { Icon::Arrow, "Select" }, insertButton { Icon::Insert, "Insert" };
+    IconButton entryTool { Icon::Pencil, "Entry" }, selectTool { Icon::Arrow, "Select" }, staffTool { Icon::Staff, "Staff" };
+    IconButton insertButton { Icon::Insert, "Insert" };
     IconButton layerButtons[staffpaper::kLayers];
     juce::Label layerCaption;
     IconButton clefButton, grandStaffButton { Icon::None, "Grand staff" };
+    IconButton keyButton, keySync { Icon::None, "Key: own" };
     IconButton scoreButton { Icon::Bars, "Tracks" };
     IconButton staffUpButton { Icon::StaffUp }, staffDownButton { Icon::StaffDown };
     juce::ComboBox gridBox;
@@ -85,10 +87,10 @@ private:
     {
         juce::String name;
         std::vector<PaletteItem> items;
-        int tools = 3; // which tools show it: 1 Entry, 2 Select
+        int tools = 3; // which tools show it: 1 Entry, 2 Select, 4 Staff
     };
     bool paletteForTool (int index) const;
-    std::array<int, 2> lastPalette { 0, -1 }; // the palette last open with each tool
+    std::array<int, 3> lastPalette { 0, -1, -1 }; // the palette last open with each tool
     std::vector<Palette> palettes;
     std::vector<std::unique_ptr<IconButton>> paletteTabs, paletteButtons;
     int openPalette = 0;
@@ -156,6 +158,7 @@ private:
     void showClefMenu();
     void showOverflowWindow();
     void showDeleteWindow();
+    void showKeyMenu();
     void buildPalettes();
     void showPalette (int index);
     juce::String keysFor (staffpaper::Command, int arg) const;

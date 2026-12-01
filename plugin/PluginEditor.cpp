@@ -610,7 +610,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
 
     std::vector<juce::Button*> all { &newClip, &dupClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
-                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool,
+                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool, &keyButton, &keySync,
                                      &insertButton, &clefButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
@@ -724,8 +724,22 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     // tools
     entryTool.setRadioGroupId (55);
     selectTool.setRadioGroupId (55);
+    staffTool.setRadioGroupId (55);
     entryTool.setConnectedEdges (juce::Button::ConnectedOnRight);
-    selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    staffTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    staffTool.setTooltip ("Staff: clefs, key and time signatures, grand staff, at the measure you click");
+    staffTool.onClick = [this] {
+        proc.tool = 2;
+        staff.setTool (StaffView::Tool::Entry); // a click picks the measure, like Entry
+        if (editor && ! editor->frameActive()) editor->setFrameActive (true);
+        refreshToolbar();
+        staff.grabKeyboardFocus();
+    };
+    keyButton.setTooltip ("Key from the measure at the insertion bar: any root and scale (Bitwig's list)");
+    keyButton.onClick = [this] { showKeyMenu(); };
+    keySync.setEnabled (false);
+    keySync.setTooltip ("Follow Bitwig's project key: Bitwig doesn't pass its key to plug-ins yet, so for now you pick the key here");
     entryTool.setTooltip ("Entry: click a measure and type (Esc leaves or re-enters the frame)");
     selectTool.setTooltip ("Select: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
     entryTool.onClick = [this] {
@@ -793,6 +807,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::ShowCommands) { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showCommandsWindow(); }
         if (c == Command::PrevClip) selectClip (proc.project.selectedClip - 1);
         if (c == Command::NextClip) selectClip (proc.project.selectedClip + 1);
+        if (c == Command::KeyMenu) showKeyMenu();
     };
 
     clips.onLaunch = [this] (int i) { proc.launchClip (i); };
@@ -833,6 +848,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
 
     staff.setStaffSpace (proc.zoom);
     staff.setTool (proc.tool == 1 ? StaffView::Tool::Select : StaffView::Tool::Entry);
+    if (proc.tool < 0 || proc.tool > 2) proc.tool = 0;
     gridBox.setSelectedId (juce::jlimit (0, 10, proc.grid) + 1, juce::dontSendNotification);
     staff.setGrid (proc.grid >= 10 ? 11 : proc.grid);
     bindEditor();
@@ -973,15 +989,19 @@ void StaffPaperEditor::refreshToolbar()
     hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
     entryTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
     selectTool.setToggleState (proc.tool == 1, juce::dontSendNotification);
-    // each tool has its own second row: Entry's has Insert and the entry palettes, Select's the grid and selection
+    staffTool.setToggleState (proc.tool == 2, juce::dontSendNotification);
+    // each tool has its own second row: Entry's has Insert and the entry palettes, Select's the grid and selection,
+    // Staff's the clef, key and grand staff
     {
-        const bool entryRow = proc.tool != 1;
-        const bool changed = insertButton.isVisible() != entryRow || gridBox.isVisible() == entryRow;
-        insertButton.setVisible (entryRow);
-        gridBox.setVisible (! entryRow);
+        const int t = juce::jlimit (0, 2, proc.tool);
+        const bool changed = insertButton.isVisible() != (t == 0) || gridBox.isVisible() != (t == 1) || keyButton.isVisible() != (t == 2);
+        insertButton.setVisible (t == 0);
+        gridBox.setVisible (t == 1);
+        for (auto* b : { &clefButton, &keyButton, &grandStaffButton, &keySync })
+            b->setVisible (t == 2);
         if (! paletteForTool (openPalette))
         {
-            int want = lastPalette[(size_t) (entryRow ? 0 : 1)];
+            int want = lastPalette[(size_t) t];
             if (! paletteForTool (want))
                 for (int i = 0; i < (int) palettes.size(); ++i)
                     if (paletteForTool (i)) { want = i; break; }
@@ -1021,6 +1041,11 @@ void StaffPaperEditor::refreshToolbar()
         clefButton.setGlyph (juce::String::charToString (g), 18.0f, gy);
         clefButton.setText (juce::String (clefName (clef)) + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")));
         grandStaffButton.setToggleState (sc.isGrandStaff(), juce::dontSendNotification);
+        {
+            const int m = editor->targetMeasure();
+            keyButton.setText ("Key: " + juce::String (juce::CharPointer_UTF8 (keyDisplayName (sc.keyAt (m), sc.keyNameAt (m)).c_str()))
+                               + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")));
+        }
         staffUpButton.setEnabled (sc.isGrandStaff());
         staffDownButton.setEnabled (sc.isGrandStaff());
         undoButton.setEnabled (editor->canUndo());
@@ -1296,6 +1321,36 @@ void StaffPaperEditor::buildPalettes()
                                     Icon::None, glyph (Glyph::dynamics[d]), 24.0f, 1.0f));
     palettes.push_back (dynP);
 
+    // the Staff tool's own palettes (they act from the measure at the insertion bar)
+    Palette clefP { "Clef", {}, 4 };
+    clefP.items.push_back (item (C::SetClef, 1, {}, "Treble clef", Icon::None, glyph (Glyph::gClef), 22.0f, 4.0f));
+    clefP.items.push_back (item (C::SetClef, 3, "Alto", "Alto clef", Icon::None));
+    clefP.items.push_back (item (C::SetClef, 4, "Tenor", "Tenor clef", Icon::None));
+    clefP.items.push_back (item (C::SetClef, 2, {}, "Bass clef", Icon::None, glyph (Glyph::fClef), 22.0f, -2.0f));
+    clefP.items.push_back (item (C::SetClef, 5, {}, "Treble clef 8vb (tenor voice, guitar)", Icon::None, glyph (Glyph::gClef8vb), 22.0f, 4.0f));
+    clefP.items.push_back (item (C::SetClef, 6, {}, "Treble clef 8va", Icon::None, glyph (Glyph::gClef8va), 22.0f, 6.0f));
+    clefP.items.push_back (item (C::SetClef, 7, {}, "Bass clef 8vb (double bass, contrabassoon)", Icon::None, glyph (Glyph::fClef8vb), 22.0f, -2.0f));
+    clefP.items.push_back (item (C::SetClef, 8, {}, "Bass clef 8va", Icon::None, glyph (Glyph::fClef8va), 22.0f, -1.0f));
+    palettes.push_back (clefP);
+
+    Palette keyP { "Key", {}, 4 };
+    keyP.items.push_back (item (C::KeyMenu, 0, u ("Any key\xe2\x80\xa6"), "Every root and scale, like Bitwig's key (Dorian, harmonic minor, pentatonic...)", Icon::Menu));
+    static const char* majors[] = { "C\xe2\x99\xad", "G\xe2\x99\xad", "D\xe2\x99\xad", "A\xe2\x99\xad", "E\xe2\x99\xad", "B\xe2\x99\xad", "F", "C",
+                                    "G", "D", "A", "E", "B", "F\xe2\x99\xaf", "C\xe2\x99\xaf" };
+    for (int f = -7; f <= 7; ++f)
+        keyP.items.push_back (item (C::SetKey, f + 8, u (majors[f + 7]),
+                                    u (majors[f + 7]) + " major from this measure (" + (f == 0 ? juce::String ("no sharps or flats")
+                                                                                             : juce::String (std::abs (f)) + (f > 0 ? " sharps)" : " flats)"))
+                                        .replace ("(no sharps or flats", "(no sharps or flats)")));
+    palettes.push_back (keyP);
+
+    Palette timeP { "Time signature", {}, 4 };
+    for (auto [n, d] : { std::pair<int, int> { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 2, 2 }, { 3, 8 }, { 6, 8 }, { 9, 8 }, { 12, 8 } })
+        timeP.items.push_back (item (C::SetMeter, n * 100 + d, juce::String (n) + "/" + juce::String (d),
+                                     juce::String (n) + "/" + juce::String (d) + " from this measure"));
+    timeP.items.push_back (item (C::MeasureMenu, 0, u ("Other\xe2\x80\xa6"), "Any time signature, barlines, repeats, endings...", Icon::Menu));
+    palettes.push_back (timeP);
+
     Palette navP { "Move", {} };
     navP.items.push_back (item (C::ToggleFrame, 0, "Frame", "Leave the entry frame, or go back into the last measure"));
     navP.items.push_back (item (C::PrevEntry, 0, u ("\xe2\x86\x90 Note"), "Previous note"));
@@ -1311,7 +1366,10 @@ void StaffPaperEditor::buildPalettes()
 
     // the hierarchy: entering music belongs to Entry, changing a selection to Select; marks and moving to both
     for (auto& pal : palettes)
+    {
         if (pal.name == "Notes" || pal.name == "Rests" || pal.name == "Pitch" || pal.name == "Ties & beams") pal.tools = 1;
+        if (pal.name == "Octaves" || pal.name == "Move") pal.tools = 7;
+    }
     for (int i = 0; i < (int) palettes.size(); ++i)
         if (palettes[(size_t) i].name == "Select") lastPalette[1] = i;
 
@@ -1332,13 +1390,13 @@ void StaffPaperEditor::buildPalettes()
 bool StaffPaperEditor::paletteForTool (int index) const
 {
     if (index < 0 || index >= (int) palettes.size()) return false;
-    return (palettes[(size_t) index].tools & (proc.tool == 1 ? 2 : 1)) != 0;
+    return (palettes[(size_t) index].tools & (1 << juce::jlimit (0, 2, proc.tool))) != 0;
 }
 
 void StaffPaperEditor::showPalette (int index)
 {
     openPalette = index;
-    lastPalette[(size_t) (proc.tool == 1 ? 1 : 0)] = index;
+    lastPalette[(size_t) juce::jlimit (0, 2, proc.tool)] = index;
     for (int i = 0; i < (int) paletteTabs.size(); ++i)
         paletteTabs[(size_t) i]->setToggleState (i == index, juce::dontSendNotification);
     paletteButtons.clear();
@@ -1653,22 +1711,28 @@ void StaffPaperEditor::resized()
     {
         auto b = row (r.removeFromTop (kToolbarH));
         std::vector<std::vector<Item>> groups;
-        groups.push_back ({ { &entryTool, fit (entryTool), 0 }, { &selectTool, fit (selectTool), 0 } });
+        groups.push_back ({ { &entryTool, fit (entryTool), 0 }, { &selectTool, fit (selectTool), 0 }, { &staffTool, fit (staffTool), 0 } });
         std::vector<Item> layers;
         layers.push_back ({ &layerCaption, 44, 6 });
         for (int l = 0; l < kLayers; ++l) layers.push_back ({ &layerButtons[l], 34, 0 });
         groups.push_back (layers);
-        groups.push_back ({ { &clefButton, std::max (100, fit (clefButton)), 8 }, { &grandStaffButton, fit (grandStaffButton), 8 },
-                            { &staffUpButton, 38, 0 }, { &staffDownButton, 38, 8 }, { &scoreButton, fit (scoreButton), 0 } });
+        groups.push_back ({ { &staffUpButton, 38, 0 }, { &staffDownButton, 38, 8 }, { &scoreButton, fit (scoreButton), 0 } });
         layoutRow (b, groups, separators, false);
     }
 
     // palette row: tabs, then the open palette's buttons, widened to fill the row
     {
         auto b = row (r.removeFromTop (kPaletteH));
-        // the tool's own control first: Insert for Entry, the grid for Select
+        // the tool's own controls first: Insert for Entry, the grid for Select, clef, key and grand staff for Staff
         std::vector<Item> lead;
         if (proc.tool == 1) lead.push_back ({ &gridBox, 150, 0 });
+        else if (proc.tool == 2)
+        {
+            lead.push_back ({ &clefButton, std::max (100, fit (clefButton)), 8 });
+            lead.push_back ({ &keyButton, std::max (150, fit (keyButton)), 8 });
+            lead.push_back ({ &keySync, fit (keySync), 8 });
+            lead.push_back ({ &grandStaffButton, fit (grandStaffButton), 0 });
+        }
         else lead.push_back ({ &insertButton, fit (insertButton), 0 });
         // then only the palettes this tool uses
         std::vector<Item> tabs;

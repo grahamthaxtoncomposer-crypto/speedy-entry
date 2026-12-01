@@ -1,6 +1,7 @@
 #include "staffpaper/Score.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace staffpaper
 {
@@ -219,6 +220,61 @@ TimeSig Score::timeSigAt (int measure) const
     for (int i = 0; i <= measure && i < numMeasures(); ++i)
         if (measures[i].timeSig) t = *measures[i].timeSig;
     return t;
+}
+
+namespace
+{
+struct ScaleInfo { const char* name; int toParentMajor; const char* xmlMode; };
+// semitones from the root up to the major key whose signature the scale is written with
+const ScaleInfo kScales[kScaleCount] = {
+    { "major", 0, "major" }, { "minor", 3, "minor" }, { "Dorian", 10, "dorian" }, { "Phrygian", 8, "phrygian" },
+    { "Lydian", 7, "lydian" }, { "Mixolydian", 5, "mixolydian" }, { "Locrian", 1, "locrian" },
+    { "harmonic major", 0, nullptr }, { "harmonic minor", 3, nullptr }, { "overtone", 5, nullptr },
+    { "jazz minor", 3, nullptr }, { "blues major", 0, nullptr }, { "blues minor", 3, nullptr },
+    { "double harmonic major", 0, nullptr }, { "double harmonic minor", 3, nullptr }, { "whole tone", 0, nullptr },
+    { "half-diminished", 3, nullptr }, { "diminished (whole-half)", 0, nullptr }, { "diminished (half-whole)", 0, nullptr },
+    { "major pentatonic", 0, nullptr }, { "minor pentatonic", 3, nullptr }, { "major triad", 0, nullptr },
+    { "minor triad", 3, nullptr },
+};
+}
+
+const char* scaleName (int scale) { return kScales[std::clamp (scale, 0, kScaleCount - 1)].name; }
+const char* scaleXmlMode (int scale) { return kScales[std::clamp (scale, 0, kScaleCount - 1)].xmlMode; }
+
+int keyFifthsFor (int root, int scale)
+{
+    root = ((root % 12) + 12) % 12;
+    const int parent = (root + kScales[std::clamp (scale, 0, kScaleCount - 1)].toParentMajor) % 12;
+    int best = 0, bestAbs = 99;
+    for (int f = -7; f <= 7; ++f)
+    {
+        if ((((f * 7) % 12) + 12) % 12 != parent) continue;
+        const int a = std::abs (f);
+        // six sharps or six flats: F# major keeps its sharps, the rest go flat (E flat minor...)
+        if (a < bestAbs || (a == bestAbs && (f > 0) == (root == 6))) { best = f; bestAbs = a; }
+    }
+    return best;
+}
+
+std::string keyDisplayName (int fifths, int code)
+{
+    int root = ((fifths * 7) % 12 + 12) % 12, scale = 0;
+    if (code >= 0) { root = (code / 32) % 12; scale = std::clamp (code % 32, 0, kScaleCount - 1); }
+    const Pitch p = spellMidi (60 + root, fifths);
+    std::string out (1, "CDEFGAB"[p.step()]);
+    if (p.alter == 1) out += "\xe2\x99\xaf";
+    if (p.alter == -1) out += "\xe2\x99\xad";
+    if (p.alter == 2) out += "\xf0\x9d\x84\xaa";
+    if (p.alter == -2) out += "\xf0\x9d\x84\xab";
+    return out + " " + scaleName (scale);
+}
+
+int Score::keyNameAt (int measure) const
+{
+    int k = keyName;
+    for (int i = 0; i <= measure && i < numMeasures(); ++i)
+        if (measures[(size_t) i].keyFifths) k = measures[(size_t) i].keyName;
+    return k;
 }
 
 int Score::keyAt (int measure) const

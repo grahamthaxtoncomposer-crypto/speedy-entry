@@ -188,7 +188,14 @@ std::string toMusicXml (const Score& s, const std::string& title, const std::str
         {
             o << "      <attributes>\n";
             if (first) o << "        <divisions>" << PPQ << "</divisions>\n";
-            if (first || info.keyFifths) o << "        <key><fifths>" << s.keyAt (m) << "</fifths></key>\n";
+            if (first || info.keyFifths)
+            {
+                const int name = s.keyNameAt (m);
+                const char* mode = name >= 0 ? scaleXmlMode (name % 32) : nullptr;
+                o << "        <key><fifths>" << s.keyAt (m) << "</fifths>";
+                if (mode) o << "<mode>" << mode << "</mode>";
+                o << "</key>\n";
+            }
             if (first || info.timeSig)
             {
                 const auto t = s.timeSigAt (m);

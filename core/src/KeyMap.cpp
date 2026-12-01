@@ -90,6 +90,9 @@ namespace
         { Command::Transpose, "Transpose" },
         { Command::DoubleDurations, "DoubleDurations" },
         { Command::HalveDurations, "HalveDurations" },
+        { Command::SetKey, "SetKey" },
+        { Command::KeyMenu, "KeyMenu" },
+        { Command::SetMeter, "SetMeter" },
     };
 
     struct KeyName

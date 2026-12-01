@@ -262,6 +262,7 @@ void ClipView::addClip()
         const auto& prev = project.clips[(size_t) project.selectedClip].score;
         c.score.timeSig = prev.timeSig;
         c.score.keyFifths = prev.keyFifths;
+        c.score.keyName = prev.keyName;
         if (prev.isGrandStaff()) c.score.setGrandStaff (true);
         for (size_t s = 0; s < c.score.staves.size() && s < prev.staves.size(); ++s)
         {

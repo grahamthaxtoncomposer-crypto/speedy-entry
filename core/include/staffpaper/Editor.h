@@ -178,6 +178,12 @@ public:
     // Double or halve the note values of the selection; the music after it moves along.
     bool scaleDurations (bool doubleThem);
 
+    // Staff settings: the measure they go on (the selection's first measure, else the insertion bar's),
+    // a key from there on (fifths + its root and scale as keyCode, -1 = just the signature), a time signature.
+    int targetMeasure() const;
+    bool setKeyAt (int measure, int fifths, int code);
+    bool setTimeSigAt (int measure, TimeSig ts);
+
     // Called after every change; the plugin rebuilds playback from it.
     std::function<void()> onChange;
 

@@ -247,6 +247,12 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             line (3, 4.5f, 13, 4.5f); line (3, 8, 13, 8); line (3, 11.5f, 13, 11.5f);
             strokeIt();
             return;
+        case Icon::Staff:
+            // five staff lines and a barline
+            for (int k = 0; k < 5; ++k) line (2, 3.5f + k * 2.25f, 14, 3.5f + k * 2.25f);
+            line (14, 3.5f, 14, 12.5f);
+            strokeIt();
+            return;
     }
 }
 
