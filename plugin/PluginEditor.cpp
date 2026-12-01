@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "NumberedColours.h"
 
 #include "Glyphs.h"
 
@@ -689,7 +690,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     zoomIn.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() * 1.15f); proc.zoom = staff.getStaffSpace(); };
     zoomOut.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() / 1.15f); proc.zoom = staff.getStaffSpace(); };
     themeButton.onClick = [this] { proc.darkMode = ! proc.darkMode; applyTheme(); edited(); };
-    colourButton.setTooltip ("Colour: Bitwig's track colour, or your own");
+    colourButton.setTooltip ("This track's colour and the selection colour, by number (1 to 19)");
     colourButton.onClick = [this] { showColourMenu(); };
     zoomOut.setConnectedEdges (juce::Button::ConnectedOnRight);
     zoomIn.setConnectedEdges (juce::Button::ConnectedOnLeft);
@@ -980,9 +981,7 @@ void StaffPaperEditor::edited()
 
 juce::Colour StaffPaperEditor::accentColour() const
 {
-    const auto track = proc.trackColour.load();
-    if (proc.project.useTrackColour && track != 0) return juce::Colour (track).withAlpha (1.0f);
-    return juce::Colour (proc.project.manualColour).withAlpha (1.0f);
+    return NumberedColours::colour (proc.project.colourNumber > 0 ? proc.project.colourNumber : 1);
 }
 
 void StaffPaperEditor::applyTheme()
@@ -993,7 +992,7 @@ void StaffPaperEditor::applyTheme()
     look.setPalette (dark ? HouseLook::Palette::dark (accent) : HouseLook::Palette::light (accent));
     {
         auto th = dark ? StaffView::Theme::dark (accent) : StaffView::Theme::light (accent);
-        th.select = proc.project.selectColour != 0 ? juce::Colour (proc.project.selectColour) : juce::Colours::transparentBlack;
+        th.select = proc.project.selectNumber > 0 ? NumberedColours::colour (proc.project.selectNumber) : juce::Colours::transparentBlack;
         staff.setTheme (th);
     }
     const auto& p = look.palette();
@@ -1002,6 +1001,7 @@ void StaffPaperEditor::applyTheme()
     themeButton.setIcon (dark ? Icon::Sun : Icon::Moon);
     themeButton.setTooltip (dark ? "Light mode" : "Dark mode");
     colourButton.setSwatch (accent);
+    colourButton.setText ("Colour " + juce::String (proc.project.colourNumber > 0 ? proc.project.colourNumber : 1));
     sendLookAndFeelChange();
     repaint();
 }
@@ -1531,80 +1531,45 @@ void StaffPaperEditor::showSettings()
 
 void StaffPaperEditor::showColourMenu()
 {
-    static const std::pair<const char*, juce::uint32> picks[] = {
-        { "Lime (vii\xc2\xb0/V)", 0xffccff66 }, { "Blue", 0xff4067d6 }, { "Red", 0xffd9534f }, { "Orange", 0xffe0a23b },
-        { "Green", 0xff4fbf7a }, { "Teal", 0xff3bb6c4 }, { "Purple", 0xff9b6ddf }, { "Pink", 0xffd96fa8 }, { "Grey", 0xff8a8f98 },
+    // two circular strips of numbered swatches: this track's colour (others' colours crossed out) and the selection's
+    auto panel = std::make_unique<ColourPanel>();
+    auto peers = proc.bus.peers();
+    std::vector<std::pair<int, juce::String>> used;
+    for (const auto& p : peers)
+        if (const int n = NumberedColours::numberOf (p.status.colour); n > 0) used.push_back ({ n, p.status.trackName });
+    panel->track.current = proc.project.colourNumber > 0 ? proc.project.colourNumber : 1;
+    panel->track.takenBy = [used] (int n) {
+        for (const auto& u : used) if (u.first == n) return u.second.isNotEmpty() ? u.second : juce::String ("another track");
+        return juce::String();
     };
-    juce::PopupMenu m;
-    const bool hasTrack = proc.trackColour.load() != 0;
-    m.addItem (1, hasTrack ? "Follow the Bitwig track's colour" : "Follow the Bitwig track's colour (Bitwig has not sent one yet)",
-               true, proc.project.useTrackColour);
-    m.addSeparator();
-    m.addSectionHeader ("Own colour");
-    for (size_t i = 0; i < std::size (picks); ++i)
-        m.addColouredItem (10 + (int) i, juce::String (juce::CharPointer_UTF8 (picks[i].first)), juce::Colour (picks[i].second), true,
-                           ! proc.project.useTrackColour && proc.project.manualColour == picks[i].second);
-    m.addItem (2, "Other colour...");
-    m.addSeparator();
-    {
-        // what selected notes, picked marks and the notes they belong to are drawn in
-        juce::PopupMenu selMenu;
-        selMenu.addItem (3, "Same as this track's colour", true, proc.project.selectColour == 0);
-        selMenu.addSeparator();
-        for (size_t i = 0; i < std::size (picks); ++i)
-            selMenu.addColouredItem (100 + (int) i, juce::String (juce::CharPointer_UTF8 (picks[i].first)), juce::Colour (picks[i].second), true,
-                                     proc.project.selectColour == picks[i].second);
-        selMenu.addItem (4, "Other colour...");
-        m.addSubMenu ("Selection colour", selMenu);
-    }
-    m.addSectionHeader ("Other tracks' staves show in their own colours");
+    panel->selection.current = proc.project.selectNumber;
+    panel->sameAsTrack.setToggleState (proc.project.selectNumber == 0, juce::dontSendNotification);
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&colourButton).withParentComponent (this), [safe] (int r) {
-        if (! safe || r <= 0) return;
-        auto& prj = safe->proc.project;
-        if (r == 1) prj.useTrackColour = ! prj.useTrackColour;
-        else if (r == 3) prj.selectColour = 0;
-        else if (r >= 100) prj.selectColour = picks[(size_t) (r - 100)].second;
-        else if (r == 2 || r == 4)
-        {
-            const bool forSelection = r == 4;
-            auto* sel = new juce::ColourSelector (juce::ColourSelector::showColourspace | juce::ColourSelector::showColourAtTop);
-            sel->setCurrentColour (juce::Colour (forSelection ? (prj.selectColour != 0 ? prj.selectColour : safe->accentColour().getARGB()) : prj.manualColour));
-            sel->getProperties().set ("forSelection", forSelection);
-            sel->setSize (280, 260);
-            struct Listener : juce::ChangeListener
-            {
-                juce::Component::SafePointer<StaffPaperEditor> ed;
-                void changeListenerCallback (juce::ChangeBroadcaster* b) override
-                {
-                    if (! ed) return;
-                    auto* cs = dynamic_cast<juce::ColourSelector*> (b);
-                    const auto c = cs->getCurrentColour().withAlpha (1.0f).getARGB();
-                    if ((bool) cs->getProperties()["forSelection"])
-                        ed->proc.project.selectColour = c;
-                    else
-                    {
-                        ed->proc.project.manualColour = c;
-                        ed->proc.project.useTrackColour = false;
-                    }
-                    ed->applyTheme();
-                    ed->edited();
-                }
-            };
-            static Listener listener;
-            listener.ed = safe;
-            sel->addChangeListener (&listener);
-            juce::CallOutBox::launchAsynchronously (std::unique_ptr<juce::Component> (sel), safe->colourButton.getScreenBounds(), nullptr);
-            return;
-        }
-        else
-        {
-            prj.manualColour = picks[(size_t) (r - 10)].second;
-            prj.useTrackColour = false;
-        }
+    panel->track.onPick = [safe] (int n) {
+        if (! safe) return;
+        safe->proc.project.colourNumber = n;
         safe->applyTheme();
         safe->edited();
-    });
+    };
+    panel->selection.onPick = [safe, p = panel.get()] (int n) {
+        if (! safe) return;
+        p->sameAsTrack.setToggleState (false, juce::dontSendNotification);
+        safe->proc.project.selectNumber = n;
+        safe->applyTheme();
+        safe->edited();
+    };
+    panel->sameAsTrack.onClick = [safe, p = panel.get()] {
+        if (! safe) return;
+        safe->proc.project.selectNumber = p->sameAsTrack.getToggleState() ? 0 : NumberedColours::wrap (safe->proc.project.colourNumber + 9);
+        p->selection.current = safe->proc.project.selectNumber;
+        p->selection.centreOn (p->selection.current);
+        safe->applyTheme();
+        safe->edited();
+    };
+    panel->track.centreOn (panel->track.current);
+    panel->selection.centreOn (panel->selection.current > 0 ? panel->selection.current : panel->track.current);
+    panel->setSize (ColourPanel::preferredWidth(), ColourPanel::preferredHeight());
+    juce::CallOutBox::launchAsynchronously (std::move (panel), colourButton.getScreenBounds(), nullptr);
 }
 
 bool StaffPaperEditor::keyPressed (const juce::KeyPress& k)
@@ -1883,7 +1848,7 @@ void StaffPaperEditor::timerCallback()
             }
         if (changed) edited();
     }
-    if (proc.trackColour.load() != shownTrackColour) applyTheme();
+    if (proc.colourChanged) { proc.colourChanged = false; applyTheme(); }
     if (proc.project.followHostTempo && std::abs (tempoSlider.getValue() - proc.hostTempo.load()) > 0.05)
         tempoSlider.setValue (proc.hostTempo.load(), juce::dontSendNotification);
 
@@ -2041,29 +2006,9 @@ void StaffPaperEditor::refreshOthers (bool force)
                              (juce::int64) it->second.gen, p.status.colour });
     }
 
-    // every track gets its own colour: its own when it has one that isn't taken, else the next free one here
-    {
-        static const uint32_t spare[] = { 0xff5fb3f2, 0xfff2994a, 0xffe46fd0, 0xff3fc7b4, 0xffe8d04a, 0xffef5f5f, 0xff9b7cf0, 0xff8bd35a };
-        auto close = [] (juce::Colour a, juce::Colour b) {
-            const int dr = a.getRed() - b.getRed(), dg = a.getGreen() - b.getGreen(), db = a.getBlue() - b.getBlue();
-            return dr * dr + dg * dg + db * db < 70 * 70;
-        };
-        std::vector<juce::Colour> used { accentColour() };
-        std::vector<size_t> byRank (sources.size());
-        for (size_t k = 0; k < byRank.size(); ++k) byRank[k] = k;
-        std::stable_sort (byRank.begin(), byRank.end(), [&] (size_t a, size_t b) { return sources[a].rank < sources[b].rank; });
-        for (size_t k : byRank)
-        {
-            auto taken = [&] (juce::Colour c) { for (auto u : used) if (close (u, c)) return true; return false; };
-            juce::Colour c (sources[k].colour);
-            if (sources[k].colour == 0 || taken (c.withAlpha (1.0f)))
-                for (auto sp : spare)
-                    if (! taken (juce::Colour (sp))) { c = juce::Colour (sp); break; }
-            c = c.withAlpha (1.0f);
-            used.push_back (c);
-            sources[k].colour = c.getARGB();
-        }
-    }
+    // every track shows in its own numbered colour (instances never share one)
+    for (auto& src : sources)
+        src.colour = (src.colour != 0 ? juce::Colour (src.colour) : NumberedColours::colour (1)).withAlpha (1.0f).getARGB();
 
     juce::String sig;
     sig << target.numMeasures() << "|" << (juce::int64) editorUid << "|" << targetClip << "|" << (juce::int64) targetRank << "|"

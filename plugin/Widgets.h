@@ -37,3 +37,42 @@ private:
     float glyphSize = 0, glyphY = 0;
     juce::Colour swatch = juce::Colours::transparentBlack;
 };
+
+
+// A circular strip of the 19 numbered colours (as in AUv3:2): drag or scroll sideways, it never ends;
+// each swatch shows only its number; the current one has a thick outline; taken ones are crossed out.
+class ColourStrip : public juce::Component
+{
+public:
+    int current = 0;                               // 0 = none chosen
+    std::function<juce::String (int)> takenBy;     // non-empty: that colour belongs to another track
+    std::function<void (int)> onPick;
+    void centreOn (int n) { offset = (float) (n > 0 ? n - 1 : 0); repaint(); }
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    static constexpr float swatch = 48.0f, gap = 8.0f;
+
+private:
+    float offset = 0;      // the swatch (0-based, unwrapped) at the centre
+    float dragFrom = 0;
+    bool dragged = false;
+    int numberAt (float x) const;
+};
+
+// The Colour button's panel: this track's colour, and the selection colour (or the track's).
+class ColourPanel : public juce::Component
+{
+public:
+    ColourPanel();
+    ColourStrip track, selection;
+    juce::ToggleButton sameAsTrack { "Same as the track" };
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    static int preferredWidth() { return 7 * 56 + 24; }
+    static int preferredHeight() { return 168; }
+};

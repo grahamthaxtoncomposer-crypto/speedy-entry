@@ -43,6 +43,8 @@ struct Project
     bool useTrackColour = true;        // take the colour of the Bitwig track
     uint32_t manualColour = 0xffccff66; // used when useTrackColour is off (or the host gives none)
     uint32_t selectColour = 0;          // selected notes and picked marks; 0 = the track's colour
+    int colourNumber = 0;               // this track's numbered colour (1..19), 0 = not chosen yet
+    int selectNumber = 0;               // the selection's numbered colour, 0 = the track's colour
 
     static Project makeDefault();
     Clip& current() { return clips[(size_t) selectedClip]; }

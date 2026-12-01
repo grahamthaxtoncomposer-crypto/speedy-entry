@@ -87,6 +87,8 @@ public:
 
     // Bitwig's track colour (ARGB), 0 when the host has not told us.
     std::atomic<uint32_t> trackColour { 0 };
+    // set when the timer gave this instance a (new) numbered colour; the editor clears it after re-theming
+    bool colourChanged = false;
     juce::String trackName;
     std::function<void()> onTrackInfo; // message thread
     void updateTrackProperties (const TrackProperties&) override;

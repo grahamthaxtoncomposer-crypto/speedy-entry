@@ -1,4 +1,6 @@
 #include "Widgets.h"
+#include "NumberedColours.h"
+#include "HouseLook.h"
 
 #include "Glyphs.h"
 #include "HouseLook.h"
@@ -338,4 +340,89 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
         g.setColour (juce::Colours::black.withAlpha (0.3f));
         g.drawEllipse (x + 5.0f, r.getCentreY() - 4.5f, 9.0f, 9.0f, 1.0f);
     }
+}
+
+
+// ---------------------------------------------------------------- numbered colour strip
+
+int ColourStrip::numberAt (float x) const
+{
+    const float cell = swatch + gap;
+    const float k = offset + (x - getWidth() * 0.5f) / cell;
+    return NumberedColours::wrap ((int) std::floor (k + 0.5f) + 1);
+}
+
+void ColourStrip::paint (juce::Graphics& g)
+{
+    const float cell = swatch + gap, cx = getWidth() * 0.5f, y = (getHeight() - swatch) * 0.5f;
+    const auto ink = findColour (juce::Label::textColourId);
+    const int first = (int) std::floor (offset - cx / cell) - 1, last = (int) std::ceil (offset + cx / cell) + 1;
+    for (int k = first; k <= last; ++k)
+    {
+        const int n = NumberedColours::wrap (k + 1);
+        const auto c = NumberedColours::colour (n);
+        const float x = cx + ((float) k - offset) * cell - swatch * 0.5f;
+        const juce::Rectangle<float> r (x, y, swatch, swatch);
+        const bool taken = takenBy && takenBy (n).isNotEmpty() && n != current;
+        g.setColour (taken ? c.withMultipliedAlpha (0.3f) : c);
+        g.fillRoundedRectangle (r, 12.0f);
+        if (n == current) { g.setColour (ink); g.drawRoundedRectangle (r.reduced (1.5f), 11.0f, 3.0f); }
+        else { g.setColour (ink.withAlpha (0.25f)); g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f); }
+        g.setColour (taken ? ink.withAlpha (0.55f) : NumberedColours::textOn (c));
+        g.setFont (HouseLook::uiFont (18.0f).boldened());
+        g.drawText (juce::String (n), r, juce::Justification::centred);
+        if (taken)
+        {
+            g.setColour (ink.withAlpha (0.7f));
+            g.drawLine (r.getX() + 10, r.getY() + 10, r.getRight() - 10, r.getBottom() - 10, 1.5f);
+            g.drawLine (r.getRight() - 10, r.getY() + 10, r.getX() + 10, r.getBottom() - 10, 1.5f);
+        }
+    }
+}
+
+void ColourStrip::mouseDown (const juce::MouseEvent&) { dragFrom = offset; dragged = false; }
+
+void ColourStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (std::abs (e.getDistanceFromDragStartX()) > 4) dragged = true;
+    offset = dragFrom - (float) e.getDistanceFromDragStartX() / (swatch + gap);
+    repaint();
+}
+
+void ColourStrip::mouseUp (const juce::MouseEvent& e)
+{
+    if (dragged) { offset = std::round (offset); repaint(); return; }
+    const int n = numberAt (e.position.x);
+    if (takenBy && takenBy (n).isNotEmpty() && n != current) return; // another track has it
+    current = n;
+    repaint();
+    if (onPick) onPick (n);
+}
+
+void ColourStrip::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    offset -= (std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY) * 4.0f;
+    repaint();
+}
+
+ColourPanel::ColourPanel()
+{
+    addAndMakeVisible (track);
+    addAndMakeVisible (selection);
+    addAndMakeVisible (sameAsTrack);
+}
+
+void ColourPanel::paint (juce::Graphics& g)
+{
+    g.setColour (findColour (juce::Label::textColourId).withAlpha (0.7f));
+    g.setFont (HouseLook::uiFont (11.0f).boldened());
+    g.drawText ("THIS TRACK'S COLOUR", 12, 6, getWidth() - 24, 18, juce::Justification::centredLeft);
+    g.drawText ("SELECTION COLOUR", 12, 6 + 80, getWidth() - 24, 18, juce::Justification::centredLeft);
+}
+
+void ColourPanel::resized()
+{
+    track.setBounds (12, 26, getWidth() - 24, 54);
+    sameAsTrack.setBounds (getWidth() - 12 - 160, 84, 160, 22);
+    selection.setBounds (12, 106, getWidth() - 24, 54);
 }

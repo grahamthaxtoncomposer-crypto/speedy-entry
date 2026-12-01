@@ -1,4 +1,6 @@
 #include "PluginProcessor.h"
+#include "NumberedColours.h"
+#include <limits>
 
 #include "PluginEditor.h"
 
@@ -38,10 +40,42 @@ void StaffPaperProcessor::timerCallback()
         if (onScoreOrder) onScoreOrder();
     }
 
+    // our numbered colour: a new instance goes three on from the newest one; two instances never share one
+    // (if they do, e.g. a duplicated track, the newer one moves on)
+    {
+        const auto others = bus.peers();
+        auto takenByOlder = [&] (int n) {
+            for (const auto& p : others)
+                if (NumberedColours::numberOf (p.status.colour) == n
+                    && (p.rank < scoreRank || (p.rank == scoreRank && p.uid < bus.uid())))
+                    return true;
+            return false;
+        };
+        auto takenByAny = [&] (int n) {
+            for (const auto& p : others)
+                if (NumberedColours::numberOf (p.status.colour) == n) return true;
+            return false;
+        };
+        if (project.colourNumber < 1)
+        {
+            int newest = 0;
+            int64_t newestRank = std::numeric_limits<int64_t>::min();
+            for (const auto& p : others)
+                if (const int n = NumberedColours::numberOf (p.status.colour); n > 0 && p.rank >= newestRank) { newest = n; newestRank = p.rank; }
+            project.colourNumber = NumberedColours::forNewInstance (newest, takenByAny);
+            colourChanged = true;
+        }
+        else if (takenByOlder (project.colourNumber))
+        {
+            project.colourNumber = NumberedColours::forNewInstance (project.colourNumber - 3, takenByAny);
+            colourChanged = true;
+        }
+        if (colourChanged) { cacheState(); projectDirty = true; }
+    }
+
     ClipBus::Status st;
     st.trackName = trackName.isNotEmpty() ? trackName : juce::String ("Track");
-    const auto track = trackColour.load();
-    st.colour = (project.useTrackColour && track != 0) ? track : project.manualColour;
+    st.colour = NumberedColours::colour (project.colourNumber).getARGB();
     const double tick = playheadTick.load();
     st.playClip = tick >= 0 ? playheadClip.load() : -1;
     st.playTick = tick;
