@@ -839,6 +839,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::PrevClip) selectClip (proc.project.selectedClip - 1);
         if (c == Command::NextClip) selectClip (proc.project.selectedClip + 1);
         if (c == Command::KeyMenu) showKeyMenu();
+        if (c == Command::StaffUp || c == Command::StaffDown) moveToNextTrack (c == Command::StaffUp);
     };
 
     clips.onLaunch = [this] (int i) { proc.launchClip (i); };
@@ -2071,6 +2072,48 @@ void StaffPaperEditor::editTrack (uint64_t uid, int clip)
     bindEditor();
     refreshToolbar();
     staff.grabKeyboardFocus();
+}
+
+void StaffPaperEditor::moveToNextTrack (bool up)
+{
+    if (! editor) return;
+    // the tracks in score order (top first), hidden ones left out
+    struct T { uint64_t uid; int64_t rank; };
+    std::vector<T> order { { proc.scoreUid, proc.scoreRank } };
+    for (const auto& p : peerList)
+    {
+        if (proc.hiddenStaves.count (p.uid)) continue;
+        const auto it = peerProjects.find (p.uid);
+        if (it == peerProjects.end() || ! it->second.ok || it->second.project.clips.empty()) continue;
+        order.push_back ({ p.uid, p.rank });
+    }
+    std::stable_sort (order.begin(), order.end(), [] (const T& a, const T& b) { return a.rank < b.rank; });
+    const uint64_t now = remote.active ? remote.uid : proc.scoreUid;
+    int at = -1;
+    for (int i = 0; i < (int) order.size(); ++i)
+        if (order[(size_t) i].uid == now) at = i;
+    const int to = at + (up ? -1 : 1);
+    if (at < 0 || to < 0 || to >= (int) order.size()) return; // the top or bottom of the score
+
+    const auto from = editor->cursor();
+    const int fromMiddle = staffpaper::clefMiddleLine (shownScore().clefAtEntry (from.staff, from.measure, from.entry, from.layer));
+    const uint64_t uid = order[(size_t) to].uid;
+    if (uid == proc.scoreUid) editOwnTrack();
+    else
+        for (const auto& p : peerList)
+            if (p.uid == uid) editTrack (uid, shownClipOf (peerProjects[uid].project, p.status));
+    if (! editor) return;
+    // arrive on the nearest staff (its bottom one going up, its top one going down), same measure and place on the staff
+    const auto& sc = shownScore();
+    staffpaper::Cursor c;
+    c.staff = up ? (int) sc.staves.size() - 1 : 0;
+    c.measure = juce::jlimit (0, juce::jmax (0, sc.numMeasures() - 1), from.measure);
+    c.layer = 0;
+    c.entry = 0;
+    c.dia = from.dia - fromMiddle + staffpaper::clefMiddleLine (sc.clefAtEntry (c.staff, c.measure, 0, 0));
+    editor->setCursor (c);
+    staff.repaint();
+    refreshToolbar();
 }
 
 void StaffPaperEditor::editOwnTrack()

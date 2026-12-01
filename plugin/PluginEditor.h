@@ -162,6 +162,7 @@ private:
     void showOverflowWindow();
     void showDeleteWindow();
     void showKeyMenu();
+    void moveToNextTrack (bool up); // Shift+Up/Down past this track's own staves
     void buildPalettes();
     void showPalette (int index);
     juce::String keysFor (staffpaper::Command, int arg) const;
