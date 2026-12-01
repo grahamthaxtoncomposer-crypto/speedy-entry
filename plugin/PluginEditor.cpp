@@ -860,8 +860,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
 
     staff.setStaffSpace (proc.zoom);
     staff.setTool (proc.tool == 1 ? StaffView::Tool::Select : StaffView::Tool::Entry);
-    if (proc.tool < 0 || proc.tool > 2) proc.tool = 0;
-    gridBox.setSelectedId (juce::jlimit (0, 10, proc.grid) + 1, juce::dontSendNotification);
+    gridBox.setSelectedId (proc.grid + 1, juce::dontSendNotification);
     staff.setGrid (proc.grid >= 10 ? 11 : proc.grid);
     bindEditor();
     applyTheme();
@@ -903,12 +902,12 @@ void StaffPaperEditor::bindEditor()
     editor->midiEntry = midiEntry;
     editor->heldMidiNotes = [this] { return proc.heldNotes(); };
     editor->onChange = [this] { edited(); };
-    editor->overflowPolicy = (Editor::Overflow) juce::jlimit (0, 4, proc.overflow);
+    editor->overflowPolicy = (Editor::Overflow) proc.overflow;
     editor->onOverflow = [this] {
         juce::Component::SafePointer<StaffPaperEditor> safe (this);
         juce::MessageManager::callAsync ([safe] { if (safe) safe->showOverflowWindow(); });
     };
-    editor->deletePolicy = (Editor::DeleteMode) juce::jlimit (0, 3, proc.deleteMode);
+    editor->deletePolicy = (Editor::DeleteMode) proc.deleteMode;
     editor->onDeleteAsk = [this] {
         juce::Component::SafePointer<StaffPaperEditor> safe (this);
         juce::MessageManager::callAsync ([safe] { if (safe) safe->showDeleteWindow(); });
@@ -1005,7 +1004,7 @@ void StaffPaperEditor::refreshToolbar()
     // each tool has its own second row: Entry's has Insert and the entry palettes, Select's the grid and selection,
     // Staff's the clef, key and grand staff
     {
-        const int t = juce::jlimit (0, 2, proc.tool);
+        const int t = proc.tool;
         const bool changed = insertButton.isVisible() != (t == 0) || gridBox.isVisible() != (t == 1) || tonicBox.isVisible() != (t == 2);
         insertButton.setVisible (t == 0);
         gridBox.setVisible (t == 1);
@@ -1234,7 +1233,7 @@ void StaffPaperEditor::applyKeyFromBoxes()
     if (! editor || keySync.getToggleState()) return;
     const int root = tonicBox.getSelectedId() - 1, scale = scaleBox.getSelectedId() - 1;
     if (root < 0 || scale < 0) return;
-    const int m = juce::jlimit (0, juce::jmax (0, shownScore().numMeasures() - 1), keyMeasure());
+    const int m = keyMeasure();
     if (editor->setKeyAt (m, keyFifthsFor (root, scale), keyCode (root, scale))) staff.markSpacingDirty(); // the editor reports the change
     else refreshToolbar(); // nothing changed: put the menus back
     staff.grabKeyboardFocus();
@@ -1244,7 +1243,7 @@ void StaffPaperEditor::showKeyMenu()
 {
     if (! editor) return;
     auto& sc = shownScore();
-    const int m = juce::jlimit (0, juce::jmax (0, sc.numMeasures() - 1), editor->targetMeasure());
+    const int m = editor->targetMeasure();
     juce::PopupMenu menu;
     menu.addSectionHeader ("Key from measure " + juce::String (m + 1));
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
@@ -1439,13 +1438,13 @@ void StaffPaperEditor::buildPalettes()
 bool StaffPaperEditor::paletteForTool (int index) const
 {
     if (index < 0 || index >= (int) palettes.size()) return false;
-    return (palettes[(size_t) index].tools & (1 << juce::jlimit (0, 2, proc.tool))) != 0;
+    return (palettes[(size_t) index].tools & (1 << proc.tool)) != 0;
 }
 
 void StaffPaperEditor::showPalette (int index)
 {
     openPalette = index;
-    lastPalette[(size_t) juce::jlimit (0, 2, proc.tool)] = index;
+    lastPalette[(size_t) proc.tool] = index;
     for (int i = 0; i < (int) paletteTabs.size(); ++i)
         paletteTabs[(size_t) i]->setToggleState (i == index, juce::dontSendNotification);
     paletteButtons.clear();
@@ -2092,7 +2091,7 @@ void StaffPaperEditor::moveToNextTrack (bool up)
     const auto& sc = shownScore();
     staffpaper::Cursor c;
     c.staff = up ? (int) sc.staves.size() - 1 : 0;
-    c.measure = juce::jlimit (0, juce::jmax (0, sc.numMeasures() - 1), from.measure);
+    c.measure = from.measure; // setCursor keeps it inside the score
     c.layer = 0;
     c.entry = 0;
     c.dia = from.dia - fromMiddle + staffpaper::clefMiddleLine (sc.clefAtEntry (c.staff, c.measure, 0, 0));

@@ -2607,7 +2607,7 @@ bool Editor::scaleDurations (bool doubleThem)
 int Editor::targetMeasure() const
 {
     if (sel.active) return std::clamp (score.measureAtTick (sel.start), 0, score.numMeasures() - 1);
-    return std::clamp (cur.measure, 0, score.numMeasures() - 1);
+    return cur.measure; // the cursor is always inside the score (clampCursor)
 }
 
 bool Editor::setKeyAt (int m, int fifths, int code)
