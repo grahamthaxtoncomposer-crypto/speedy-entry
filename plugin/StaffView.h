@@ -239,7 +239,6 @@ private:
     void drawBeams (juce::Graphics&, int staff, int m, int layer);
     void drawTiesAndSlurs (juce::Graphics&);
     void drawTuplets (juce::Graphics&, int staff, int m, int layer);
-    void drawSelection (juce::Graphics&);
     void drawCursor (juce::Graphics&);
     int cursorOctave() const;
     void drawPlayhead (juce::Graphics&);

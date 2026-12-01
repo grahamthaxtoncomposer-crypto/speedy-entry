@@ -395,10 +395,11 @@ static void testLayerSerializationAndXml()
     ed.perform (Command::SetLayer, 2);
     ed.perform (Command::EnterValue, 7);
     p.audition = false;
-    p.manualColour = 0xff123456;
+    p.colourNumber = 7;
+    p.selectNumber = 19;
     Project q;
     CHECK (Project::fromText (p.toText(), q));
-    CHECK (! q.audition && q.manualColour == 0xff123456u);
+    CHECK (! q.audition && q.colourNumber == 7 && q.selectNumber == 19);
     CHECK (q.clips[0].score.staves[0].measures[0].layers[1].size() == 1);
     CHECK (q.clips[0].score.staves[0].measures[0].layers[0][2].dynamic == Dynamic::mf);
     const auto xml = toMusicXml (sc, "Test", "test");

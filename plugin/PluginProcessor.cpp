@@ -217,7 +217,6 @@ void StaffPaperProcessor::audition (const std::vector<int>& notes, int channel)
 
 void StaffPaperProcessor::updateTrackProperties (const TrackProperties& props)
 {
-    trackColour.store (props.colourARGB.value_or (0u));
     const auto name = props.name.value_or (juce::String());
     juce::MessageManager::callAsync ([this, name] {
         trackName = name;

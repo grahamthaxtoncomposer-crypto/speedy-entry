@@ -618,7 +618,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
 
     std::vector<juce::Button*> all { &newClip, &dupClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
-                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool, &keyButton, &keySync,
+                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool, &keySync,
                                      &insertButton, &clefButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
@@ -739,34 +739,14 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     staffTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
     staffTool.setTooltip ("Staff: clefs, key and time signatures, grand staff, at the measure you click");
-    staffTool.onClick = [this] {
-        proc.tool = 2;
-        staff.setTool (StaffView::Tool::Entry); // a click picks the measure, like Entry
-        if (editor && ! editor->frameActive()) editor->setFrameActive (true);
-        refreshToolbar();
-        staff.grabKeyboardFocus();
-    };
-    keyButton.setTooltip ("Key from the measure at the insertion bar: any root and scale (Bitwig's list)");
-    keyButton.onClick = [this] { showKeyMenu(); };
+    staffTool.onClick = [this] { setTool (2); };
     keySync.setEnabled (false);
     keySync.setTooltip ("Key sync: when on, the key comes from Bitwig (any of its scales) and the Tonic and Scale menus are locked. "
                         "Bitwig doesn't pass its key to plug-ins yet, so for now you choose the key here.");
     entryTool.setTooltip ("Entry: click a measure and type (Esc leaves or re-enters the frame)");
     selectTool.setTooltip ("Select: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
-    entryTool.onClick = [this] {
-        proc.tool = 0;
-        staff.setTool (StaffView::Tool::Entry);
-        if (editor && ! editor->frameActive()) editor->setFrameActive (true);
-        refreshToolbar();
-        staff.grabKeyboardFocus();
-    };
-    selectTool.onClick = [this] {
-        proc.tool = 1;
-        staff.setTool (StaffView::Tool::Select);
-        if (editor && editor->frameActive()) editor->setFrameActive (false);
-        refreshToolbar();
-        staff.grabKeyboardFocus();
-    };
+    entryTool.onClick = [this] { setTool (0); };
+    selectTool.onClick = [this] { setTool (1); };
     insertButton.setClickingTogglesState (true);
     insertButton.setTooltip (tipFor ("Insert mode: new notes push the music after them along", Command::ToggleInsertMode));
     insertButton.onClick = [this] { if (editor) editor->setInsertMode (insertButton.getToggleState()); staff.grabKeyboardFocus(); };
@@ -830,7 +810,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     staff.onScoreEdited = [this] { edited(); };
     staff.onPickChanged = [this] { refreshToolbar(); };
     staff.onEditSignature = [this] (int kind) {
-        if (proc.tool != 2) { staffTool.setToggleState (true, juce::dontSendNotification); staffTool.onClick(); }
+        if (proc.tool != 2) setTool (2);
         if (kind == 8 && tonicBox.isEnabled()) tonicBox.showPopup();
         else if (kind == 7) runCommand (Command::MeasureMenu, 0);
     };
@@ -965,18 +945,18 @@ void StaffPaperEditor::selectClip (int index)
 
 void StaffPaperEditor::edited()
 {
+    // the one path after any change to the music: the score's owner hears about it, then the views catch up
     if (remote.active)
     {
-        // the clip belongs to another track: send it there
-        remote.pending = true;
+        remote.pending = true; // the clip belongs to another track: send it there
         sendRemote();
-        staff.repaint();
-        refreshToolbar();
-        return;
     }
-    proc.projectChanged();
+    else
+    {
+        proc.projectChanged();
+        clips.repaint();
+    }
     staff.repaint();
-    clips.repaint();
     refreshToolbar();
 }
 
@@ -989,7 +969,6 @@ void StaffPaperEditor::applyTheme()
 {
     const bool dark = proc.darkMode;
     const auto accent = accentColour();
-    shownTrackColour = proc.trackColour.load();
     look.setPalette (dark ? HouseLook::Palette::dark (accent) : HouseLook::Palette::light (accent));
     {
         auto th = dark ? StaffView::Theme::dark (accent) : StaffView::Theme::light (accent);
@@ -1033,7 +1012,6 @@ void StaffPaperEditor::refreshToolbar()
         for (juce::Component* b : { (juce::Component*) &clefButton, (juce::Component*) &tonicBox, (juce::Component*) &scaleBox,
                                     (juce::Component*) &grandStaffButton, (juce::Component*) &keySync })
             b->setVisible (t == 2);
-        keyButton.setVisible (false);
         if (! paletteForTool (openPalette))
         {
             int want = lastPalette[(size_t) t];
@@ -1257,12 +1235,8 @@ void StaffPaperEditor::applyKeyFromBoxes()
     const int root = tonicBox.getSelectedId() - 1, scale = scaleBox.getSelectedId() - 1;
     if (root < 0 || scale < 0) return;
     const int m = juce::jlimit (0, juce::jmax (0, shownScore().numMeasures() - 1), keyMeasure());
-    if (editor->setKeyAt (m, keyFifthsFor (root, scale), keyCode (root, scale)))
-    {
-        staff.markSpacingDirty();
-        edited();
-    }
-    refreshToolbar();
+    if (editor->setKeyAt (m, keyFifthsFor (root, scale), keyCode (root, scale))) staff.markSpacingDirty(); // the editor reports the change
+    else refreshToolbar(); // nothing changed: put the menus back
     staff.grabKeyboardFocus();
 }
 
@@ -1275,19 +1249,14 @@ void StaffPaperEditor::showKeyMenu()
     menu.addSectionHeader ("Key from measure " + juce::String (m + 1));
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     addKeyChoices (menu, sc.keyAt (m), sc.keyNameAt (m), [safe, m] (int f, int code) {
-        if (safe && safe->editor && safe->editor->setKeyAt (m, f, code))
-        {
-            safe->staff.markSpacingDirty();
-            safe->refreshToolbar();
-        }
+        if (safe && safe->editor && safe->editor->setKeyAt (m, f, code)) safe->staff.markSpacingDirty();
     });
     menu.addSeparator();
-    if (m > 0 && sc.measures[(size_t) m].keyFifths)
-        menu.addItem ("Delete the key change", [safe, m] {
+    const bool deletable = m > 0 ? sc.measures[(size_t) m].keyFifths.has_value() : (sc.keyFifths != 0 || sc.keyName > 0);
+    if (deletable)
+        menu.addItem (m > 0 ? "Delete the key change" : "Delete the key signature (back to C major)", [safe, m] {
             if (! safe || ! safe->editor) return;
-            safe->editor->removeMark (8, 0, 0, m, 0, m, 0);
-            safe->staff.markSpacingDirty();
-            safe->refreshToolbar();
+            if (safe->editor->removeMark (8, 0, 0, m, 0, m, 0)) safe->staff.markSpacingDirty();
         });
     menu.addItem ("Follow Bitwig's key (Bitwig doesn't send its key to plug-ins yet)", false, false, [] {});
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&tonicBox).withParentComponent (this));
@@ -2076,6 +2045,17 @@ void StaffPaperEditor::editTrack (uint64_t uid, int clip)
         if (p.uid == uid && p.status.trackName.isNotEmpty()) remote.label = p.status.trackName;
     bindEditor();
     refreshToolbar();
+    staff.grabKeyboardFocus();
+}
+
+void StaffPaperEditor::setTool (int tool)
+{
+    // Entry and Staff work at the insertion bar in the entry frame; Select works on a selection without it
+    proc.tool = juce::jlimit (0, 2, tool);
+    const bool select = proc.tool == 1;
+    staff.setTool (select ? StaffView::Tool::Select : StaffView::Tool::Entry);
+    if (editor && editor->frameActive() == select) editor->setFrameActive (! select);
+    refreshToolbar(); // also sets the tool buttons
     staff.grabKeyboardFocus();
 }
 

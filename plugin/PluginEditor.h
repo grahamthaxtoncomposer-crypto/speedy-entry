@@ -68,7 +68,7 @@ private:
     IconButton layerButtons[staffpaper::kLayers];
     juce::Label layerCaption;
     IconButton clefButton, grandStaffButton { Icon::None, "Grand staff" };
-    IconButton keyButton, keySync { Icon::None, "Key: own" };
+    IconButton keySync { Icon::None, "Key: own" };
     IconButton scoreButton { Icon::Bars, "Tracks" };
     IconButton staffUpButton { Icon::StaffUp }, staffDownButton { Icon::StaffDown };
     juce::ComboBox gridBox;
@@ -108,7 +108,6 @@ private:
     // overlays
     std::unique_ptr<juce::Component> overlay;
 
-    uint32_t shownTrackColour = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 
     // ---- the full score: other tracks' staves, and editing another track's clip here
@@ -162,6 +161,7 @@ private:
     void showOverflowWindow();
     void showDeleteWindow();
     void showKeyMenu();
+    void setTool (int tool);         // 0 Entry, 1 Select, 2 Staff
     void moveToNextTrack (bool up); // Shift+Up/Down past this track's own staves
     void buildPalettes();
     void showPalette (int index);

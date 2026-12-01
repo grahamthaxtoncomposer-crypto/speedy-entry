@@ -711,7 +711,6 @@ void StaffView::paint (juce::Graphics& g)
         g.setColour (theme.mark());
         g.drawRoundedRectangle (juce::Rectangle<float> (mg.x, top, mg.width, bottom - top), space * 0.6f, 1.5f);
     }
-    drawSelection (g);
     lineHits.clear();
 
     const juce::Rectangle<float> visible (scrollX - space * 20, scrollY - space * 20, (float) getWidth() + space * 40, (float) getHeight() + space * 40);
@@ -1419,23 +1418,6 @@ double StaffView::tickAtX (float x) const
     return (double) score->measureStart (m) + rel;
 }
 
-void StaffView::drawSelection (juce::Graphics& g)
-{
-    if (! editor || ! editor->selection().active || geo.measures.empty()) return;
-    const auto& sel = editor->selection();
-    const float top = mid (sel.staffFrom) - space * 3.0f;
-    const float bottom = mid (std::min (sel.staffTo, (int) score->staves.size() - 1)) + space * 3.0f;
-    for (int m = 0; m < (int) geo.measures.size(); ++m)
-    {
-        const Tick ms = score->measureStart (m), cap = score->measureCapacity (m);
-        if (ms + cap <= sel.start || ms >= sel.end) continue;
-        const auto& mg = geo.measures[(size_t) m];
-        const float xa = sel.start <= ms ? mg.x : xForTick (m, sel.start - ms) - space * 0.5f;
-        const float xb = sel.end >= ms + cap ? mg.x + mg.width : xForTick (m, sel.end - ms) - space * 0.5f;
-        juce::ignoreUnused (g, xa, xb, top, bottom); // no box: the selected music itself takes the selection colour
-    }
-}
-
 int StaffView::cursorOctave() const
 {
     // the octave line over the cursor: the entry it's on, else the one before it
@@ -1747,7 +1729,7 @@ void StaffView::drawLane (juce::Graphics& g)
                     const float y = inner.getBottom() - inner.getHeight() * (float) v / 127.0f;
                     const Tick t = score->measureStart (m) + score->onsetOf (s, m, l, i);
                     const bool selected = editor && editor->selection().contains (s, t);
-                    const auto c = selected ? col : (e.velocity > 0 ? theme.ink.withAlpha (0.75f) : theme.muted.withAlpha (0.8f));
+                    const auto c = selected ? theme.selection() : (e.velocity > 0 ? theme.ink.withAlpha (0.75f) : theme.muted.withAlpha (0.8f));
                     g.setColour (c.withAlpha (selected ? 0.9f : 0.55f));
                     g.fillRect (juce::Rectangle<float> (x - 1.0f, y, 2.0f, inner.getBottom() - y));
                     g.setColour (c);
