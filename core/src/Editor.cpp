@@ -615,73 +615,48 @@ bool Editor::performInner (Command cmd, int arg)
         pendingOverflow.valid = false;
     }
 
-    // With the entry frame closed only these work; everything else waits for Esc or a click.
-    switch (cmd)
-    {
-        case Command::ToggleFrame: case Command::Undo: case Command::Redo: case Command::Copy: case Command::Cut:
-        case Command::Paste: case Command::SelectAll: case Command::ClearSelection: case Command::DeleteEntry:
-        case Command::ClearToRest: case Command::SetDynamic: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
-        case Command::GrandStaff: case Command::SetClef: case Command::OctaveLine: case Command::DeleteMusic:
-        case Command::Transpose: case Command::DoubleDurations: case Command::HalveDurations:
-        case Command::SetKey: case Command::KeyMenu: case Command::SetMeter:
-            break;
-        case Command::Staccato: case Command::Tenuto: case Command::Accent: case Command::SlurStart: case Command::SlurEnd:
-        case Command::HideEntry: case Command::FreezeStem: case Command::AutoStem: case Command::FlatBeam: case Command::ResetBeams:
-        case Command::BreakJoinBeam:
-            if (! frame && ! sel.active) return false;
-            break;
-        default:
-            if (! frame) return false;
-    }
-
+    // With the entry frame closed only some commands work; the rest wait for Esc or a click.
+    const auto& tr = traitsOf (cmd);
+    if (! frame && (tr.when == Availability::Frame || (tr.when == Availability::FrameOrSelection && ! sel.active))) return false;
     // Moving or typing ends a selection; the selection commands keep it.
-    switch (cmd)
+    if (! tr.keepsSelection)
     {
-        case Command::SelectNext: case Command::SelectPrev: case Command::SelectMeasure: case Command::SelectAll:
-        case Command::Copy: case Command::Cut: case Command::ClearSelection: case Command::DeleteEntry:
-        case Command::ClearToRest: case Command::SetDynamic: case Command::Undo: case Command::Redo: case Command::ToggleFrame:
-        case Command::Staccato: case Command::Tenuto: case Command::Accent:
-        case Command::MoveToStaffAbove: case Command::MoveToStaffBelow: case Command::SetClef: case Command::OctaveLine:
-        case Command::SlurStart: case Command::SlurEnd: case Command::HideEntry: case Command::FreezeStem: case Command::AutoStem:
-        case Command::FlatBeam: case Command::ResetBeams: case Command::BreakJoinBeam:
-        case Command::DeleteMusic: case Command::Transpose: case Command::DoubleDurations: case Command::HalveDurations:
-        case Command::SetKey: case Command::KeyMenu: case Command::SetMeter:
-            break;
-        default:
-            sel.active = false;
-            selAnchor = -1;
+        sel.active = false;
+        selAnchor = -1;
     }
 
     if (sel.active && applyToSelection (cmd)) return true;
 
+    if (traitsOf (cmd).byWindow) return false; // the window's menus and dialogs
+    switch (traitsOf (cmd).group)
+    {
+        case CommandGroup::Entering: return performEntering (cmd, arg);
+        case CommandGroup::Pitch: return performPitch (cmd, arg);
+        case CommandGroup::Notation: return performNotation (cmd, arg);
+        case CommandGroup::Moving: return performMoving (cmd, arg);
+        case CommandGroup::Selecting: return performSelecting (cmd, arg);
+        case CommandGroup::Staff: return performStaff (cmd, arg);
+        case CommandGroup::History: return performHistory (cmd, arg);
+        case CommandGroup::Window: return false;
+    }
+    return false;
+    return false;
+}
+
+// entering notes and rests at the insertion bar, and deleting
+bool Editor::performEntering (Command cmd, int arg)
+{
     switch (cmd)
     {
-        case Command::None: return false;
-
         case Command::DeleteMusic:
             if (! hasMusicToDelete()) return false;
             if (deletePolicy == DeleteMode::Ask && onDeleteAsk) { onDeleteAsk(); return true; }
             return deleteMusic (deletePolicy == DeleteMode::Ask ? DeleteMode::Rests : deletePolicy);
-        case Command::Transpose: return transpose (arg);
-        case Command::SetKey:
-        {
-            const int f = std::clamp (arg - 8, -7, 7);
-            return setKeyAt (targetMeasure(), f, keyCode (((f * 7) % 12 + 12) % 12, 0));
-        }
-        case Command::KeyMenu: return false; // the UI shows it
-        case Command::SetMeter:
-        {
-            const int num = arg / 100, den = arg % 100;
-            if (num < 1 || den < 1) return false;
-            return setTimeSigAt (targetMeasure(), TimeSig { num, den });
-        }
         case Command::DoubleDurations: return scaleDurations (true);
         case Command::HalveDurations: return scaleDurations (false);
-
         case Command::EnterValue: return enterValue (std::clamp (arg, 1, 8), false, false);
         case Command::InsertValue: return enterValue (std::clamp (arg, 1, 8), true, false);
         case Command::EnterRestValue: return enterValue (std::clamp (arg, 1, 8), false, true);
-
         case Command::Dot:
         {
             Ref r;
@@ -694,7 +669,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::StartTuplet:
         {
             const int n = std::clamp (arg, 2, 9);
@@ -704,9 +678,6 @@ bool Editor::performInner (Command cmd, int arg)
             startTuplet (n, normal);
             return true;
         }
-
-        case Command::TupletDialog: return false; // the UI asks for the ratio
-
         case Command::AddChordNote:
         {
             Entry* e = target();
@@ -730,7 +701,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::RemoveChordNote:
         {
             Entry* e = target();
@@ -748,7 +718,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::ToggleRest:
         {
             Entry* e = target();
@@ -771,7 +740,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::ClearToRest:
         {
             if (sel.active) return clearSelectionMusic();
@@ -786,7 +754,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::DeleteEntry:
         {
             if (sel.active) return deleteMusic (DeleteMode::CloseMeasure);
@@ -809,14 +776,70 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
+        case Command::SlashGraceNote:
+        {
+            Ref r;
+            if (! targetRef (r)) return false;
+            checkpoint();
+            auto& e = entriesAt (r)[r.entry];
+            if (e.grace && e.graceSlash) e.grace = e.graceSlash = false;
+            else e.grace = e.graceSlash = true;
+            if (e.grace && e.value > 4) e.value = 4; // slashed grace notes are flagged
+            afterEdit (r.staff, r.measure, r.layer);
+            changed();
+            return true;
+        }
+        case Command::GraceNote:
+        {
+            Ref r;
+            if (! targetRef (r)) return false;
+            checkpoint();
+            auto& e = entriesAt (r)[r.entry];
+            e.grace = ! e.grace;
+            e.graceSlash = false;
+            afterEdit (r.staff, r.measure, r.layer);
+            changed();
+            return true;
+        }
+        case Command::ToggleInsertMode:
+            insert = ! insert;
+            message = insert ? "Insert mode" : "Overwrite mode";
+            changed();
+            return true;
+        case Command::SetLayer:
+        case Command::ToggleVoice:
+        {
+            const int l = (cmd == Command::ToggleVoice) ? (cur.layer == 1 ? 0 : 1) : std::clamp (arg - 1, 0, kLayers - 1);
+            navigated();
+            const Tick t = score.onsetOf (cur.staff, cur.measure, cur.layer, cur.entry);
+            cur.layer = l;
+            // land on the entry at (or after) the same time in the new layer
+            const auto& es = entries();
+            Tick pos = 0;
+            int i = 0;
+            while (i < (int) es.size() && pos < t) pos += es[(size_t) i++].duration();
+            cur.entry = i;
+            message = "Layer " + std::to_string (l + 1);
+            changed();
+            return true;
+        }
+        case Command::SetDynamic: return setDynamic (std::clamp (arg - 1, 0, (int) Dynamic::Count - 1));
+        default: return false;
+    }
+}
 
+// pitches and accidentals
+bool Editor::performPitch (Command cmd, int arg)
+{
+    switch (cmd)
+    {
+        case Command::Transpose: return transpose (arg);
         case Command::RaiseHalfStep: return alterTarget (+1, false);
         case Command::LowerHalfStep: return alterTarget (-1, false);
         case Command::RaiseHalfStepMeasure: return alterTarget (+1, true);
         case Command::LowerHalfStepMeasure: return alterTarget (-1, true);
         case Command::Enharmonic: return enharmonic (false);
         case Command::EnharmonicMeasure: return enharmonic (true);
-
         case Command::ToggleAccidental:
         {
             Ref r;
@@ -835,7 +858,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::AccidentalParens:
         {
             Entry* e = target();
@@ -847,7 +869,27 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
+        case Command::FreezeAccidental:
+        {
+            Ref r;
+            if (! targetRef (r)) return false;
+            auto& e = entriesAt (r)[r.entry];
+            Note* n = targetNote (e);
+            if (! n) return false;
+            checkpoint();
+            n->accidental = (n->accidental == AccidentalMode::Force) ? AccidentalMode::Auto : AccidentalMode::Force;
+            changed();
+            return true;
+        }
+        default: return false;
+    }
+}
 
+// ties, beams, stems and marks
+bool Editor::performNotation (Command cmd, int)
+{
+    switch (cmd)
+    {
         case Command::TieNext:
         {
             Entry* e = target();
@@ -863,7 +905,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::TiePrevious:
         {
             Ref r, pr;
@@ -880,7 +921,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::BreakJoinBeam:
         {
             Ref r;
@@ -892,7 +932,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::ResetBeams:
         {
             checkpoint();
@@ -900,7 +939,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::FlatBeam:
         {
             Entry* e = target();
@@ -910,7 +948,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::FreezeStem:
         {
             Entry* e = target();
@@ -923,7 +960,6 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
         case Command::AutoStem:
         {
             Entry* e = target();
@@ -933,36 +969,7 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
-
-        case Command::FreezeAccidental:
-        {
-            Ref r;
-            if (! targetRef (r)) return false;
-            auto& e = entriesAt (r)[r.entry];
-            Note* n = targetNote (e);
-            if (! n) return false;
-            checkpoint();
-            n->accidental = (n->accidental == AccidentalMode::Force) ? AccidentalMode::Auto : AccidentalMode::Force;
-            changed();
-            return true;
-        }
-
-        case Command::SlashGraceNote:
-        {
-            Ref r;
-            if (! targetRef (r)) return false;
-            checkpoint();
-            auto& e = entriesAt (r)[r.entry];
-            if (e.grace && e.graceSlash) e.grace = e.graceSlash = false;
-            else e.grace = e.graceSlash = true;
-            if (e.grace && e.value > 4) e.value = 4; // slashed grace notes are flagged
-            afterEdit (r.staff, r.measure, r.layer);
-            changed();
-            return true;
-        }
-
         case Command::HideEntry:
-        case Command::GraceNote:
         case Command::Staccato:
         case Command::Tenuto:
         case Command::Accent:
@@ -976,7 +983,6 @@ bool Editor::performInner (Command cmd, int arg)
             switch (cmd)
             {
                 case Command::HideEntry: e.hidden = ! e.hidden; break;
-                case Command::GraceNote: e.grace = ! e.grace; e.graceSlash = false; break;
                 case Command::Staccato: e.staccato = ! e.staccato; if (e.staccato) e.tenuto = false; break;
                 case Command::Tenuto: e.tenuto = ! e.tenuto; if (e.tenuto) e.staccato = false; break;
                 case Command::Accent: e.accent = ! e.accent; break;
@@ -984,19 +990,24 @@ bool Editor::performInner (Command cmd, int arg)
                 case Command::SlurEnd: e.slurEnd = ! e.slurEnd; break;
                 default: break;
             }
-            if (cmd == Command::GraceNote) afterEdit (r.staff, r.measure, r.layer);
             changed();
             return true;
         }
+        default: return false;
+    }
+}
 
+// moving the insertion bar
+bool Editor::performMoving (Command cmd, int)
+{
+    switch (cmd)
+    {
         case Command::CursorUp: cur.dia = std::min (74, cur.dia + 1); changed(); return true;
         case Command::CursorDown: cur.dia = std::max (0, cur.dia - 1); changed(); return true;
         case Command::OctaveUp: cur.dia = std::min (74, cur.dia + 7); changed(); return true;
         case Command::OctaveDown: cur.dia = std::max (0, cur.dia - 7); changed(); return true;
-
         case Command::PrevEntry: return moveEntry (-1);
         case Command::NextEntry: return moveEntry (+1);
-
         case Command::PrevMeasure:
             if (cur.measure == 0) return false;
             navigated();
@@ -1004,7 +1015,6 @@ bool Editor::performInner (Command cmd, int arg)
             cur.entry = 0;
             changed();
             return true;
-
         case Command::NextMeasure:
             navigated();
             ensureMeasure (cur.measure + 1);
@@ -1012,7 +1022,6 @@ bool Editor::performInner (Command cmd, int arg)
             cur.entry = 0;
             changed();
             return true;
-
         case Command::StaffUp:
         case Command::StaffDown:
         {
@@ -1028,13 +1037,63 @@ bool Editor::performInner (Command cmd, int arg)
             changed();
             return true;
         }
+        case Command::ToggleFrame:
+            setFrameActive (! frame);
+            return true;
+        default: return false;
+    }
+}
 
-        case Command::ToggleInsertMode:
-            insert = ! insert;
-            message = insert ? "Insert mode" : "Overwrite mode";
+// selecting, copy and paste
+bool Editor::performSelecting (Command cmd, int)
+{
+    switch (cmd)
+    {
+        case Command::SelectNext: extendSelection (+1); return true;
+        case Command::SelectPrev: extendSelection (-1); return true;
+        case Command::SelectMeasure:
+            sel = { true, cur.staff, cur.staff, score.measureStart (cur.measure), score.measureStart (cur.measure) + score.measureCapacity (cur.measure) };
             changed();
             return true;
+        case Command::SelectAll:
+            sel = { true, 0, (int) score.staves.size() - 1, 0, score.measureStart (score.numMeasures()) };
+            message = "Selected everything";
+            changed();
+            return true;
+        case Command::Copy:
+            if (! sel.active) return false;
+            copySelection();
+            message = "Copied";
+            changed();
+            return true;
+        case Command::Cut:
+            if (! sel.active) return false;
+            copySelection();
+            clearSelectionMusic();
+            message = "Cut";
+            return true;
+        case Command::ClearSelection: return clearSelectionMusic();
+        case Command::Paste: return pasteAtCursor();
+        default: return false;
+    }
+}
 
+// staves, clefs, keys, time signatures and octave lines
+bool Editor::performStaff (Command cmd, int arg)
+{
+    switch (cmd)
+    {
+        case Command::SetKey:
+        {
+            const int f = std::clamp (arg - 8, -7, 7);
+            return setKeyAt (targetMeasure(), f, keyCode (((f * 7) % 12 + 12) % 12, 0));
+        }
+        case Command::SetMeter:
+        {
+            const int num = arg / 100, den = arg % 100;
+            if (num < 1 || den < 1) return false;
+            return setTimeSigAt (targetMeasure(), TimeSig { num, den });
+        }
         case Command::MoveToStaffAbove: return moveToStaff (-1);
         case Command::MoveToStaffBelow: return moveToStaff (+1);
         case Command::GrandStaff: return setGrandStaff (! score.isGrandStaff());
@@ -1045,7 +1104,15 @@ bool Editor::performInner (Command cmd, int arg)
             return setClefAtCursor (clefs[std::clamp (arg, 1, 8) - 1]);
         }
         case Command::OctaveLine: return setOctaveLine (arg);
+        default: return false;
+    }
+}
 
+// undo and redo
+bool Editor::performHistory (Command cmd, int)
+{
+    switch (cmd)
+    {
         case Command::Undo:
             if (undoStack.empty()) return false;
             redoStack.push_back (score);
@@ -1054,7 +1121,6 @@ bool Editor::performInner (Command cmd, int arg)
             last.valid = false;
             changed();
             return true;
-
         case Command::Redo:
             if (redoStack.empty()) return false;
             undoStack.push_back (score);
@@ -1063,70 +1129,10 @@ bool Editor::performInner (Command cmd, int arg)
             last.valid = false;
             changed();
             return true;
-
-        case Command::SetLayer:
-        case Command::ToggleVoice:
-        {
-            const int l = (cmd == Command::ToggleVoice) ? (cur.layer == 1 ? 0 : 1) : std::clamp (arg - 1, 0, kLayers - 1);
-            navigated();
-            const Tick t = score.onsetOf (cur.staff, cur.measure, cur.layer, cur.entry);
-            cur.layer = l;
-            // land on the entry at (or after) the same time in the new layer
-            const auto& es = entries();
-            Tick pos = 0;
-            int i = 0;
-            while (i < (int) es.size() && pos < t) pos += es[(size_t) i++].duration();
-            cur.entry = i;
-            message = "Layer " + std::to_string (l + 1);
-            changed();
-            return true;
-        }
-
-        case Command::ToggleFrame:
-            setFrameActive (! frame);
-            return true;
-
-        case Command::SelectNext: extendSelection (+1); return true;
-        case Command::SelectPrev: extendSelection (-1); return true;
-
-        case Command::SelectMeasure:
-            sel = { true, cur.staff, cur.staff, score.measureStart (cur.measure), score.measureStart (cur.measure) + score.measureCapacity (cur.measure) };
-            changed();
-            return true;
-
-        case Command::SelectAll:
-            sel = { true, 0, (int) score.staves.size() - 1, 0, score.measureStart (score.numMeasures()) };
-            message = "Selected everything";
-            changed();
-            return true;
-
-        case Command::Copy:
-            if (! sel.active) return false;
-            copySelection();
-            message = "Copied";
-            changed();
-            return true;
-
-        case Command::Cut:
-            if (! sel.active) return false;
-            copySelection();
-            clearSelectionMusic();
-            message = "Cut";
-            return true;
-
-        case Command::ClearSelection: return clearSelectionMusic();
-        case Command::Paste: return pasteAtCursor();
-        case Command::SetDynamic: return setDynamic (std::clamp (arg - 1, 0, (int) Dynamic::Count - 1));
-
-        case Command::DynamicsMenu: // handled by the UI
-        case Command::ShowCommands:
-        case Command::PrevClip:
-        case Command::NextClip:
-        case Command::MeasureMenu:
-        case Command::Count: return false;
+        default: return false;
     }
-    return false;
 }
+
 
 // ---------------------------------------------------------------- selection, copy and paste
 

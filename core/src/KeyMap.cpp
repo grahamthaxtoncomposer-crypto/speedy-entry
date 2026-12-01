@@ -1,5 +1,8 @@
 #include "staffpaper/KeyMap.h"
 
+#include <array>
+#include <initializer_list>
+
 #include <cctype>
 #include <sstream>
 
@@ -438,6 +441,59 @@ Binding KeyMap::lookup (const KeyStroke& k) const
 {
     auto it = map.find (k);
     return it == map.end() ? Binding {} : it->second;
+}
+
+
+const CommandTraits& traitsOf (Command c)
+{
+    using G = CommandGroup;
+    using A = Availability;
+    constexpr bool keep = true, layout = true, window = true;
+    static const auto table = [&] {
+        std::array<CommandTraits, (size_t) Command::Count + 1> t {};
+        auto set = [&t] (std::initializer_list<Command> cs, CommandTraits tr) { for (auto c : cs) t[(size_t) c] = tr; };
+        // entering and changing notes at the insertion bar
+        set ({ Command::EnterValue, Command::InsertValue, Command::EnterRestValue, Command::Dot, Command::StartTuplet,
+               Command::AddChordNote, Command::RemoveChordNote, Command::ToggleRest, Command::GraceNote, Command::SlashGraceNote,
+               Command::SetLayer, Command::ToggleVoice, Command::ToggleInsertMode },
+             { G::Entering, A::Frame });
+        set ({ Command::TupletDialog, Command::DynamicsMenu }, { G::Entering, A::Frame, false, false, window });
+        set ({ Command::DeleteEntry, Command::ClearToRest, Command::SetDynamic }, { G::Entering, A::Always, keep });
+        set ({ Command::DeleteMusic, Command::DoubleDurations, Command::HalveDurations }, { G::Entering, A::Always, keep, layout });
+        // pitch and accidentals
+        set ({ Command::RaiseHalfStep, Command::LowerHalfStep, Command::RaiseHalfStepMeasure, Command::LowerHalfStepMeasure,
+               Command::Enharmonic, Command::EnharmonicMeasure, Command::ToggleAccidental, Command::AccidentalParens,
+               Command::FreezeAccidental },
+             { G::Pitch, A::Frame });
+        set ({ Command::Transpose }, { G::Pitch, A::Always, keep, layout });
+        // ties at the insertion bar; beams, stems and marks also on a selection
+        set ({ Command::TieNext, Command::TiePrevious }, { G::Notation, A::Frame });
+        set ({ Command::BreakJoinBeam, Command::ResetBeams, Command::FlatBeam, Command::FreezeStem, Command::AutoStem,
+               Command::HideEntry, Command::Staccato, Command::Tenuto, Command::Accent, Command::SlurStart, Command::SlurEnd },
+             { G::Notation, A::FrameOrSelection, keep });
+        // moving the insertion bar
+        set ({ Command::CursorUp, Command::CursorDown, Command::OctaveUp, Command::OctaveDown, Command::PrevEntry, Command::NextEntry,
+               Command::PrevMeasure, Command::NextMeasure, Command::StaffUp, Command::StaffDown },
+             { G::Moving, A::Frame });
+        set ({ Command::ToggleFrame }, { G::Moving, A::Always, keep });
+        // selections and the clipboard
+        set ({ Command::SelectNext, Command::SelectPrev, Command::SelectMeasure }, { G::Selecting, A::Frame, keep });
+        set ({ Command::SelectAll, Command::Copy, Command::Cut, Command::ClearSelection }, { G::Selecting, A::Always, keep });
+        set ({ Command::Paste }, { G::Selecting, A::Always });
+        // staves, clefs, keys, time signatures, octave lines: from the insertion bar or the selection's first measure
+        set ({ Command::GrandStaff }, { G::Staff, A::Always, false, layout });
+        set ({ Command::MoveToStaffAbove, Command::MoveToStaffBelow, Command::SetClef, Command::OctaveLine, Command::SetKey,
+               Command::SetMeter },
+             { G::Staff, A::Always, keep, layout });
+        set ({ Command::KeyMenu }, { G::Staff, A::Always, keep, false, window });
+        set ({ Command::MeasureMenu }, { G::Staff, A::Frame, false, false, window });
+        // history and the window's own commands
+        set ({ Command::Undo, Command::Redo }, { G::History, A::Always, keep, layout });
+        set ({ Command::ShowCommands, Command::PrevClip, Command::NextClip, Command::None, Command::Count },
+             { G::Window, A::Frame, false, false, window });
+        return t;
+    }();
+    return table[(size_t) c];
 }
 
 } // namespace staffpaper

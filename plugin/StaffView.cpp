@@ -1905,13 +1905,9 @@ bool StaffView::runCommand (Command cmd, int arg)
                              juce::Rectangle<float> (mg.x - scrollX, 0, mg.width, (float) getHeight()).toNearestInt());
             return true;
         }
-        case Command::GrandStaff: case Command::SetClef: case Command::MoveToStaffAbove: case Command::MoveToStaffBelow:
-        case Command::OctaveLine: case Command::DeleteMusic: case Command::DoubleDurations: case Command::HalveDurations:
-        case Command::Transpose: case Command::SetKey: case Command::SetMeter:
-            spacingDirty = true;
-            break;
         default: break;
     }
+    if (traitsOf (cmd).changesLayout) spacingDirty = true;
     const bool done = editor->perform (cmd, arg);
     // past this track's top or bottom staff: on into the next track's staff in the full score
     if (! done && (cmd == Command::StaffUp || cmd == Command::StaffDown) && onWindowCommand) onWindowCommand (cmd);

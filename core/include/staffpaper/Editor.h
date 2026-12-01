@@ -240,6 +240,14 @@ private:
     bool filling = false;
     void fillLeftMeasure();
     bool performInner (Command cmd, int arg);
+    // one handler per command group (see traitsOf)
+    bool performEntering (Command, int arg);
+    bool performPitch (Command, int arg);
+    bool performNotation (Command, int arg);
+    bool performMoving (Command, int arg);
+    bool performSelecting (Command, int arg);
+    bool performStaff (Command, int arg);
+    bool performHistory (Command, int arg);
     bool moveEntry (int delta);
     bool alterTarget (int delta, bool wholeMeasure);
     bool enharmonic (bool wholeMeasure);

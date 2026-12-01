@@ -976,6 +976,32 @@ static void testDeleteMusic()
     }
 }
 
+static void testCommandTraits()
+{
+    // every command belongs to one group, and the table matches what the editor does
+    for (int c = 1; c < (int) Command::Count; ++c)
+    {
+        const auto cmd = (Command) c;
+        const auto& tr = traitsOf (cmd);
+        if (! tr.byWindow) continue;
+        Score s = Score::makeEmpty (2);
+        Editor ed (s);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        const auto before = scoreToText (s);
+        CHECK (! ed.perform (cmd, 1));      // menus and dialogs are the window's
+        CHECK (scoreToText (s) == before);
+    }
+    // with the frame closed: typing waits, staff commands still work
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.setFrameActive (false);
+    CHECK (! ed.perform (Command::EnterValue, 5));
+    CHECK (ed.perform (Command::SetMeter, 304) && s.timeSig == (TimeSig { 3, 4 }));
+    CHECK (traitsOf (Command::SetClef).changesLayout && ! traitsOf (Command::EnterValue).changesLayout);
+    CHECK (traitsOf (Command::Staccato).when == Availability::FrameOrSelection && traitsOf (Command::Staccato).keepsSelection);
+}
+
 static void testKeys()
 {
     // signatures for roots and scales (Bitwig 6's list)
@@ -1049,6 +1075,7 @@ int main()
     testMidiImport();
     testDeleteMusic();
     testKeys();
+    testCommandTraits();
     if (failures == 0) std::printf ("all core tests passed\n");
     return failures == 0 ? 0 : 1;
 }

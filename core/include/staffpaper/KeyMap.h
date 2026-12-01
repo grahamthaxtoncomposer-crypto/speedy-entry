@@ -105,6 +105,21 @@ enum class Command
 };
 
 const char* commandName (Command);
+
+// What kind of command it is: when it can run, whether it keeps a selection, whether the measures need
+// spacing again afterwards. One table answers these for every command, so the editor, the staff view
+// and the buttons all agree.
+enum class CommandGroup { Entering, Pitch, Notation, Moving, Selecting, Staff, History, Window };
+enum class Availability { Frame, FrameOrSelection, Always }; // Frame: only with the entry frame open
+struct CommandTraits
+{
+    CommandGroup group = CommandGroup::Entering;
+    Availability when = Availability::Frame;
+    bool keepsSelection = false; // otherwise running it ends the selection
+    bool changesLayout = false;  // the measures need spacing again afterwards
+    bool byWindow = false;       // the window shows a menu or dialog for it; the editor itself does nothing
+};
+const CommandTraits& traitsOf (Command);
 Command commandFromName (const std::string&);
 
 // Modifier bits. "ctrl" means Ctrl on Windows/Linux and Command on macOS.
