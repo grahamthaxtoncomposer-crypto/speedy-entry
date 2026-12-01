@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <tuple>
 
 using namespace staffpaper;
 
@@ -761,10 +762,13 @@ void StaffView::paint (juce::Graphics& g)
     if (drag == Drag::Select)
     {
         const auto r = juce::Rectangle<float> (dragStart, dragNow).translated (scrollX, scrollY);
-        g.setColour (theme.selection().withAlpha (0.12f));
-        g.fillRect (r);
-        g.setColour (theme.mark().withAlpha (0.7f));
-        g.drawRect (r, 1.0f);
+        // while dragging, only a faint dotted outline of the area (the music turns the selection colour as it's caught)
+        juce::Path p, d;
+        p.addRectangle (r);
+        const float dash[] = { 1.0f, 3.0f };
+        juce::PathStrokeType (1.0f).createDashedStroke (d, p, dash, 2);
+        g.setColour (theme.selection().withAlpha (0.6f));
+        g.fillPath (d);
     }
     g.restoreState();
     drawLabels (g);
@@ -1171,21 +1175,46 @@ void StaffView::drawBeams (juce::Graphics& g, int s, int m, int l)
         const bool up = egs[(size_t) group.front()].stemUp;
         const float thick = space * 0.5f, gap = space * 0.75f;
         const float sw = std::max (1.0f, space * 0.12f);
+        // a beam from note a to note b. Like a flag, each note owns the beam to its right, from its stem to the
+        // midpoint towards the next note; the half after that midpoint is shared, so it only takes a colour
+        // both notes have (a lone selected note never colours the beam to its left)
         auto beamAt = [&] (size_t a, size_t b, int level) {
             const auto& ea = egs[(size_t) group[a]];
             const auto& eb = egs[(size_t) group[b]];
             const float off = (float) level * gap * (up ? 1.0f : -1.0f);
             const float xa = up ? ea.stemX - sw : ea.stemX, xb = up ? eb.stemX : eb.stemX + sw;
-            juce::Path p;
             const float ya = ea.stemEndY + off, yb = eb.stemEndY + off;
             const float t = up ? thick : -thick;
-            p.startNewSubPath (xa, ya);
-            p.lineTo (xb, yb);
-            p.lineTo (xb, yb + t);
-            p.lineTo (xa, ya + t);
-            p.closeSubPath();
-            g.setColour (entryColour (s, m, l, group[a], es[(size_t) group[a]]));
-            g.fillPath (p);
+            auto yAt = [&] (float x) { return xb > xa ? ya + (yb - ya) * (x - xa) / (xb - xa) : ya; };
+            // pieces of one colour are drawn as one shape (no hairline seams between them)
+            std::vector<std::tuple<float, float, juce::Colour>> runs;
+            auto piece = [&] (float x0, float x1, juce::Colour c) {
+                if (x1 <= x0) return;
+                if (! runs.empty() && std::get<2> (runs.back()) == c) std::get<1> (runs.back()) = x1;
+                else runs.emplace_back (x0, x1, c);
+            };
+            for (size_t k = a; k < b; ++k)
+            {
+                const float from = k == a ? xa : egs[(size_t) group[k]].stemX;
+                const float to = k + 1 == b ? xb : egs[(size_t) group[k + 1]].stemX;
+                const float half = (egs[(size_t) group[k]].stemX + egs[(size_t) group[k + 1]].stemX) * 0.5f;
+                const auto mine = entryColour (s, m, l, group[k], es[(size_t) group[k]]);
+                const auto next = entryColour (s, m, l, group[k + 1], es[(size_t) group[k + 1]]);
+                const auto sel = theme.selection();
+                piece (from, half, mine);
+                piece (half, to, mine == next ? mine : (mine == sel ? next : mine));
+            }
+            for (const auto& [x0, x1, c] : runs)
+            {
+                juce::Path p;
+                p.startNewSubPath (x0, yAt (x0));
+                p.lineTo (x1, yAt (x1));
+                p.lineTo (x1, yAt (x1) + t);
+                p.lineTo (x0, yAt (x0) + t);
+                p.closeSubPath();
+                g.setColour (c);
+                g.fillPath (p);
+            }
         };
         beamAt (0, group.size() - 1, 0);
         for (int level = 1; level < 4; ++level)
@@ -1205,6 +1234,7 @@ void StaffView::drawBeams (juce::Graphics& g, int s, int m, int l)
                     const float off = (float) level * gap * (up ? 1.0f : -1.0f);
                     const float x = up ? ea.stemX - sw : ea.stemX;
                     const float len = space * 1.1f * dir;
+                    g.setColour (entryColour (s, m, l, group[k], es[(size_t) group[k]]));
                     g.fillRect (juce::Rectangle<float> (std::min (x, x + len), ea.stemEndY + off + (up ? 0 : -thick), std::abs (len), thick));
                 }
             }
@@ -1402,8 +1432,7 @@ void StaffView::drawSelection (juce::Graphics& g)
         const auto& mg = geo.measures[(size_t) m];
         const float xa = sel.start <= ms ? mg.x : xForTick (m, sel.start - ms) - space * 0.5f;
         const float xb = sel.end >= ms + cap ? mg.x + mg.width : xForTick (m, sel.end - ms) - space * 0.5f;
-        g.setColour (theme.selection().withAlpha (0.13f));
-        g.fillRect (juce::Rectangle<float> (xa, top, xb - xa, bottom - top));
+        juce::ignoreUnused (g, xa, xb, top, bottom); // no box: the selected music itself takes the selection colour
     }
 }
 
@@ -1515,13 +1544,10 @@ void StaffView::drawPicked (juce::Graphics& g)
     if (h->kind >= 6)
     {
         // clefs, signatures and ties don't move to other notes: a dotted box shows what is picked
-        if (h->kind == 9) return; // the tie itself is coloured
-        juce::Path p;
-        p.addRoundedRectangle (h->area, space * 0.4f);
-        juce::Path d;
-        const float dash[] = { 2.0f, 3.0f };
-        juce::PathStrokeType (1.2f).createDashedStroke (d, p, dash, 2);
-        g.fillPath (d);
+        // clefs, signatures and ties are drawn in the selection colour themselves: no box
+        // (a key change with no sharps or flats has nothing to colour, so it gets a thin bar in its place)
+        if (h->kind == 8 && score && score->keyAt (h->span.m0) == 0)
+            g.fillRect (juce::Rectangle<float> (h->area.getCentreX() - 1.0f, h->area.getY() + space * 0.8f, 2.0f, h->area.getHeight() - space * 1.6f));
         return;
     }
     // dotted lines from the mark to the note(s) it belongs to, with handles to drag them to other notes

@@ -423,6 +423,6 @@ void ColourPanel::paint (juce::Graphics& g)
 void ColourPanel::resized()
 {
     track.setBounds (12, 26, getWidth() - 24, 54);
-    sameAsTrack.setBounds (getWidth() - 12 - 160, 84, 160, 22);
+    sameAsTrack.setBounds (getWidth() - 12 - 230, 84, 230, 22);
     selection.setBounds (12, 106, getWidth() - 24, 54);
 }

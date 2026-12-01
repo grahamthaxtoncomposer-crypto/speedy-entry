@@ -993,7 +993,9 @@ void StaffPaperEditor::applyTheme()
     look.setPalette (dark ? HouseLook::Palette::dark (accent) : HouseLook::Palette::light (accent));
     {
         auto th = dark ? StaffView::Theme::dark (accent) : StaffView::Theme::light (accent);
-        th.select = proc.project.selectNumber > 0 ? NumberedColours::colour (proc.project.selectNumber) : juce::Colours::transparentBlack;
+        // the selection: its own number, else the "opposite" of the track colour (green to red: 12 steps on)
+        const int own = proc.project.colourNumber > 0 ? proc.project.colourNumber : 1;
+        th.select = NumberedColours::colour (proc.project.selectNumber > 0 ? proc.project.selectNumber : NumberedColours::wrap (own + NumberedColours::opposite));
         staff.setTheme (th);
     }
     const auto& p = look.palette();
@@ -1543,7 +1545,8 @@ void StaffPaperEditor::showColourMenu()
         for (const auto& u : used) if (u.first == n) return u.second.isNotEmpty() ? u.second : juce::String ("another track");
         return juce::String();
     };
-    panel->selection.current = proc.project.selectNumber;
+    panel->selection.current = proc.project.selectNumber > 0 ? proc.project.selectNumber
+                                                             : NumberedColours::wrap (panel->track.current + NumberedColours::opposite);
     panel->sameAsTrack.setToggleState (proc.project.selectNumber == 0, juce::dontSendNotification);
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     panel->track.onPick = [safe] (int n) {
@@ -1561,14 +1564,16 @@ void StaffPaperEditor::showColourMenu()
     };
     panel->sameAsTrack.onClick = [safe, p = panel.get()] {
         if (! safe) return;
-        safe->proc.project.selectNumber = p->sameAsTrack.getToggleState() ? 0 : NumberedColours::wrap (safe->proc.project.colourNumber + 9);
-        p->selection.current = safe->proc.project.selectNumber;
+        safe->proc.project.selectNumber = p->sameAsTrack.getToggleState() ? 0 : NumberedColours::wrap (safe->proc.project.colourNumber + NumberedColours::opposite);
+        p->selection.current = safe->proc.project.selectNumber > 0 ? safe->proc.project.selectNumber
+                                                                   : NumberedColours::wrap (safe->proc.project.colourNumber + NumberedColours::opposite);
         p->selection.centreOn (p->selection.current);
         safe->applyTheme();
         safe->edited();
     };
     panel->track.centreOn (panel->track.current);
-    panel->selection.centreOn (panel->selection.current > 0 ? panel->selection.current : panel->track.current);
+    panel->selection.centreOn (panel->selection.current > 0 ? panel->selection.current
+                                                            : NumberedColours::wrap (panel->track.current + NumberedColours::opposite));
     panel->setSize (ColourPanel::preferredWidth(), ColourPanel::preferredHeight());
     juce::CallOutBox::launchAsynchronously (std::move (panel), colourButton.getScreenBounds(), nullptr);
 }

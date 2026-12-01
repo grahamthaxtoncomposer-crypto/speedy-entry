@@ -14,6 +14,9 @@ constexpr uint32_t argb[count] = { 0xffb9ee73, 0xff9ed27b, 0xff83b77e, 0xff6a9b7
                                    0xff14306e, 0xff393283, 0xff5c338f, 0xff7f3391, 0xffa23488, 0xffc23776, 0xffdb435b,
                                    0xffed5935, 0xfff07902, 0xffea9a01, 0xffe2b607, 0xffd2d32f };
 
+// the selection's default: the track colour moved on by the distance from green (2) to red (14)
+constexpr int opposite = 12;
+
 inline int wrap (int n) { return ((n - 1) % count + count) % count + 1; } // any int -> 1..19
 inline juce::Colour colour (int n) { return juce::Colour (argb[wrap (n) - 1]); }
 // the number of an exact palette colour, 0 if it isn't one

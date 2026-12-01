@@ -70,9 +70,9 @@ class ColourPanel : public juce::Component
 public:
     ColourPanel();
     ColourStrip track, selection;
-    juce::ToggleButton sameAsTrack { "Same as the track" };
+    juce::ToggleButton sameAsTrack { "Opposite of the track (automatic)" };
     void paint (juce::Graphics&) override;
     void resized() override;
-    static int preferredWidth() { return 7 * 56 + 24; }
+    static int preferredWidth() { return 7 * 56 + 24; } // wide enough for the toggle too
     static int preferredHeight() { return 168; }
 };
