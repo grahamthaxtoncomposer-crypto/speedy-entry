@@ -1,0 +1,1081 @@
+// Unit tests for the notation core. Plain asserts, no framework.
+#include "staffpaper/Editor.h"
+#include "staffpaper/KeyMap.h"
+#include "staffpaper/Layout.h"
+#include "staffpaper/MidiImport.h"
+#include "staffpaper/MusicXml.h"
+#include "staffpaper/Playback.h"
+#include "staffpaper/Project.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+using namespace staffpaper;
+
+static int failures = 0;
+#define CHECK(cond)                                                              \
+    do                                                                           \
+    {                                                                            \
+        if (! (cond))                                                            \
+        {                                                                        \
+            std::printf ("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);         \
+            ++failures;                                                          \
+        }                                                                        \
+    } while (0)
+
+static void testPitch()
+{
+    CHECK ((Pitch { 28, 0 }.midi()) == 60); // C4
+    CHECK ((Pitch { 34, 0 }.midi()) == 71); // B4
+    CHECK ((Pitch { 31, 1 }.midi()) == 66); // F#4
+    CHECK (spellMidi (61, 0) == (Pitch { 28, 1 }));   // C#
+    CHECK (spellMidi (61, -3) == (Pitch { 29, -1 })); // Db in Eb major
+    CHECK (keyAlterForStep (2, 3) == 1);  // D major: F#
+    CHECK (keyAlterForStep (2, 0) == 1);  // C#
+    CHECK (keyAlterForStep (2, 4) == 0);  // G natural
+    CHECK (keyAlterForStep (-1, 6) == -1); // F major: Bb
+    CHECK (baseTicksForValue (5) == PPQ);
+    CHECK (baseTicksForValue (1) == PPQ / 16);
+    CHECK (baseTicksForValue (8) == 8 * PPQ);
+}
+
+static void testKeyMap()
+{
+    auto km = KeyMap::defaults();
+    KeyStroke k;
+    CHECK (parseKey ("5", k));
+    CHECK (km.lookup (k).command == Command::EnterValue && km.lookup (k).arg == 5);
+    CHECK (parseKey ("alt+3", k) && km.lookup (k).command == Command::StartTuplet);
+    CHECK (parseKey ("plus", k) && km.lookup (k).command == Command::RaiseHalfStep);
+    CHECK (parseKey ("equals", k) && km.lookup (k).command == Command::TieNext);
+    CHECK (parseKey ("shift+up", k) && km.lookup (k).command == Command::StaffUp);
+    CHECK (parseKey ("*", k) && km.lookup (k).command == Command::ToggleAccidental);
+    CHECK (parseKey ("alt+s", k) && km.lookup (k).command == Command::Staccato);
+    // round trip
+    KeyMap again;
+    CHECK (again.load (km.save()).empty());
+    CHECK (again.lookup ({ '9', 0 }).command == Command::Enharmonic);
+    CHECK (! km.load ("q = NoSuchCommand\n").empty());
+}
+
+static void testEntryAndFill()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 }); // E4
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+    CHECK (s.staves[0].measures[0].layers[0].size() == 4);
+    CHECK (ed.cursor().measure == 1); // jumped to the next measure
+    CHECK (ed.cursor().entry == 0);
+    CHECK (s.staves[0].measures[0].layers[0][0].notes[0].pitch.midi() == 64);
+
+    // the dot applies to the note just entered
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::Dot);
+    CHECK (s.staves[0].measures[1].layers[0][0].dots == 1);
+    CHECK (s.contentLength (0, 1) == PPQ * 3 / 2);
+
+    // a half note now overflows: 1.5 + 2 = 3.5, fits, then a half more overflows by a quarter
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::EnterValue, 6);
+    CHECK (s.contentLength (0, 1) == 4 * PPQ);
+    CHECK (s.numMeasures() >= 3);
+    // the split half note becomes eighth tied over the bar? 4 - 3.5 = half a beat stays
+    const auto& m1 = s.staves[0].measures[1].layers[0];
+    CHECK (m1.back().notes[0].tieToNext);
+    CHECK (s.contentLength (0, 2) == PPQ * 3 / 2);
+    CHECK (ed.cursor().measure == 2);
+    CHECK (ed.cursor().entry == (int) s.staves[0].measures[2].layers[0].size());
+
+    // undo restores
+    ed.perform (Command::Undo);
+    CHECK (s.contentLength (0, 1) == PPQ * 7 / 2);
+}
+
+static void testAccidentals()
+{
+    Score s = Score::makeEmpty (1);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 31 }); // F4
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::RaiseHalfStep);
+    CHECK (s.staves[0].measures[0].layers[0][0].notes[0].pitch.alter == 1);
+    CHECK (s.displayedAccidental (0, 0, 0, 0).value_or (99) == 1);
+    // next F carries the sharp and shows no accidental
+    ed.perform (Command::EnterValue, 5);
+    CHECK (s.staves[0].measures[0].layers[0][1].notes[0].pitch.alter == 1);
+    CHECK (! s.displayedAccidental (0, 0, 1, 0).has_value());
+    // enharmonic: F# -> Gb
+    ed.perform (Command::Enharmonic);
+    const auto p = s.staves[0].measures[0].layers[0][1].notes[0].pitch;
+    CHECK (p.midi() == 66);
+    CHECK (p.dia == 32 && p.alter == -1);
+}
+
+static void testChordsRestsTies()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 28 });
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::CursorUp);
+    ed.perform (Command::CursorUp);
+    ed.perform (Command::AddChordNote);
+    CHECK (s.staves[0].measures[0].layers[0][0].notes.size() == 2);
+    ed.perform (Command::TieNext);
+    ed.perform (Command::CursorDown);
+    ed.perform (Command::CursorDown);
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::CursorUp);
+    ed.perform (Command::CursorUp);
+    ed.perform (Command::AddChordNote);
+    const auto seq = buildSequence (s);
+    // the tie on the E only (crossbar on E): C plays twice, E once for a whole note
+    int cCount = 0, eLen = 0;
+    for (const auto& e : seq.events)
+    {
+        if (e.note == 60) ++cCount;
+        if (e.note == 64) eLen = (int) e.length;
+    }
+    CHECK (cCount == 2);
+    CHECK (eLen == (int) std::llround (4 * PPQ * s.playback.normalLength));
+
+    ed.perform (Command::ToggleRest);
+    CHECK (s.staves[0].measures[0].layers[0][1].rest);
+}
+
+static void testRepeats()
+{
+    Score s = Score::makeEmpty (5);
+    s.measures[1].repeatStart = true;
+    s.measures[2].repeatEnd = true;
+    auto order = playbackOrder (s);
+    CHECK ((order == std::vector<int> { 0, 1, 2, 1, 2, 3, 4 }));
+
+    // first and second endings
+    Score t = Score::makeEmpty (5);
+    t.measures[2].endingMask = 1;
+    t.measures[2].repeatEnd = true;
+    t.measures[3].endingMask = 2;
+    order = playbackOrder (t);
+    CHECK ((order == std::vector<int> { 0, 1, 2, 0, 1, 3, 4 }));
+}
+
+static void testArticulations()
+{
+    Score s = Score::makeEmpty (1);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 28 });
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::Staccato);
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::SlurStart);
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::SlurEnd);
+    const auto seq = buildSequence (s);
+    CHECK (seq.events.size() == 4);
+    const auto& pb = s.playback;
+    CHECK (seq.events[0].length == (Tick) std::llround (PPQ * pb.staccatoLength));
+    CHECK (seq.events[1].length > PPQ);                                   // legato overlap
+    CHECK (seq.events[3].length == (Tick) std::llround (PPQ * pb.slurEndLength)); // lifted
+    CHECK (seq.events[1].velocity > seq.events[2].velocity);
+}
+
+static void testScheduler()
+{
+    Score s = Score::makeEmpty (1);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 28 });
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+    const auto seq = buildSequence (s);
+
+    Scheduler sch;
+    struct Ev { int sample; bool on; int note; };
+    std::vector<Ev> evs;
+    auto out = [&] (int smp, bool on, int, int note, int) { evs.push_back ({ smp, on, note }); };
+
+    Scheduler::Block b;
+    b.playing = true;
+    b.beatsPerSample = 2.0 / 48000.0; // 120 bpm at 48k
+    b.numSamples = 512;
+    double beat = 0;
+    int total = 0;
+    for (int blk = 0; blk < 200; ++blk)
+    {
+        b.beat = beat;
+        evs.clear();
+        sch.process (&seq, b, out);
+        for (auto& e : evs)
+        {
+            if (e.on)
+            {
+                const double at = beat + e.sample * b.beatsPerSample;
+                CHECK (std::abs (at - std::round (at)) < b.beatsPerSample * 1.01);
+                ++total;
+            }
+        }
+        beat += b.numSamples * b.beatsPerSample;
+    }
+    CHECK (total == 4);
+
+    // stopping sends note offs for anything sounding
+    Scheduler s2;
+    b.beat = 0;
+    evs.clear();
+    s2.process (&seq, b, out);
+    b.playing = false;
+    evs.clear();
+    s2.process (&seq, b, out);
+    CHECK (evs.size() == 1 && ! evs[0].on);
+}
+
+static void testSerialization()
+{
+    Project p = Project::makeDefault();
+    Editor ed (p.clips[0].score);
+    ed.setCursor ({ 0, 0, 0, 33 });
+    ed.perform (Command::EnterValue, 4);
+    ed.perform (Command::Accent);
+    ed.perform (Command::RaiseHalfStep);
+    p.clips[0].score.measures[0].repeatStart = true;
+    p.clips[0].score.staves[0].measures[0].layers[0][0].clefBefore = Clef::Alto;
+    p.clips[0].name = "Theme \"A\"";
+    Clip c2;
+    c2.name = "Clip 2";
+    c2.score = Score::makeEmpty (2, true);
+    p.clips.push_back (c2);
+
+    const auto text = p.toText();
+    Project q;
+    std::string err;
+    CHECK (Project::fromText (text, q, &err));
+    CHECK (q.clips.size() == 2);
+    CHECK (q.clips[0].name == "Theme \"A\"");
+    CHECK (q.clips[1].score.isGrandStaff());
+    const auto& e = q.clips[0].score.staves[0].measures[0].layers[0][0];
+    CHECK (e.accent && e.notes[0].pitch.alter == 1 && e.clefBefore == Clef::Alto);
+    CHECK (q.toText() == text);
+    CHECK (! Project::fromText ("garbage", q, &err));
+}
+
+static void testBeams()
+{
+    Score s = Score::makeEmpty (1);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    for (int i = 0; i < 8; ++i) ed.perform (Command::EnterValue, 4);
+    auto groups = beamGroups (s, 0, 0);
+    CHECK (groups.size() == 4); // four pairs in 4/4
+    ed.setCursor ({ 0, 0, 2, 30 });
+    ed.perform (Command::BreakJoinBeam); // join entry 2 to entry 1
+    groups = beamGroups (s, 0, 0);
+    CHECK (groups.size() == 3);
+    CHECK (groups[0].size() == 4);
+}
+
+static void testClassicMacKeys()
+{
+    const auto km = KeyMap::defaults();
+    KeyStroke k;
+    CHECK (parseKey ("alt+3", k) && km.lookup (k).command == Command::StartTuplet && km.lookup (k).arg == 3);
+    CHECK (parseKey ("alt+1", k) && km.lookup (k).command == Command::TupletDialog);
+    CHECK (parseKey ("alt+shift+5", k) && km.lookup (k).command == Command::EnterRestValue && km.lookup (k).arg == 5);
+    CHECK (parseKey ("alt+9", k) && km.lookup (k).command == Command::EnharmonicMeasure);
+    CHECK (parseKey ("alt+l", k) && km.lookup (k).command == Command::AutoStem);
+    CHECK (parseKey ("alt+equals", k) && km.lookup (k).command == Command::TiePrevious);
+    CHECK (parseKey ("'", k) && km.lookup (k).command == Command::ToggleVoice);
+    CHECK (parseKey ("ctrl+alt+3", k) && km.lookup (k).command == Command::SetLayer && km.lookup (k).arg == 3);
+    CHECK (parseKey ("(", k) && km.lookup (k).command == Command::SlurStart);
+    CHECK (parseKey ("esc", k) && km.lookup (k).command == Command::ToggleFrame);
+    CHECK (parseKey ("ctrl+v", k) && km.lookup (k).command == Command::Paste);
+}
+
+static void testLayers()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 35 });
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+    CHECK (ed.cursor().measure == 1);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::ToggleVoice);
+    CHECK (ed.cursor().layer == 1);
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::EnterValue, 6);
+    CHECK (s.staves[0].measures[0].layers[1].size() == 2);
+    CHECK (s.staves[0].measures[0].layers[0].size() == 4);
+    CHECK (layerStemRule (s.staves[0].measures[0], 0) == 1);
+    CHECK (layerStemRule (s.staves[0].measures[0], 1) == -1);
+    // both layers play
+    const auto seq = buildSequence (s);
+    CHECK (seq.events.size() == 6);
+    // the frame: closed, entry keys do nothing
+    ed.perform (Command::ToggleFrame);
+    CHECK (! ed.frameActive());
+    CHECK (! ed.perform (Command::EnterValue, 5));
+    ed.perform (Command::ToggleFrame);
+    CHECK (ed.frameActive());
+}
+
+static void testCopyPaste()
+{
+    Score s = Score::makeEmpty (4);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    for (int i = 0; i < 4; ++i)
+    {
+        ed.perform (Command::EnterValue, 5);
+        ed.perform (Command::CursorUp);
+    }
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::SelectMeasure);
+    CHECK (ed.selection().active);
+    ed.perform (Command::Copy);
+    CHECK (! Editor::clipboard().empty());
+    ed.setCursor ({ 0, 2, 0, 30 });
+    ed.perform (Command::Paste);
+    CHECK (s.staves[0].measures[2].layers[0].size() == 4);
+    CHECK (s.staves[0].measures[2].layers[0][3].notes[0].pitch.dia == 33);
+    CHECK (s.contentLength (0, 3) == 0);
+    // paste over existing music replaces it
+    ed.setCursor ({ 0, 0, 2, 30 });
+    ed.perform (Command::Paste);
+    CHECK (s.contentLength (0, 0) == 4 * PPQ);
+    CHECK (s.staves[0].measures[0].layers[0][2].notes[0].pitch.dia == 30);
+    CHECK (s.staves[0].measures[1].layers[0].size() >= 2);
+    // clear leaves rests
+    ed.setCursor ({ 0, 2, 0, 30 });
+    ed.perform (Command::SelectMeasure);
+    ed.perform (Command::ClearToRest);
+    CHECK (s.staves[0].measures[2].layers[0].size() == 4 && s.staves[0].measures[2].layers[0][0].rest);
+    // back delete on a selection closes the gap in the measure (a whole rest fills it)
+    ed.perform (Command::DeleteEntry);
+    CHECK (s.staves[0].measures[2].layers[0].size() == 1 && s.staves[0].measures[2].layers[0][0].rest
+           && s.staves[0].measures[2].layers[0][0].value == 7);
+}
+
+static void testDynamics()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::SetDynamic, 3); // pp
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::SetDynamic, 7); // f
+    ed.perform (Command::EnterValue, 5);
+    auto v = computeVelocities (s);
+    CHECK (v[0][0][0][0] == s.playback.dynamicVelocity[2]);
+    CHECK (v[0][0][0][1] == s.playback.dynamicVelocity[2]);
+    CHECK (v[0][0][0][2] == s.playback.dynamicVelocity[6]);
+    CHECK (v[0][0][0][3] == s.playback.dynamicVelocity[6]);
+    s.staves[0].measures[0].layers[0][1].velocity = 101;
+    v = computeVelocities (s);
+    CHECK (v[0][0][0][1] == 101);
+    const auto seq = buildSequence (s);
+    CHECK (seq.events[1].velocity == 101);
+}
+
+static void testLayerSerializationAndXml()
+{
+    Project p = Project::makeDefault();
+    auto& sc = p.clips[0].score;
+    sc.setGrandStaff (true);
+    Editor ed (sc);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::StartTuplet, 3);
+    for (int i = 0; i < 3; ++i) ed.perform (Command::EnterValue, 4);
+    ed.perform (Command::SetDynamic, 6);
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::SetLayer, 2);
+    ed.perform (Command::EnterValue, 7);
+    p.audition = false;
+    p.colourNumber = 7;
+    p.selectNumber = 19;
+    Project q;
+    CHECK (Project::fromText (p.toText(), q));
+    CHECK (! q.audition && q.colourNumber == 7 && q.selectNumber == 19);
+    CHECK (q.clips[0].score.staves[0].measures[0].layers[1].size() == 1);
+    CHECK (q.clips[0].score.staves[0].measures[0].layers[0][2].dynamic == Dynamic::mf);
+    const auto xml = toMusicXml (sc, "Test", "test");
+    CHECK (xml.find ("<staves>2</staves>") != std::string::npos);
+    CHECK (xml.find ("<actual-notes>3</actual-notes>") != std::string::npos);
+    CHECK (xml.find ("<dynamics><mf/></dynamics>") != std::string::npos);
+    CHECK (xml.find ("<voice>2</voice>") != std::string::npos);
+    CHECK (xml.find ("<backup>") != std::string::npos);
+    // tags balance (cheap well-formedness check)
+    int open = 0;
+    for (size_t i = 0; i + 1 < xml.size(); ++i)
+        if (xml[i] == '<' && xml[i + 1] != '?' && xml[i + 1] != '!')
+        {
+            const auto close = xml.find ('>', i);
+            const bool selfClosing = xml[close - 1] == '/';
+            if (xml[i + 1] == '/') --open;
+            else if (! selfClosing) ++open;
+        }
+    CHECK (open == 0);
+}
+
+static void testGrandStaffSplitAndMove()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    // C4 (dia 28), B3 (27), then a chord E3+G4, then A5
+    ed.setCursor ({ 0, 0, 0, 28 });
+    ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 0, 0, 1, 27 });
+    ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 0, 0, 2, 23 });
+    ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 0, 0, 2, 32 });
+    ed.perform (Command::AddChordNote);
+    ed.setCursor ({ 0, 0, 3, 40 });
+    ed.perform (Command::EnterValue, 5);
+    CHECK (s.staves[0].measures[0].layers[0].size() == 4);
+
+    CHECK (ed.perform (Command::GrandStaff));
+    CHECK (s.isGrandStaff());
+    const auto& top = s.staves[0].measures[0].layers[0];
+    const auto& bot = s.staves[1].measures[0].layers[0];
+    CHECK (top.size() == 4 && bot.size() == 4);
+    CHECK (! top[0].rest && top[0].notes[0].pitch.dia == 28); // middle C stays up top
+    CHECK (top[1].rest && ! bot[1].rest && bot[1].notes[0].pitch.dia == 27);
+    CHECK (top[2].notes.size() == 1 && top[2].notes[0].pitch.dia == 32);
+    CHECK (bot[2].notes.size() == 1 && bot[2].notes[0].pitch.dia == 23);
+    CHECK (bot[0].rest && bot[3].rest);
+    CHECK (s.staves[1].clef == Clef::Bass);
+    // playback is unchanged: 5 notes
+    CHECK (buildSequence (s).events.size() == 5);
+
+    // move the high A down to the lower staff, then back up
+    ed.setCursor ({ 0, 0, 3, 40 });
+    CHECK (ed.perform (Command::MoveToStaffBelow));
+    CHECK (s.staves[0].measures[0].layers[0][3].rest);
+    CHECK (! s.staves[1].measures[0].layers[0][3].rest);
+    CHECK (s.staves[1].measures[0].layers[0][3].notes[0].pitch.dia == 40);
+    CHECK (buildSequence (s).events.size() == 5);
+    ed.setCursor ({ 1, 0, 3, 40 });
+    CHECK (ed.perform (Command::MoveToStaffAbove));
+    CHECK (! s.staves[0].measures[0].layers[0][3].rest);
+    CHECK (! ed.perform (Command::MoveToStaffAbove)); // no staff above the top
+
+    // a note whose rhythm doesn't match goes into another layer
+    ed.setCursor ({ 0, 1, 0, 35 });
+    ed.perform (Command::EnterValue, 4); // eighth
+    ed.setCursor ({ 1, 1, 0, 20 });
+    ed.perform (Command::EnterValue, 6); // half
+    ed.setCursor ({ 0, 1, 0, 35 });
+    CHECK (ed.perform (Command::MoveToStaffBelow));
+    const auto& m1 = s.staves[1].measures[1];
+    CHECK (m1.layers[0].size() >= 1 && m1.layers[0][0].value == 6);
+    CHECK (! m1.layers[1].empty() && m1.layers[1][0].notes[0].pitch.dia == 35);
+
+    // back to one staff: nothing is lost
+    const auto before = buildSequence (s).events.size();
+    CHECK (ed.perform (Command::GrandStaff));
+    CHECK (! s.isGrandStaff());
+    CHECK (buildSequence (s).events.size() == before);
+
+    // clefs at the insertion bar
+    ed.setCursor ({ 0, 0, 0, 30 });
+    CHECK (ed.perform (Command::SetClef, 3));
+    CHECK (s.staves[0].clef == Clef::Alto);
+    ed.setCursor ({ 0, 0, 2, 30 });
+    ed.perform (Command::SetClef, 2);
+    CHECK (s.staves[0].measures[0].layers[0][2].clefBefore == Clef::Bass);
+    ed.setCursor ({ 0, 1, 0, 30 });
+    ed.perform (Command::SetClef, 1);
+    CHECK (s.staves[0].measures[1].clefChange == Clef::Treble);
+}
+
+static void testChordAndDeleteKeys()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    auto km = KeyMap::defaults();
+    ed.setCursor ({ 0, 0, 0, 30 });
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+    // go back onto the second note and add a tone with Enter
+    ed.setCursor ({ 0, 0, 1, 34 });
+    CHECK (ed.perform (km.lookup ({ KeyEnter, 0 })));
+    CHECK (s.staves[0].measures[0].layers[0][1].notes.size() == 2);
+    // forward delete: the note becomes a rest, nothing moves
+    ed.setCursor ({ 0, 0, 2, 30 });
+    CHECK (km.lookup ({ KeyDelete, 0 }).command == Command::ClearToRest);
+    CHECK (ed.perform (km.lookup ({ KeyDelete, 0 })));
+    CHECK (s.staves[0].measures[0].layers[0].size() == 4);
+    CHECK (s.staves[0].measures[0].layers[0][2].rest);
+    // back delete: the note goes and the rest of the measure moves left
+    ed.setCursor ({ 0, 0, 0, 30 });
+    CHECK (km.lookup ({ KeyBackspace, 0 }).command == Command::DeleteEntry);
+    CHECK (ed.perform (km.lookup ({ KeyBackspace, 0 })));
+    CHECK (s.staves[0].measures[0].layers[0].size() == 3);
+    CHECK (s.staves[0].measures[0].layers[0][0].notes.size() == 2);
+}
+
+static void testFillOnLeave()
+{
+    Score s = Score::makeEmpty (3);
+    Editor ed (s);
+    ed.fillOnLeave = true;
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::EnterValue, 4); // a quarter and an eighth: 1.5 beats
+    CHECK (s.staves[0].measures[0].layers[0].size() == 2); // still writing here: nothing added
+    ed.perform (Command::NextMeasure);
+    const auto& m0 = s.staves[0].measures[0].layers[0];
+    CHECK (s.contentLength (0, 0) == s.measureCapacity (0));
+    CHECK (m0.size() == 4 && m0[2].rest && m0[2].value == 4 && m0[3].rest && m0[3].value == 6); // eighth rest, half rest
+    // an empty measure you only pass through stays empty
+    ed.perform (Command::NextMeasure);
+    CHECK (s.staves[0].measures[1].layers[0].empty());
+    // closing the frame counts as leaving
+    ed.setCursor ({ 0, 2, 0, 30 });
+    ed.perform (Command::EnterValue, 6);
+    ed.setFrameActive (false);
+    CHECK (s.contentLength (0, 2) == s.measureCapacity (2));
+    // undo takes the rests back with the note
+    ed.perform (Command::Undo);
+    CHECK (s.staves[0].measures[2].layers[0].empty());
+}
+
+static void testOverflowChoices()
+{
+    using O = Editor::Overflow;
+    auto setup = [] (Score& s, Editor& ed, bool& asked) {
+        ed.onOverflow = [&asked] { asked = true; };
+        ed.setCursor ({ 0, 0, 0, 30 });
+        for (int i = 0; i < 3; ++i) ed.perform (Command::EnterValue, 5);
+        ed.setCursor ({ 0, 1, 0, 32 });
+        ed.perform (Command::EnterValue, 6); // a half note in measure 2
+        ed.setCursor ({ 0, 0, 3, 34 });
+        ed.perform (Command::EnterValue, 6); // a half note on beat 4: one beat too many
+        (void) s;
+    };
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        setup (s, ed, asked);
+        CHECK (asked && ed.overflowPending());
+        CHECK (! ed.perform (Command::EnterValue, 5)); // waits for the answer
+        CHECK (ed.fittingMeter() && ed.fittingMeter()->num == 5 && ed.fittingMeter()->den == 4);
+        asked = false;
+        ed.resolveOverflow (O::Tie);
+        CHECK (! ed.overflowPending() && ! asked);
+        CHECK (s.contentLength (0, 0) == s.measureCapacity (0));
+        const auto& m1 = s.staves[0].measures[1].layers[0];
+        CHECK (m1[0].value == 5 && m1[0].notes[0].pitch.dia == 34); // the tied quarter starts the next measure
+        CHECK (m1[1].notes[0].pitch.dia == 32);                    // and the half note moved along inside it
+        CHECK (s.contentLength (0, 1) == 3 * PPQ);
+        CHECK (s.staves[0].measures[2].layers[0].empty());          // nothing further on moved
+        CHECK (ed.cursor().measure == 1);
+    }
+    {
+        // the next measure is full already: it overflows in turn, and we are asked about that one
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        ed.onOverflow = [&asked] { asked = true; };
+        ed.setCursor ({ 0, 1, 0, 32 });
+        for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        for (int i = 0; i < 3; ++i) ed.perform (Command::EnterValue, 5);
+        ed.perform (Command::EnterValue, 6);
+        CHECK (asked && ed.overflowMeasure() == 0);
+        asked = false;
+        ed.resolveOverflow (O::Tie);
+        CHECK (asked && ed.overflowMeasure() == 1);
+        ed.resolveOverflow (O::Leave);
+        CHECK (! ed.overflowPending());
+        CHECK (s.contentLength (0, 1) == 5 * PPQ);
+    }
+    {
+        // a meter of your own: too small asks again, a big enough one settles it
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        setup (s, ed, asked);
+        asked = false;
+        ed.resolveOverflowWithMeter ({ 3, 4 });
+        CHECK (asked && ed.overflowMeasure() == 0);
+        ed.resolveOverflowWithMeter ({ 6, 4 });
+        CHECK (! ed.overflowPending());
+        CHECK (s.timeSigAt (0) == (TimeSig { 6, 4 }));
+        CHECK (s.timeSigAt (1) == (TimeSig { 4, 4 }));
+    }
+    {
+        // writing on past the end of a full last measure starts a new measure
+        Score s = Score::makeEmpty (1);
+        Editor ed (s);
+        bool asked = false;
+        ed.onOverflow = [&asked] { asked = true; };
+        ed.setCursor ({ 0, 0, 0, 30 });
+        for (int i = 0; i < 6; ++i) ed.perform (Command::EnterValue, 5);
+        CHECK (! asked);
+        CHECK (s.numMeasures() == 2);
+        CHECK (s.staves[0].measures[1].layers[0].size() == 2);
+        for (int i = 0; i < 4; ++i) ed.perform (Command::NextEntry);
+        CHECK (s.numMeasures() >= 3); // Right past the end adds measures too
+    }
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        setup (s, ed, asked);
+        ed.resolveOverflow (O::Push);
+        CHECK (s.staves[0].measures[1].layers[0][0].notes[0].pitch.dia == 34);
+        CHECK (s.staves[0].measures[1].layers[0][1].notes[0].pitch.dia == 32); // pushed along
+    }
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        setup (s, ed, asked);
+        ed.resolveOverflow (O::Meter);
+        CHECK (s.timeSigAt (0) == (TimeSig { 5, 4 }));
+        CHECK (s.timeSigAt (1) == (TimeSig { 4, 4 }));
+        CHECK (s.staves[0].measures[0].layers[0].size() == 4);
+    }
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        setup (s, ed, asked);
+        ed.resolveOverflow (O::Ask); // cancel
+        CHECK (s.staves[0].measures[0].layers[0].size() == 3);
+        CHECK (! ed.overflowPending());
+    }
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        bool asked = false;
+        ed.overflowPolicy = O::Leave;
+        setup (s, ed, asked);
+        CHECK (! asked);
+        CHECK (s.contentLength (0, 0) > s.measureCapacity (0));
+    }
+}
+
+static void testOctaveLines()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::EnterValue, 5); // E4: on the staff
+    ed.setCursor ({ 0, 0, 1, 50 });       // G7: far above
+    ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 0, 0, 2, 49 });
+    ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 0, 0, 3, 31 });
+    ed.perform (Command::EnterValue, 5);
+    auto spans = octaveSpans (s, 0, 0);
+    CHECK (spans.size() == 1 && spans[0].shift == 1 && ! spans[0].manual);
+    CHECK (spans[0].i0 == 1 && spans[0].i1 == 2);
+    CHECK (octaveShifts (s, 0, 0)[0][1] == 1 && octaveShifts (s, 0, 0)[0][0] == 0);
+    // the notes still sound where they are
+    CHECK (s.staves[0].measures[0].layers[0][1].notes[0].pitch.dia == 50);
+
+    // delete it: concert pitch, and it doesn't come back
+    CHECK (ed.removeOctaveLine (0, 0, spans[0]));
+    CHECK (octaveSpans (s, 0, 0).empty());
+    CHECK (s.staves[0].measures[0].layers[0][1].noAutoOctave);
+
+    // put one by hand over all four, then reshape it to the last two
+    ed.perform (Command::SelectAll);
+    CHECK (ed.perform (Command::OctaveLine, 1));
+    spans = octaveSpans (s, 0, 0);
+    CHECK (spans.size() == 1 && spans[0].manual && spans[0].i0 == 0 && spans[0].i1 == 3);
+    CHECK (ed.reshapeOctaveLine (0, 0, spans[0], 0, 2, 0, 3));
+    spans = octaveSpans (s, 0, 0);
+    CHECK (spans.size() == 1 && spans[0].manual && spans[0].i0 == 2 && spans[0].i1 == 3);
+
+    // kept in the saved clip
+    Score back;
+    CHECK (scoreFromText (scoreToText (s), back));
+    const auto again = octaveSpans (back, 0, 0);
+    CHECK (again.size() == 1 && again[0].manual && again[0].i0 == 2 && again[0].i1 == 3);
+    CHECK (back.staves[0].measures[0].layers[0][1].noAutoOctave);
+}
+
+static void testDynamicsSetStartingVelocity()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+    auto& es = s.staves[0].measures[0].layers[0];
+    es[2].velocity = 101; // hand-set in the lane
+    ed.setCursor ({ 0, 0, 1, 30 });
+    ed.perform (Command::SetDynamic, 4); // p from the second note
+    CHECK (es[2].velocity == 0);         // follows the new dynamic again
+    auto v = computeVelocities (s);
+    CHECK (v[0][0][0][2] == s.playback.dynamicVelocity[3]);
+    es[3].velocity = 33; // and can still be changed afterwards
+    v = computeVelocities (s);
+    CHECK (v[0][0][0][3] == 33);
+    CHECK (v[0][0][0][0] == s.playback.velocity); // before the mark: unchanged
+
+    // dynamics belong to notes: not on a rest, and they move on when their note becomes a rest
+    ed.setCursor ({ 0, 0, 1, 30 });
+    ed.perform (Command::ClearToRest);
+    CHECK (! es[1].dynamic && es[2].dynamic && *es[2].dynamic == Dynamic::p);
+    ed.setCursor ({ 0, 0, 1, 30 });
+    CHECK (! ed.perform (Command::SetDynamic, 8));
+    CHECK (! es[1].dynamic);
+}
+
+
+static void testMidiImport()
+{
+    // a played melody: slightly early and late notes snap to 16ths, bar lines get ties
+    std::vector<ImportNote> in {
+        { 0, 950, 60, 90 },              // C4 quarter
+        { PPQ + 10, PPQ / 2 - 20, 62, 70 }, // D4 eighth, a little late
+        { PPQ * 3 / 2 - 15, PPQ / 2, 64, 70 },
+        { PPQ * 3, PPQ * 2, 67, 100 },   // G4 over the bar line: tied
+    };
+    Score s = scoreFromMidiNotes (in);
+    CHECK (s.staves.size() == 1);
+    CHECK (s.numMeasures() == 2);
+    const auto& m0 = s.staves[0].measures[0].layers[0];
+    CHECK (m0.size() == 5); // C, D, E, rest, G (tied)
+    CHECK (m0[0].value == 5 && m0[0].notes[0].pitch.midi() == 60 && m0[0].velocity == 90);
+    CHECK (m0[1].value == 4 && m0[1].notes[0].pitch.midi() == 62);
+    CHECK (m0[3].rest && m0[3].value == 5);
+    CHECK (m0[4].notes[0].pitch.midi() == 67 && m0[4].notes[0].tieToNext);
+    const auto& m1 = s.staves[0].measures[1].layers[0];
+    CHECK (! m1.empty() && m1[0].value == 5 && ! m1[0].notes[0].tieToNext);
+    CHECK (s.contentLength (0, 0, 0) == s.measureCapacity (0));
+    CHECK (s.contentLength (0, 1, 0) == s.measureCapacity (1));
+
+    // and it plays back as it was played (quantized)
+    const auto seq = buildSequence (s);
+    int gNotes = 0;
+    for (const auto& e : seq.events) if (e.note == 67) ++gNotes;
+    CHECK (gNotes == 1); // the tie joins the two halves
+
+    // chords, a second voice, a grand staff, a meter from the file
+    std::vector<ImportNote> piano {
+        { 0, PPQ * 3, 48, 60 }, { 0, PPQ * 3, 55, 60 },              // left hand: dotted half
+        { 0, PPQ, 72, 80 }, { 0, PPQ, 76, 80 },                       // right hand chord
+        { PPQ, PPQ, 74, 80 }, { PPQ * 2, PPQ, 72, 80 },
+        { PPQ * 3 / 2, PPQ / 2, 60, 50 },                             // a short note under the held bass
+    };
+    ImportOptions o;
+    o.meters = { { 0, { 3, 4 } } };
+    Score p = scoreFromMidiNotes (piano, o);
+    CHECK (p.isGrandStaff());
+    CHECK (p.timeSig == (TimeSig { 3, 4 }));
+    CHECK (p.numMeasures() == 1);
+    const auto& rh = p.staves[0].measures[0].layers[0];
+    CHECK (rh.size() == 3 && rh[0].notes.size() == 2);
+    const auto& lh0 = p.staves[1].measures[0].layers[0];
+    CHECK (lh0.size() == 1 && lh0[0].value == 6 && lh0[0].dots == 1 && lh0[0].notes.size() == 2);
+    // middle C goes to the upper staff (split at middle C), so the right hand gets a second layer
+    CHECK (! p.staves[0].measures[0].layers[1].empty());
+
+    // detached playing reads as full values; a real gap stays a rest
+    Score d = scoreFromMidiNotes ({ { 0, PPQ * 6 / 10, 60, 80 }, { PPQ, PPQ * 7 / 10, 62, 80 }, { PPQ * 2, PPQ / 4, 64, 80 } });
+    const auto& de = d.staves[0].measures[0].layers[0];
+    CHECK (de.size() >= 3 && de[0].value == 5 && de[1].value == 5 && de[2].value == 3 && de[3].rest);
+
+    // a held bass let go early, with other notes moving above it
+    Score hb = scoreFromMidiNotes ({ { 0, PPQ * 24 / 10, 48, 70 }, { PPQ, PPQ, 64, 60 }, { PPQ * 2, PPQ, 64, 60 }, { PPQ * 3, PPQ, 48, 70 } },
+                                   [] { ImportOptions o; o.meters = { { 0, { 3, 4 } } }; return o; }());
+    CHECK (hb.staves[0].measures[0].layers[0].size() >= 1);
+    {
+        bool dottedHalf = false;
+        for (int l = 0; l < kLayers; ++l)
+            for (const auto& e : hb.staves[0].measures[0].layers[(size_t) l])
+                if (! e.rest && e.notes[0].pitch.midi() == 48 && e.value == 6 && e.dots == 1 && ! e.notes[0].tieToNext) dottedHalf = true;
+        CHECK (dottedHalf);
+    }
+
+    // very high notes: octave lines come by themselves
+    std::vector<ImportNote> high;
+    for (int i = 0; i < 4; ++i) high.push_back ({ i * PPQ, PPQ, 96 + i, 80 });
+    Score h = scoreFromMidiNotes (high);
+    CHECK (! octaveSpans (h, 0, 0).empty() && octaveSpans (h, 0, 0)[0].shift >= 1);
+
+    // octave lines go into MusicXML; the notes keep their sounding pitch
+    {
+        const auto xml = toMusicXml (h, "t", "x");
+        CHECK (xml.find ("<octave-shift type=\"down\" size=\"") != std::string::npos);
+        CHECK (xml.find ("<octave-shift type=\"stop\"") != std::string::npos);
+        CHECK (xml.find ("<octave>7</octave>") != std::string::npos); // C7 stays C7
+    }
+
+    // triplet eighths, played a little loosely, become a 3:2 group; the next beat stays straight
+    {
+        const Tick third = PPQ / 3;
+        Score tr = scoreFromMidiNotes ({ { 0, third, 60, 80 }, { third + 12, third, 62, 80 }, { 2 * third - 9, third, 64, 80 },
+                                         { PPQ, PPQ / 2, 65, 80 }, { PPQ * 3 / 2, PPQ / 2, 67, 80 }, { PPQ * 2, PPQ * 2, 69, 80 } });
+        const auto& te = tr.staves[0].measures[0].layers[0];
+        CHECK (te.size() == 6);
+        CHECK (te[0].tuplet.active() && te[0].tupletStart && te[0].value == 4 && te[0].duration() == third);
+        CHECK (te[1].tuplet.active() && ! te[1].tupletStart && te[2].tuplet.active());
+        CHECK (! te[3].tuplet.active() && te[3].value == 4);
+        CHECK (tr.contentLength (0, 0, 0) == tr.measureCapacity (0));
+    }
+    // swing: long-short eighths read as triplet quarter + triplet eighth
+    {
+        std::vector<ImportNote> sw;
+        for (int b = 0; b < 4; ++b)
+        {
+            sw.push_back ({ b * PPQ, PPQ * 2 / 3 - 30, 72, 80 });
+            sw.push_back ({ b * PPQ + PPQ * 2 / 3 + 10, PPQ / 3 - 40, 74, 80 });
+        }
+        Score sc = scoreFromMidiNotes (sw);
+        const auto& se = sc.staves[0].measures[0].layers[0];
+        CHECK (se.size() == 8);
+        CHECK (se[0].tuplet.active() && se[0].tupletStart && se[0].value == 5 && se[1].value == 4 && ! se[1].tupletStart);
+        CHECK (sc.contentLength (0, 0, 0) == sc.measureCapacity (0));
+    }
+    // straight 16ths stay straight
+    {
+        std::vector<ImportNote> st16;
+        for (int i = 0; i < 8; ++i) st16.push_back ({ i * PPQ / 4 + (i % 2 ? 15 : -10), PPQ / 4, 60 + i, 80 });
+        Score s16 = scoreFromMidiNotes (st16);
+        for (const auto& e : s16.staves[0].measures[0].layers[0]) CHECK (! e.tuplet.active());
+    }
+
+    // 6/8 groups in dotted quarters
+    ImportOptions six;
+    six.meters = { { 0, { 6, 8 } } };
+    Score c = scoreFromMidiNotes ({ { 0, PPQ * 3 / 2, 67, 80 }, { PPQ * 3 / 2, PPQ / 2, 69, 80 }, { PPQ * 2, PPQ, 71, 80 } }, six);
+    const auto& ce = c.staves[0].measures[0].layers[0];
+    CHECK (ce.size() == 3 && ce[0].value == 5 && ce[0].dots == 1 && ce[2].value == 5 && ce[2].dots == 0);
+}
+
+
+static void testDeleteMusic()
+{
+    using D = Editor::DeleteMode;
+    // two measures of quarters: C D E F | G A B C
+    auto setup = [] (Score& s, Editor& ed) {
+        s = Score::makeEmpty (3);
+        ed.setCursor ({ 0, 0, 0, 28 });
+        for (int d : { 28, 29, 30, 31, 32, 33, 34, 35 })
+        {
+            auto c = ed.cursor();
+            c.dia = d;
+            ed.setCursor (c);
+            ed.perform (Command::EnterValue, 5);
+        }
+    };
+    auto dia = [] (const Score& s, int m, int i) { const auto& e = s.staves[0].measures[(size_t) m].layers[0][(size_t) i]; return e.rest ? -1 : e.notes[0].pitch.dia; };
+    {
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.deleteMusic (D::Rests));
+        CHECK (s.staves[0].measures[0].layers[0].size() == 4 && dia (s, 0, 1) == -1 && dia (s, 0, 2) == 30);
+    }
+    {
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.deleteMusic (D::CloseMeasure));
+        // C E F and a quarter rest at the end; the next measure is untouched
+        CHECK (dia (s, 0, 0) == 28 && dia (s, 0, 1) == 30 && dia (s, 0, 2) == 31 && dia (s, 0, 3) == -1);
+        CHECK (s.contentLength (0, 0) == 4 * PPQ && dia (s, 1, 0) == 32);
+    }
+    {
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        CHECK (ed.deleteMusic (D::CloseClip));
+        // D E F G | A B C and a quarter rest; the measure after stays empty
+        CHECK (dia (s, 0, 0) == 29 && dia (s, 0, 3) == 32 && dia (s, 1, 0) == 33 && dia (s, 1, 2) == 35 && dia (s, 1, 3) == -1);
+        CHECK (s.staves[0].measures[2].layers[0].empty());
+        ed.perform (Command::Undo);
+        CHECK (dia (s, 0, 0) == 28);
+    }
+    {
+        // an eighth taken out of a whole clip: the music after moves half a beat, tied over the barline
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setSelection ({ true, 0, 0, PPQ, 2 * PPQ });
+        CHECK (ed.deleteMusic (D::CloseClip));
+        CHECK (dia (s, 0, 1) == 30 && dia (s, 0, 3) == 32 && dia (s, 1, 0) == 33);
+        CHECK (s.contentLength (0, 0) == 4 * PPQ && s.contentLength (0, 1) == 4 * PPQ);
+        CHECK (! ed.selection().active);
+    }
+    {
+        // the box: Ask calls back; the key commands don't ask
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        bool asked = false;
+        ed.onDeleteAsk = [&] { asked = true; };
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.perform (Command::DeleteMusic) && asked && dia (s, 0, 1) == 29);
+        ed.deletePolicy = D::CloseMeasure;
+        asked = false;
+        CHECK (ed.perform (Command::DeleteMusic) && ! asked && dia (s, 0, 1) == 30);
+    }
+    {
+        // a tie into deleted music goes; a slur starting in it moves to the next note
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        auto& m0 = s.staves[0].measures[0].layers[0];
+        m0[0].notes[0].tieToNext = true;
+        m0[1].slurStart = true;
+        m0[3].slurEnd = true;
+        ed.setCursor ({ 0, 0, 1, 30 });
+        CHECK (ed.deleteMusic (D::CloseMeasure));
+        CHECK (! m0[0].notes[0].tieToNext && m0[1].slurStart && m0[2].slurEnd);
+    }
+    {
+        // transposing and doubling the selection
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.setSelection ({ true, 0, 0, 0, 2 * PPQ });
+        CHECK (ed.perform (Command::Transpose, 1) && dia (s, 0, 0) == 29 && dia (s, 0, 1) == 30 && dia (s, 0, 2) == 30);
+        CHECK (ed.perform (Command::Transpose, 3) && s.staves[0].measures[0].layers[0][0].notes[0].pitch.midi() == 63);
+        CHECK (ed.perform (Command::Transpose, 6) && s.staves[0].measures[0].layers[0][0].notes[0].pitch.midi() == 51);
+        CHECK (ed.perform (Command::DoubleDurations));
+        // two halves, then the rest moved along: E F | G A B C | 
+        CHECK (s.staves[0].measures[0].layers[0][0].value == 6 && s.staves[0].measures[0].layers[0].size() == 2);
+        CHECK (dia (s, 1, 0) == 30 && dia (s, 2, 0) == 34);
+        CHECK (ed.selection().end == 4 * PPQ);
+        CHECK (ed.perform (Command::HalveDurations) && s.staves[0].measures[0].layers[0].size() == 4 && dia (s, 1, 0) == 32);
+        // articulations go on every selected note
+        CHECK (ed.perform (Command::Staccato));
+        CHECK (s.staves[0].measures[0].layers[0][0].staccato && s.staves[0].measures[0].layers[0][1].staccato
+               && ! s.staves[0].measures[0].layers[0][2].staccato);
+    }
+    {
+        // clefs, signatures and ties picked and deleted
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        s.staves[0].measures[1].clefChange = Clef::Bass;
+        s.measures[1].timeSig = TimeSig { 3, 4 };
+        s.measures[1].keyFifths = 2;
+        s.staves[0].measures[0].layers[0][2].clefBefore = Clef::Alto;
+        s.staves[0].measures[0].layers[0][0].notes[0].tieToNext = true;
+        CHECK (ed.removeMark (6, 0, 0, 1, -1, 1, -1) && ! s.staves[0].measures[1].clefChange);
+        CHECK (ed.removeMark (6, 0, 0, 0, 2, 0, 2) && ! s.staves[0].measures[0].layers[0][2].clefBefore);
+        CHECK (ed.removeMark (7, 0, 0, 1, -1, 1, -1) && ! s.measures[1].timeSig);
+        CHECK (ed.removeMark (8, 0, 0, 1, -1, 1, -1) && ! s.measures[1].keyFifths);
+        CHECK (ed.removeMark (9, 0, 0, 0, 0, 0, 0) && ! s.staves[0].measures[0].layers[0][0].notes[0].tieToNext);
+        CHECK (! ed.removeMark (7, 0, 0, 0, -1, 0, -1)); // the opening meter stays
+    }
+}
+
+static void testCommandTraits()
+{
+    // every command belongs to one group, and the table matches what the editor does
+    for (int c = 1; c < (int) Command::Count; ++c)
+    {
+        const auto cmd = (Command) c;
+        const auto& tr = traitsOf (cmd);
+        if (! tr.byWindow) continue;
+        Score s = Score::makeEmpty (2);
+        Editor ed (s);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        const auto before = scoreToText (s);
+        CHECK (! ed.perform (cmd, 1));      // menus and dialogs are the window's
+        CHECK (scoreToText (s) == before);
+    }
+    // with the frame closed: typing waits, staff commands still work
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.setFrameActive (false);
+    CHECK (! ed.perform (Command::EnterValue, 5));
+    CHECK (ed.perform (Command::SetMeter, 304) && s.timeSig == (TimeSig { 3, 4 }));
+    CHECK (traitsOf (Command::SetClef).changesLayout && ! traitsOf (Command::EnterValue).changesLayout);
+    CHECK (traitsOf (Command::Staccato).when == Availability::FrameOrSelection && traitsOf (Command::Staccato).keepsSelection);
+}
+
+static void testKeys()
+{
+    // signatures for roots and scales (Bitwig 6's list)
+    CHECK (kScaleCount == 23);
+    CHECK (keyFifthsFor (0, 0) == 0);    // C major
+    CHECK (keyFifthsFor (9, 1) == 0);    // A minor
+    CHECK (keyFifthsFor (2, 2) == 0);    // D Dorian
+    CHECK (keyFifthsFor (4, 3) == 0);    // E Phrygian
+    CHECK (keyFifthsFor (5, 4) == 0);    // F Lydian
+    CHECK (keyFifthsFor (7, 5) == 0);    // G Mixolydian
+    CHECK (keyFifthsFor (11, 6) == 0);   // B Locrian
+    CHECK (keyFifthsFor (2, 0) == 2);    // D major
+    CHECK (keyFifthsFor (0, 1) == -3);   // C minor
+    CHECK (keyFifthsFor (0, 8) == -3);   // C harmonic minor: minor signature
+    CHECK (keyFifthsFor (6, 0) == 6);    // F# major keeps its sharps
+    CHECK (keyFifthsFor (3, 1) == -6);   // E flat minor
+    CHECK (keyFifthsFor (1, 0) == -5);   // D flat major, not C# (7 sharps)
+    CHECK (keyDisplayName (0, keyCode (2, 2)) == "D Dorian");
+    CHECK (keyDisplayName (-3, keyCode (3, 0)) == "E\xe2\x99\xad major");
+    CHECK (keyDisplayName (2, -1) == "D major");
+    // set from the toolbar, saved and loaded with the clip
+    Score s = Score::makeEmpty (4);
+    Editor ed (s);
+    ed.setCursor ({ 0, 2, 0, 30 });
+    CHECK (ed.targetMeasure() == 2);
+    CHECK (ed.setKeyAt (2, keyFifthsFor (2, 2), keyCode (2, 2)));
+    CHECK (s.keyAt (2) == 0 && s.keyNameAt (3) == keyCode (2, 2) && s.keyNameAt (1) == -1);
+    CHECK (ed.perform (Command::SetKey, 8 + 3) && s.keyAt (2) == 3 && s.keyNameAt (2) == keyCode (9, 0));
+    CHECK (ed.perform (Command::SetMeter, 608) && s.timeSigAt (2) == (TimeSig { 6, 8 }) && s.timeSigAt (1) == (TimeSig { 4, 4 }));
+    ed.setKeyAt (0, -1, keyCode (2, 1)); // D minor from the start
+    Project p;
+    p.clips.clear();
+    Clip c;
+    c.score = s;
+    p.clips.push_back (c);
+    Project back;
+    std::string err;
+    CHECK (Project::fromText (p.toText(), back, &err));
+    const auto& bs = back.clips[0].score;
+    CHECK (bs.keyFifths == -1 && bs.keyName == keyCode (2, 1) && bs.measures[2].keyName == keyCode (9, 0) && *bs.measures[2].keyFifths == 3);
+    // deleting the key change forgets its name too
+    CHECK (ed.removeMark (8, 0, 0, 2, -1, 2, -1) && s.keyNameAt (3) == keyCode (2, 1));
+    // deleting the opening key too: back to C major
+    CHECK (ed.removeMark (8, 0, 0, 0, -1, 0, -1) && s.keyAt (3) == 0 && s.keyNameAt (3) == -1);
+    CHECK (! ed.removeMark (8, 0, 0, 0, -1, 0, -1)); // nothing left to delete
+}
+
+int main()
+{
+    testPitch();
+    testKeyMap();
+    testEntryAndFill();
+    testAccidentals();
+    testChordsRestsTies();
+    testRepeats();
+    testArticulations();
+    testScheduler();
+    testSerialization();
+    testBeams();
+    testClassicMacKeys();
+    testLayers();
+    testCopyPaste();
+    testDynamics();
+    testLayerSerializationAndXml();
+    testGrandStaffSplitAndMove();
+    testChordAndDeleteKeys();
+    testOverflowChoices();
+    testDynamicsSetStartingVelocity();
+    testOctaveLines();
+    testFillOnLeave();
+    testMidiImport();
+    testDeleteMusic();
+    testKeys();
+    testCommandTraits();
+    if (failures == 0) std::printf ("all core tests passed\n");
+    return failures == 0 ? 0 : 1;
+}

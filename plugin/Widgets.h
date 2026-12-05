@@ -1,0 +1,78 @@
+// Buttons with drawn icons or music glyphs, in the house look.
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+enum class Icon
+{
+    None,
+    Play, Stop, Rewind, Undo, Redo, Plus, Minus, Duplicate, Trash, Loop, Sliders, Keyboard,
+    Export, Drag, Sun, Moon, Speaker, Pencil, Arrow, Insert, StaffUp, StaffDown, Rename,
+    Copy, Cut, Paste, Erase, Bars, Menu, Staff
+};
+
+// The icon drawn into a box (strokes and fills in the current colour).
+void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float> box, float stroke = 1.5f);
+
+class IconButton : public juce::Button
+{
+public:
+    explicit IconButton (Icon icon = Icon::None, const juce::String& text = {});
+
+    void setIcon (Icon i) { icon = i; repaint(); }
+    // A music glyph (Bravura) instead of a drawn icon; size is the em in px.
+    void setGlyph (const juce::String& glyphs, float size, float yOffset = 0.0f);
+    void setText (const juce::String& t) { setButtonText (t); repaint(); }
+    // Draws this swatch dot on the right (used by the colour button).
+    void setSwatch (juce::Colour c) { swatch = c; repaint(); }
+    // Text in the glyph font only (e.g. dynamics), no icon.
+    bool toggleLook = false; // muted when off, accent when on, even if it doesn't toggle itself
+
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+    int idealWidth() const;
+
+private:
+    Icon icon;
+    juce::String glyph;
+    float glyphSize = 0, glyphY = 0;
+    juce::Colour swatch = juce::Colours::transparentBlack;
+};
+
+
+// A circular strip of the 19 numbered colours (as in AUv3:2): drag or scroll sideways, it never ends;
+// each swatch shows only its number; the current one has a thick outline; taken ones are crossed out.
+class ColourStrip : public juce::Component
+{
+public:
+    int current = 0;                               // 0 = none chosen
+    std::function<juce::String (int)> takenBy;     // non-empty: that colour belongs to another track
+    std::function<void (int)> onPick;
+    void centreOn (int n) { offset = (float) (n > 0 ? n - 1 : 0); repaint(); }
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    static constexpr float swatch = 48.0f, gap = 8.0f;
+
+private:
+    float offset = 0;      // the swatch (0-based, unwrapped) at the centre
+    float dragFrom = 0;
+    bool dragged = false;
+    int numberAt (float x) const;
+};
+
+// The Colour button's panel: this track's colour, and the selection colour (or the track's).
+class ColourPanel : public juce::Component
+{
+public:
+    ColourPanel();
+    ColourStrip track, selection;
+    juce::ToggleButton sameAsTrack { "Opposite of the track (automatic)" };
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    static int preferredWidth() { return 7 * 56 + 24; } // wide enough for the toggle too
+    static int preferredHeight() { return 168; }
+};

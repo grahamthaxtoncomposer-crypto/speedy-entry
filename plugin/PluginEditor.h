@@ -1,0 +1,180 @@
+#pragma once
+
+#include <array>
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include "ClipView.h"
+#include "HouseLook.h"
+#include "PluginProcessor.h"
+#include "StaffView.h"
+#include "Widgets.h"
+
+#include <map>
+#include <memory>
+
+class StaffPaperEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
+{
+public:
+    explicit StaffPaperEditor (StaffPaperProcessor&);
+    ~StaffPaperEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void paintOverChildren (juce::Graphics&) override;
+
+    // MIDI files dropped on the window become new clips
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int, int) override;
+
+private:
+    StaffPaperProcessor& proc;
+    std::unique_ptr<staffpaper::Editor> editor;
+    int editorClip = -1;
+    uint64_t editorUid = 0; // 0: the editor is on one of our clips, else on that track's clip
+
+    HouseLook look;
+    juce::TooltipWindow tooltips { this, 600 };
+    StaffView staff;
+    ClipView clips;
+
+    // header: the clip's name and clip actions; window buttons on the right
+    struct ClipTitle : public juce::Component
+    {
+        juce::String number, name;
+        juce::Colour colour, ink, muted;
+        std::function<void()> onClick;
+        void paint (juce::Graphics&) override;
+        void mouseUp (const juce::MouseEvent&) override { if (onClick) onClick(); }
+    } title;
+    IconButton newClip { Icon::Plus, "New" }, dupClip { Icon::Duplicate }, delClip { Icon::Trash }, loopClip { Icon::Loop };
+    IconButton undoButton { Icon::Undo }, redoButton { Icon::Redo };
+    IconButton hearButton { Icon::Speaker, "Hear" };
+    IconButton exportButton { Icon::Export, "MusicXML" }, dragButton { Icon::Drag, "MIDI" };
+    IconButton commandsButton { Icon::Keyboard }, settingsButton { Icon::Sliders };
+    IconButton zoomOut { Icon::Minus }, zoomIn { Icon::Plus }, themeButton { Icon::Sun }, colourButton { Icon::None, "Colour" };
+
+    // launcher row (right side): sync and transport
+    IconButton tempoSync { Icon::None, "Tempo: Bitwig" }, meterSync { Icon::None, "Meter: Bitwig" };
+    IconButton playButton { Icon::Play }, stopButton { Icon::Stop }, rewindButton { Icon::Rewind };
+    juce::Slider tempoSlider;
+
+    // main toolbar
+    IconButton entryTool { Icon::Pencil, "Entry" }, selectTool { Icon::Arrow, "Select" }, staffTool { Icon::Staff, "Staff" };
+    IconButton insertButton { Icon::Insert, "Insert" };
+    IconButton layerButtons[staffpaper::kLayers];
+    juce::Label layerCaption;
+    IconButton clefButton, grandStaffButton { Icon::None, "Grand staff" };
+    IconButton keySync { Icon::None, "Key: own" };
+    IconButton scoreButton { Icon::Bars, "Tracks" };
+    IconButton staffUpButton { Icon::StaffUp }, staffDownButton { Icon::StaffDown };
+    juce::ComboBox gridBox;
+    juce::ComboBox tonicBox, scaleBox; // the key from a measure: tonic and scale (major, minor, church modes)
+    int keyMeasure() const;            // the picked key change, else the measure at the insertion bar or selection
+    void applyKeyFromBoxes();
+
+    // palettes: a row of tabs, and the open palette's buttons beside them
+    struct PaletteItem
+    {
+        staffpaper::Command cmd;
+        int arg;
+        juce::String text, glyph;
+        float glyphSize, glyphY;
+        Icon icon;
+        juce::String tip;
+    };
+    struct Palette
+    {
+        juce::String name;
+        std::vector<PaletteItem> items;
+        int tools; // which tools show it: 1 Entry, 2 Select, 4 Staff
+    };
+    bool paletteForTool (int index) const;
+    int firstPaletteFor (int tool) const;
+    std::array<int, 3> lastPalette { -1, -1, -1 }; // the palette last open with each tool
+    std::vector<Palette> palettes;
+    std::vector<std::unique_ptr<IconButton>> paletteTabs, paletteButtons;
+    int openPalette = 0;
+    std::vector<int> separators; // x positions of the group lines in the toolbars
+
+    // status bar
+    juce::String lastKey, lastCommand;
+    juce::String notice; // a one-off message (e.g. after a drop), cleared by the next key
+    bool dropHover = false;
+    int importMidiFile (const juce::File&); // clips added
+
+    // overlays
+    std::unique_ptr<juce::Component> overlay;
+
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    // ---- the full score: other tracks' staves, and editing another track's clip here
+    struct PeerProject
+    {
+        uint32_t gen = 0;
+        staffpaper::Project project;
+        bool ok = false;
+    };
+    std::map<uint64_t, PeerProject> peerProjects;
+    std::vector<ClipBus::Peer> peerList;
+    struct Remote
+    {
+        bool active = false;
+        uint64_t uid = 0;     // the track whose clip we are editing
+        int clip = 0;
+        juce::String label, clipName;
+        staffpaper::Score score; // our copy; every edit is sent to its track
+        std::string sent;
+        bool pending = false;
+        int64_t lastSend = 0;
+        uint32_t seenGen = 0;
+    } remote;
+    juce::String othersSignature;
+    int timerTicks = 0;
+
+    staffpaper::Score& shownScore();
+    juce::String ownLabel() const;
+    static int shownClipOf (const staffpaper::Project&, const ClipBus::Status&);
+    void refreshPeers();
+    void refreshOthers (bool force = false);
+    void editTrack (uint64_t uid, int clip);
+    void editOwnTrack();
+    void sendRemote();
+    void showStaffMenu (uint64_t key, juce::Rectangle<int> area);
+    void showTracksMenu();
+    struct Row { uint64_t key; juce::String label; int64_t rank; };
+    std::vector<Row> scoreRows() const; // shown tracks, top to bottom
+    void moveStaff (uint64_t key, int dir);
+
+    void bindEditor();
+    void selectClip (int index);
+    void edited();
+    void applyTheme();
+    juce::Colour accentColour() const;
+    void refreshToolbar();
+    void showCommandsWindow();
+    void showSettings();
+    void showColourMenu();
+    void showClefMenu();
+    void showOverflowWindow();
+    void showDeleteWindow();
+    void showKeyMenu();
+    void setTool (int tool);         // 0 Entry, 1 Select, 2 Staff
+    void moveToNextTrack (bool up); // Shift+Up/Down past this track's own staves
+    void buildPalettes();
+    void showPalette (int index);
+    juce::String keysFor (staffpaper::Command, int arg) const;
+    juce::String tipFor (const juce::String& what, staffpaper::Command, int arg = 0) const;
+    void runCommand (staffpaper::Command, int arg = 0);
+    void exportMusicXml();
+    void startMidiDrag (int clipIndex);
+    juce::File writeMidiFile (int clipIndex);
+    void timerCallback() override;
+    double writtenTickFromPerformance (int clip, double tick) const;
+    static double writtenTick (const staffpaper::Score&, double tick);
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StaffPaperEditor)
+};
