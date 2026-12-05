@@ -90,10 +90,11 @@ private:
     {
         juce::String name;
         std::vector<PaletteItem> items;
-        int tools = 3; // which tools show it: 1 Entry, 2 Select, 4 Staff
+        int tools; // which tools show it: 1 Entry, 2 Select, 4 Staff
     };
     bool paletteForTool (int index) const;
-    std::array<int, 3> lastPalette { 0, -1, -1 }; // the palette last open with each tool
+    int firstPaletteFor (int tool) const;
+    std::array<int, 3> lastPalette { -1, -1, -1 }; // the palette last open with each tool
     std::vector<Palette> palettes;
     std::vector<std::unique_ptr<IconButton>> paletteTabs, paletteButtons;
     int openPalette = 0;
