@@ -8,7 +8,12 @@ enum class Icon
     None,
     Play, Stop, Rewind, Undo, Redo, Plus, Minus, Duplicate, Trash, Loop, Sliders, Keyboard,
     Export, Drag, Sun, Moon, Speaker, Pencil, Arrow, Insert, StaffUp, StaffDown, Rename,
-    Copy, Cut, Paste, Erase, Bars, Menu, Staff
+    Copy, Cut, Paste, Erase, Bars, Menu, Staff,
+    // notation pictures
+    Tie, SlurStart, SlurEnd, Beam, BeamBreak, BeamFlat, StemFlip, Hide, SelectBox, SelectAll, SelectMeasure,
+    Metronome, GrandStaff, Frame, Clip, Transpose, Move, Tuplet,
+    // small corner badges (drawn on top of a picture)
+    ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).
@@ -23,6 +28,11 @@ public:
     // A music glyph (Bravura) instead of a drawn icon; size is the em in px.
     void setGlyph (const juce::String& glyphs, float size, float yOffset = 0.0f);
     void setText (const juce::String& t) { setButtonText (t); repaint(); }
+    // A small second picture in the lower right corner (an arrow, a lock...), like a tool palette's badge.
+    void setBadge (Icon b) { badge = b; repaint(); }
+    // Draw five staff lines behind the glyph and put the glyph's origin on this line (0 = bottom ... 4 = top),
+    // the way clefs and time signatures sit on a staff. Two glyph lines ("4\n4") sit on lines 3 and 1.
+    void setStaffLine (int line) { staffLine = line; repaint(); }
     // Draws this swatch dot on the right (used by the colour button).
     void setSwatch (juce::Colour c) { swatch = c; repaint(); }
     // Text in the glyph font only (e.g. dynamics), no icon.
@@ -32,7 +42,8 @@ public:
     int idealWidth() const;
 
 private:
-    Icon icon;
+    Icon icon, badge = Icon::None;
+    int staffLine = -1;
     juce::String glyph;
     float glyphSize = 0, glyphY = 0;
     juce::Colour swatch = juce::Colours::transparentBlack;

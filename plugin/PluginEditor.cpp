@@ -649,6 +649,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         else clips.startRename (proc.project.selectedClip);
     };
     newClip.setTooltip ("New clip");
+    hearButton.toggleLook = true;
     dupClip.setTooltip ("Duplicate this clip");
     delClip.setTooltip ("Delete this clip");
     loopClip.setTooltip ("Loop this clip when it is launched (off: it plays once)");
@@ -674,9 +675,9 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearButton.setClickingTogglesState (true);
     hearButton.setTooltip ("Hear notes: play each note once, short, as you enter it");
     hearButton.onClick = [this] { proc.project.audition = hearButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
-    exportButton.setTooltip ("Export this clip as MusicXML (.musicxml or compressed .mxl) for Dorico, Sibelius, MuseScore and other notation apps");
+    exportButton.setTooltip ("MusicXML: export this clip (.musicxml or compressed .mxl) for Dorico, Sibelius, MuseScore and other notation apps");
     exportButton.onClick = [this] { exportMusicXml(); };
-    dragButton.setTooltip ("Drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
+    dragButton.setTooltip ("MIDI: drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
     dragButton.onStateChange = [this] {
         if (dragButton.isDown() && juce::Desktop::getInstance().getMainMouseSource().isDragging())
             startMidiDrag (proc.project.selectedClip);
@@ -717,8 +718,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     tempoSlider.onValueChange = [this] { proc.ownTempo.store (tempoSlider.getValue()); };
     tempoSync.setClickingTogglesState (true);
     meterSync.setClickingTogglesState (true);
-    tempoSync.setTooltip ("On: Bitwig's transport and tempo drive the playback. Off: use the play buttons and your own BPM.");
-    meterSync.setTooltip ("On: clips take Bitwig's time signature. Off: each clip keeps its own.");
+    meterSync.setGlyph (juce::String::charToString (Glyph::timeSig0 + 4) + "\n" + juce::String::charToString (Glyph::timeSig0 + 4), 0, 0);
+    meterSync.setStaffLine (0);
     tempoSync.onClick = [this] {
         proc.project.followHostTempo = tempoSync.getToggleState();
         if (proc.project.followHostTempo) proc.ownStop();
@@ -738,13 +739,13 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     entryTool.setConnectedEdges (juce::Button::ConnectedOnRight);
     selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     staffTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    staffTool.setTooltip ("Staff: clefs, key and time signatures, grand staff, at the measure you click");
+    staffTool.setTooltip ("Staff tool: clefs, key and time signatures, grand staff, at the measure you click");
     staffTool.onClick = [this] { setTool (2); };
     keySync.setEnabled (false);
     keySync.setTooltip ("Key sync: when on, the key comes from Bitwig (any of its scales) and the Tonic and Scale menus are locked. "
                         "Bitwig doesn't pass its key to plug-ins yet, so for now you choose the key here.");
-    entryTool.setTooltip ("Entry: click a measure and type (Esc leaves or re-enters the frame)");
-    selectTool.setTooltip ("Select: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
+    entryTool.setTooltip ("Entry tool: click a measure and type (Esc leaves or re-enters the frame)");
+    selectTool.setTooltip ("Select tool: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
     entryTool.onClick = [this] { setTool (0); };
     selectTool.onClick = [this] { setTool (1); };
     insertButton.setClickingTogglesState (true);
@@ -759,13 +760,12 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         b.setTooltip (tipFor ("Layer " + juce::String (l + 1) + (l < 2 ? " (' switches between 1 and 2)" : ""), Command::SetLayer, l + 1));
         b.onClick = [this, l] { runCommand (Command::SetLayer, l + 1); };
     }
-    clefButton.setTooltip ("Clef at the insertion bar: treble, alto, tenor or bass");
     clefButton.onClick = [this] { showClefMenu(); };
     grandStaffButton.toggleLook = true;
     grandStaffButton.setTooltip (tipFor ("Grand staff: splits the music at middle C (middle C goes on the top staff). Off: back to one staff.",
                                          Command::GrandStaff));
     grandStaffButton.onClick = [this] { runCommand (Command::GrandStaff); };
-    scoreButton.setTooltip ("The other tracks with this plug-in, shown as a score: show or hide them, change their order. Click another track's staff to edit it here.");
+    scoreButton.setTooltip ("Tracks: the other tracks with this plug-in, shown as a score: show or hide them, change their order. Click another track's staff to edit it here.");
     scoreButton.onClick = [this] { showTracksMenu(); };
     staffUpButton.setTooltip (tipFor ("Move the note (or the selected notes) to the staff above", Command::MoveToStaffAbove));
     staffDownButton.setTooltip (tipFor ("Move the note (or the selected notes) to the staff below", Command::MoveToStaffBelow));
@@ -982,7 +982,7 @@ void StaffPaperEditor::applyTheme()
     themeButton.setIcon (dark ? Icon::Sun : Icon::Moon);
     themeButton.setTooltip (dark ? "Light mode" : "Dark mode");
     colourButton.setSwatch (accent);
-    colourButton.setText ("Colour " + juce::String (proc.project.colourNumber > 0 ? proc.project.colourNumber : 1));
+    colourButton.setText (juce::String (proc.project.colourNumber > 0 ? proc.project.colourNumber : 1));
     sendLookAndFeelChange();
     repaint();
 }
@@ -991,9 +991,9 @@ void StaffPaperEditor::refreshToolbar()
 {
     const bool own = ! proc.project.followHostTempo;
     tempoSync.setToggleState (! own, juce::dontSendNotification);
-    tempoSync.setText (own ? "Tempo: own" : "Tempo: Bitwig");
+    tempoSync.setTooltip (own ? "Tempo: own (click to follow Bitwig's transport and tempo)" : "Tempo: Bitwig (click to use your own play buttons and BPM)");
     meterSync.setToggleState (proc.project.followHostMeter, juce::dontSendNotification);
-    meterSync.setText (proc.project.followHostMeter ? "Meter: Bitwig" : "Meter: own");
+    meterSync.setTooltip (proc.project.followHostMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)");
     for (auto* b : { &playButton, &stopButton, &rewindButton })
         b->setVisible (own);
     tempoSlider.setEnabled (own);
@@ -1047,8 +1047,10 @@ void StaffPaperEditor::refreshToolbar()
         float gy = 2.0f;
         if (clef == Clef::Bass || clef == Clef::Bass8vb || clef == Clef::Bass8va || clef == Clef::Baritone) { g = Glyph::fClef; gy = -3.0f; }
         else if (clef == Clef::Alto || clef == Clef::Tenor || clef == Clef::Soprano || clef == Clef::MezzoSoprano) { g = Glyph::cClef; gy = 0.0f; }
-        clefButton.setGlyph (juce::String::charToString (g), 18.0f, gy);
-        clefButton.setText (juce::String (clefName (clef)) + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")));
+        clefButton.setGlyph (juce::String::charToString (g), 0, 0);
+        clefButton.setStaffLine (g == Glyph::fClef ? 3 : g == Glyph::cClef ? (clef == Clef::Tenor ? 3 : 2) : 1);
+        clefButton.setBadge (Icon::ArrowDown);
+        clefButton.setTooltip (juce::String (clefName (clef)) + " clef at the insertion bar (click to change)");
         grandStaffButton.setToggleState (sc.isGrandStaff(), juce::dontSendNotification);
         {
             // the key in force at that measure; a Bitwig scale outside the own list is still shown (when synced)
@@ -1098,7 +1100,7 @@ juce::String StaffPaperEditor::keysFor (Command c, int arg) const
 juce::String StaffPaperEditor::tipFor (const juce::String& what, Command c, int arg) const
 {
     const auto keys = keysFor (c, arg);
-    return keys.isEmpty() ? what : what + "    " + keys;
+    return keys.isEmpty() ? what : what + "\t" + keys; // the hint line shows the keys after the tab
 }
 
 void StaffPaperEditor::runCommand (Command c, int arg)
@@ -1261,14 +1263,40 @@ void StaffPaperEditor::showKeyMenu()
 void StaffPaperEditor::buildPalettes()
 {
     using C = Command;
+    using I = Icon;
     auto u = [] (const char* utf8) { return juce::String (juce::CharPointer_UTF8 (utf8)); };
-    auto g = [] (juce::juce_wchar c, float size, float y) { return std::tuple<juce::String, float, float> { juce::String::charToString (c), size, y }; };
-    // a button labelled with text (and maybe an icon), or with a music glyph
-    auto text = [] (C c, int arg, const juce::String& label, const juce::String& tip, Icon icon = Icon::None) {
-        return PaletteItem { c, arg, label, {}, 0, 0, icon, tip };
+    auto str = [] (std::initializer_list<juce::juce_wchar> cs) {
+        juce::String t;
+        for (auto c : cs) t << juce::String::charToString (c);
+        return t;
     };
-    auto sym = [] (C c, int arg, std::tuple<juce::String, float, float> gl, const juce::String& tip) {
-        return PaletteItem { c, arg, {}, std::get<0> (gl), std::get<1> (gl), std::get<2> (gl), Icon::None, tip };
+    // Every button is a small picture, as in a notation program's tool palettes: a drawn icon, or music
+    // glyphs (Bravura), with an optional badge in the corner (an arrow, a lock...). Its name and shortcut
+    // show in the hint line at the bottom left when the pointer is over it.
+    auto pic = [] (C c, int arg, Icon icon, const juce::String& tip, Icon badge = Icon::None) {
+        PaletteItem it { c, arg, {}, {}, 0, 0, icon, tip };
+        it.badge = badge;
+        return it;
+    };
+    auto sym = [] (C c, int arg, const juce::String& glyphs, float size, const juce::String& tip, Icon badge = Icon::None) {
+        PaletteItem it { c, arg, {}, glyphs, size, 0, Icon::None, tip };
+        it.badge = badge;
+        return it;
+    };
+    auto onStaff = [] (C c, int arg, const juce::String& glyphs, int line, const juce::String& tip) {
+        PaletteItem it { c, arg, {}, glyphs, 0, 0, Icon::None, tip };
+        it.staffLine = line;
+        return it;
+    };
+    auto tabPic = [&] (Icon icon) { return pic (C::None, 0, icon, {}); };
+    auto tabSym = [&] (const juce::String& glyphs, float size) { return sym (C::None, 0, glyphs, size, {}); };
+    auto timeSig = [] (int n, int d) {
+        auto digits = [] (int v) {
+            juce::String t;
+            for (auto ch : juce::String (v)) t << juce::String::charToString ((juce::juce_wchar) (Glyph::timeSig0 + (ch - '0')));
+            return t;
+        };
+        return digits (n) + "\n" + digits (d);
     };
 
     // Each tool opens its own row of palettes, and each command sits in exactly one palette.
@@ -1279,144 +1307,156 @@ void StaffPaperEditor::buildPalettes()
     const juce::juce_wchar notes[] = { 0, 0xE1DD, 0xE1DB, 0xE1D9, 0xE1D7, 0xE1D5, 0xE1D3, 0xE1D2, 0xE1D0 };
     const juce::juce_wchar rests[] = { 0, Glyph::rest64th, Glyph::rest32nd, Glyph::rest16th, Glyph::rest8th, Glyph::restQuarter,
                                        Glyph::restHalf, Glyph::restWhole, Glyph::restDoubleWhole };
+    const juce::juce_wchar quarter = 0xE1D5, eighth = 0xE1D7, half = 0xE1D3, head = Glyph::noteheadBlack;
+    const juce::juce_wchar ottava = 0xE510, ottavaAlta = 0xE511, ottavaBassaVb = 0xE51C, quindicesimaAlta = 0xE515,
+                           quindicesimaBassaMb = 0xE51D, tripletDigit = 0xE883;
     static const char* valueNames[] = { "", "64th", "32nd", "16th", "Eighth", "Quarter", "Half", "Whole", "Double whole" };
     std::vector<PaletteItem> noteValues, restValues, dynamics, meters;
     for (int v = 8; v >= 1; --v)
     {
-        noteValues.push_back (sym (C::EnterValue, v, g (notes[v], 22, 3), juce::String (valueNames[v]) + " note"));
-        restValues.push_back (sym (C::EnterRestValue, v, g (rests[v], 22, 0), juce::String (valueNames[v]) + " rest"));
+        noteValues.push_back (sym (C::EnterValue, v, str ({ notes[v] }), 22, juce::String (valueNames[v]) + " note"));
+        restValues.push_back (sym (C::EnterRestValue, v, str ({ rests[v] }), 22, juce::String (valueNames[v]) + " rest"));
     }
     for (int d = 0; d < (int) Dynamic::Count; ++d)
-        dynamics.push_back (sym (C::SetDynamic, d + 1, g (Glyph::dynamics[d], 24, 1),
+        dynamics.push_back (sym (C::SetDynamic, d + 1, str ({ Glyph::dynamics[d] }), 24,
                                  juce::String (dynamicName ((Dynamic) d)) + " (sets the velocity, see Settings)"));
     for (auto [n, d] : { std::pair<int, int> { 2, 4 }, { 3, 4 }, { 4, 4 }, { 5, 4 }, { 2, 2 }, { 3, 8 }, { 6, 8 }, { 9, 8 }, { 12, 8 } })
-    {
-        const auto name = juce::String (n) + "/" + juce::String (d);
-        meters.push_back (text (C::SetMeter, n * 100 + d, name, name + " from this measure"));
-    }
+        meters.push_back (onStaff (C::SetMeter, n * 100 + d, timeSig (n, d), 0,
+                                   juce::String (n) + "/" + juce::String (d) + " from this measure"));
     auto join = [] (std::vector<PaletteItem> a, std::initializer_list<PaletteItem> b) { a.insert (a.end(), b); return a; };
+    const auto sharp = str ({ Glyph::sharp }), flat = str ({ Glyph::flat });
 
     palettes = {
-        { "Notes", join (noteValues, {
-              sym (C::Dot, 0, g (Glyph::augmentationDot, 30, 0), "Dot (add or remove)"),
-              sym (C::StartTuplet, 3, g (0xE883, 22, 8), "Triplet"),
-              text (C::TupletDialog, 0, "x:y", "Tuplet with any ratio (5:4, 7:8...)"),
-              sym (C::GraceNote, 0, g (0xE562, 22, 3), "Grace note"),
-              sym (C::SlashGraceNote, 0, g (0xE560, 22, 3), "Slashed grace note"),
-              text (C::DeleteMusic, 0, u ("Delete\xe2\x80\xa6"), u ("Asks how: turn into rests, close the gap in the measure, or in the whole clip"), Icon::Trash) }),
+        { "Notes", tabSym (str ({ eighth }), 22), join (noteValues, {
+              sym (C::Dot, 0, str ({ Glyph::augmentationDot }), 30, "Dot (add or remove)"),
+              sym (C::StartTuplet, 3, str ({ tripletDigit }), 22, "Triplet"),
+              [&] { auto it = pic (C::TupletDialog, 0, I::Tuplet, "Tuplet with any ratio (5:4, 7:8...)"); it.text = "x:y"; return it; }(),
+              sym (C::GraceNote, 0, str ({ 0xE562 }), 22, "Grace note"),
+              sym (C::SlashGraceNote, 0, str ({ 0xE560 }), 22, "Slashed grace note"),
+              pic (C::DeleteMusic, 0, I::Trash, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")) }),
           entryT },
-        { "Rests", join (restValues, {
-              text (C::ToggleRest, 0, u ("Note \xe2\x86\x94 rest"), "Turn a note into a rest, or back into a note"),
-              text (C::ClearToRest, 0, "Turn into rest", "Turn into a rest of the same length: nothing moves") }),
+        { "Rests", tabSym (str ({ Glyph::restQuarter }), 22), join (restValues, {
+              sym (C::ToggleRest, 0, str ({ Glyph::restQuarter }), 22, "Note or rest (turn one into the other)", I::Swap),
+              pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)") }),
           entryT },
-        { "Pitch", {
-              text (C::RaiseHalfStep, 0, u ("\xe2\x99\xaf Half step up"), "Raise the note a half step"),
-              text (C::LowerHalfStep, 0, u ("\xe2\x99\xad Half step down"), "Lower the note a half step"),
-              text (C::OctaveUp, 0, u ("\xe2\x86\x91 Octave"), "Insertion bar up an octave"),
-              text (C::OctaveDown, 0, u ("\xe2\x86\x93 Octave"), "Insertion bar down an octave"),
-              text (C::Enharmonic, 0, "Enharmonic", u ("Respell the note (C\xe2\x99\xaf becomes D\xe2\x99\xad)")),
-              text (C::RaiseHalfStepMeasure, 0, u ("\xe2\x99\xaf Whole measure"), "Raise the whole measure a half step"),
-              text (C::LowerHalfStepMeasure, 0, u ("\xe2\x99\xad Whole measure"), "Lower the whole measure a half step"),
-              text (C::EnharmonicMeasure, 0, "Enharmonic measure", "Respell the rest of the measure"),
-              text (C::ToggleAccidental, 0, "Show accidental", "Show a courtesy accidental, or hide it again"),
-              text (C::AccidentalParens, 0, "Accidental in ( )", "Put the accidental in parentheses"),
-              text (C::FreezeAccidental, 0, "Freeze accidental", "Keep this accidental as it is, whatever the key") },
+        { "Pitch", tabSym (sharp, 22), {
+              sym (C::RaiseHalfStep, 0, sharp, 22, "Half step up", I::ArrowUp),
+              sym (C::LowerHalfStep, 0, flat, 22, "Half step down", I::ArrowDown),
+              sym (C::OctaveUp, 0, str ({ ottava }), 18, "Insertion bar up an octave", I::ArrowUp),
+              sym (C::OctaveDown, 0, str ({ ottava }), 18, "Insertion bar down an octave", I::ArrowDown),
+              sym (C::Enharmonic, 0, sharp + flat, 22, u ("Enharmonic (C\xe2\x99\xaf becomes D\xe2\x99\xad)")),
+              sym (C::RaiseHalfStepMeasure, 0, sharp, 22, "Whole measure a half step up", I::Measure),
+              sym (C::LowerHalfStepMeasure, 0, flat, 22, "Whole measure a half step down", I::Measure),
+              sym (C::EnharmonicMeasure, 0, sharp + flat, 22, "Enharmonic, the rest of the measure", I::Measure),
+              sym (C::ToggleAccidental, 0, str ({ Glyph::natural }), 22, "Show accidental (courtesy), or hide it"),
+              sym (C::AccidentalParens, 0, str ({ Glyph::parenLeft, Glyph::sharp, Glyph::parenRight }), 22, "Accidental in parentheses"),
+              sym (C::FreezeAccidental, 0, sharp, 22, "Freeze accidental (keep it whatever the key)", I::Lock) },
           entryT },
-        { "Ties", {
-              text (C::TieNext, 0, "Tie", "Tie to the next note"),
-              text (C::TiePrevious, 0, "Tie back", "Tie to the previous note") },
+        { "Ties", tabPic (I::Tie), {
+              pic (C::TieNext, 0, I::Tie, "Tie to the next note", I::ArrowRight),
+              pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft) },
           entryT },
-        { "Select", {
-              text (C::SelectPrev, 0, u ("\xe2\x86\x90 Extend"), "Extend the selection left"),
-              text (C::SelectNext, 0, u ("Extend \xe2\x86\x92"), "Extend the selection right"),
-              text (C::SelectMeasure, 0, "Measure", "Select the measure"),
-              text (C::SelectAll, 0, "All", "Select everything") },
+        { "Select", tabPic (I::SelectBox), {
+              pic (C::SelectPrev, 0, I::SelectBox, "Extend the selection left", I::ArrowLeft),
+              pic (C::SelectNext, 0, I::SelectBox, "Extend the selection right", I::ArrowRight),
+              pic (C::SelectMeasure, 0, I::SelectMeasure, "Select the measure"),
+              pic (C::SelectAll, 0, I::SelectAll, "Select all") },
           selectT },
-        { "Edit", {
-              text (C::Copy, 0, "Copy", "Copy", Icon::Copy),
-              text (C::Cut, 0, "Cut", "Cut (rests take its place)", Icon::Cut),
-              text (C::Paste, 0, "Paste", "Paste at the insertion bar", Icon::Paste),
-              text (C::ClearToRest, 0, "Turn into rests", "Turn into rests of the same length: nothing moves"),
-              text (C::DeleteMusic, 0, u ("Delete\xe2\x80\xa6"), "Asks how: turn into rests, close the gap in the measure, or in the whole clip (Delete key)", Icon::Trash) },
+        { "Edit", tabPic (I::Cut), {
+              pic (C::Copy, 0, I::Copy, "Copy"),
+              pic (C::Cut, 0, I::Cut, "Cut (rests take its place)"),
+              pic (C::Paste, 0, I::Paste, "Paste at the insertion bar"),
+              pic (C::ClearToRest, 0, I::Erase, "Turn into rests of the same length (nothing moves)"),
+              pic (C::DeleteMusic, 0, I::Trash, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")) },
           selectT },
-        { "Transpose", {
-              text (C::Transpose, 1, u ("\xe2\x86\x91 Step"), "Up a step (in the key)"),
-              text (C::Transpose, 2, u ("\xe2\x86\x93 Step"), "Down a step (in the key)"),
-              text (C::Transpose, 3, u ("\xe2\x86\x91 Half step"), "Up a half step"),
-              text (C::Transpose, 4, u ("\xe2\x86\x93 Half step"), "Down a half step"),
-              text (C::Transpose, 5, u ("\xe2\x86\x91 Octave"), "Up an octave"),
-              text (C::Transpose, 6, u ("\xe2\x86\x93 Octave"), "Down an octave"),
-              text (C::MoveToStaffAbove, 0, u ("\xe2\x86\x91 Other staff"), "Move to the staff above (grand staff)"),
-              text (C::MoveToStaffBelow, 0, u ("\xe2\x86\x93 Other staff"), "Move to the staff below (grand staff)") },
+        { "Transpose", tabPic (I::Transpose), {
+              sym (C::Transpose, 1, str ({ head }), 22, "Up a step (in the key)", I::ArrowUp),
+              sym (C::Transpose, 2, str ({ head }), 22, "Down a step (in the key)", I::ArrowDown),
+              sym (C::Transpose, 3, sharp, 22, "Up a half step", I::ArrowUp),
+              sym (C::Transpose, 4, flat, 22, "Down a half step", I::ArrowDown),
+              sym (C::Transpose, 5, str ({ ottava }), 18, "Up an octave", I::ArrowUp),
+              sym (C::Transpose, 6, str ({ ottava }), 18, "Down an octave", I::ArrowDown),
+              pic (C::MoveToStaffAbove, 0, I::StaffUp, "Move to the staff above (grand staff)"),
+              pic (C::MoveToStaffBelow, 0, I::StaffDown, "Move to the staff below (grand staff)") },
           selectT },
-        { "Rhythm", {
-              text (C::DoubleDurations, 0, "Double", "Double the note values; the music after moves along"),
-              text (C::HalveDurations, 0, "Halve", "Halve the note values; the music after moves back") },
+        { "Rhythm", tabSym (str ({ quarter, eighth }), 22), {
+              sym (C::DoubleDurations, 0, str ({ half }), 22, "Double the note values (the music after moves along)", I::ArrowUp),
+              sym (C::HalveDurations, 0, str ({ eighth }), 22, "Halve the note values (the music after moves back)", I::ArrowDown) },
           selectT },
-        { "Stems & beams", {
-              text (C::FreezeStem, 0, "Flip stem", "Flip the stem up or down (the whole selection in Select)"),
-              text (C::AutoStem, 0, "Automatic stem", "Stem direction back to automatic"),
-              text (C::BreakJoinBeam, 0, "Break or join beam", "Break the beam before this note or join it; in Select, beam the selection together"),
-              text (C::ResetBeams, 0, "Reset beams", "Beam by the time signature again"),
-              text (C::FlatBeam, 0, "Flat beam", "Make the beam flat"),
-              text (C::HideEntry, 0, "Hide", "Hide or show the note or rest") },
+        { "Stems & beams", tabPic (I::Beam), {
+              pic (C::FreezeStem, 0, I::StemFlip, "Flip stem (the whole selection in Select)"),
+              pic (C::AutoStem, 0, I::StemFlip, "Automatic stem direction", I::Auto),
+              pic (C::BreakJoinBeam, 0, I::BeamBreak, "Break or join the beam (in Select, beam the selection together)"),
+              pic (C::ResetBeams, 0, I::Beam, "Reset beams (by the time signature)", I::Auto),
+              pic (C::FlatBeam, 0, I::BeamFlat, "Flat beam"),
+              pic (C::HideEntry, 0, I::Hide, "Hide or show the note or rest") },
           bothT },
-        { "Articulations & slurs", {
-              sym (C::Staccato, 0, g (Glyph::staccatoAbove, 26, 6), "Staccato (plays short)"),
-              sym (C::Tenuto, 0, g (Glyph::tenutoAbove, 26, 6), "Tenuto (plays full length)"),
-              sym (C::Accent, 0, g (Glyph::accentAbove, 26, 6), "Accent (plays louder)"),
-              text (C::SlurStart, 0, "Slur starts", "Start a slur here (slurred notes connect)"),
-              text (C::SlurEnd, 0, "Slur ends", "End the slur here (the last note is lifted)") },
+        { "Articulations & slurs", tabSym (str ({ Glyph::accentAbove }), 26), {
+              sym (C::Staccato, 0, str ({ Glyph::staccatoAbove }), 26, "Staccato (plays short)"),
+              sym (C::Tenuto, 0, str ({ Glyph::tenutoAbove }), 26, "Tenuto (plays full length)"),
+              sym (C::Accent, 0, str ({ Glyph::accentAbove }), 26, "Accent (plays louder)"),
+              pic (C::SlurStart, 0, I::SlurStart, "Slur starts here (slurred notes connect)"),
+              pic (C::SlurEnd, 0, I::SlurEnd, "Slur ends here (the last note is lifted)") },
           bothT },
-        { "Dynamics", dynamics, bothT },
+        { "Dynamics", tabSym (str ({ Glyph::dynamics[5] }), 24), dynamics, bothT },
         // the Staff tool's palettes act from the measure at the insertion bar, or the selection's first measure
-        { "Clef", {
-              sym (C::SetClef, 1, g (Glyph::gClef, 22, 4), "Treble clef"),
-              text (C::SetClef, 3, "Alto", "Alto clef"),
-              text (C::SetClef, 4, "Tenor", "Tenor clef"),
-              sym (C::SetClef, 2, g (Glyph::fClef, 22, -2), "Bass clef"),
-              sym (C::SetClef, 5, g (Glyph::gClef8vb, 22, 4), "Treble clef 8vb (tenor voice, guitar)"),
-              sym (C::SetClef, 6, g (Glyph::gClef8va, 22, 6), "Treble clef 8va"),
-              sym (C::SetClef, 7, g (Glyph::fClef8vb, 22, -2), "Bass clef 8vb (double bass, contrabassoon)"),
-              sym (C::SetClef, 8, g (Glyph::fClef8va, 22, -1), "Bass clef 8va") },
+        { "Clef", tabSym (str ({ Glyph::gClef }), 22), {
+              onStaff (C::SetClef, 1, str ({ Glyph::gClef }), 1, "Treble clef"),
+              onStaff (C::SetClef, 3, str ({ Glyph::cClef }), 2, "Alto clef"),
+              onStaff (C::SetClef, 4, str ({ Glyph::cClef }), 3, "Tenor clef"),
+              onStaff (C::SetClef, 2, str ({ Glyph::fClef }), 3, "Bass clef"),
+              onStaff (C::SetClef, 5, str ({ Glyph::gClef8vb }), 1, "Treble clef 8vb (tenor voice, guitar)"),
+              onStaff (C::SetClef, 6, str ({ Glyph::gClef8va }), 1, "Treble clef 8va"),
+              onStaff (C::SetClef, 7, str ({ Glyph::fClef8vb }), 3, "Bass clef 8vb (double bass, contrabassoon)"),
+              onStaff (C::SetClef, 8, str ({ Glyph::fClef8va }), 3, "Bass clef 8va") },
           staffT },
-        { "Time signature", join (meters, {
-              text (C::MeasureMenu, 0, u ("Other\xe2\x80\xa6"), "Any time signature", Icon::Menu) }),
+        { "Time signature", [&] { auto t = onStaff (C::None, 0, timeSig (4, 4), 0, {}); return t; }(), join (meters, {
+              pic (C::MeasureMenu, 0, I::Menu, u ("Any time signature\xe2\x80\xa6")) }),
           staffT },
-        { "Octave lines", {
-              text (C::OctaveLine, 5, "Automatic", "Automatic octave lines: past 3 ledger lines the notes get 8va / 8vb / 15ma / 15mb"),
-              text (C::OctaveLine, 1, "8va", "8va over the selection or this note: written an octave lower, sounds where it is"),
-              text (C::OctaveLine, 2, "8vb", "8vb over the selection or this note: written an octave higher"),
-              text (C::OctaveLine, 3, "15ma", "15ma: written two octaves lower"),
-              text (C::OctaveLine, 4, "15mb", "15mb: written two octaves higher"),
-              text (C::OctaveLine, 0, "No octave line", "Take the octave line off: the notes are written where they sound (selecting a line and pressing Delete does the same)") },
+        { "Octave lines", tabSym (str ({ ottavaAlta }), 18), {
+              sym (C::OctaveLine, 5, str ({ ottava }), 18, "Automatic octave lines (past 3 ledger lines)", I::Auto),
+              sym (C::OctaveLine, 1, str ({ ottavaAlta }), 18, "8va (written an octave lower, sounds where it is)"),
+              sym (C::OctaveLine, 2, str ({ ottavaBassaVb }), 18, "8vb (written an octave higher)"),
+              sym (C::OctaveLine, 3, str ({ quindicesimaAlta }), 18, "15ma (written two octaves lower)"),
+              sym (C::OctaveLine, 4, str ({ quindicesimaBassaMb }), 18, "15mb (written two octaves higher)"),
+              sym (C::OctaveLine, 0, str ({ ottava }), 18, "No octave line (notes written where they sound)", I::Cross) },
           staffT },
-        { "Measure", {
-              text (C::MeasureMenu, 0, u ("Measure\xe2\x80\xa6"), "Barlines, repeats, endings, and every setting for this measure", Icon::Menu) },
+        { "Measure", tabPic (I::Bars), {
+              pic (C::MeasureMenu, 0, I::Bars, u ("Measure\xe2\x80\xa6 (barlines, repeats, endings and every measure setting)")) },
           staffT },
-        { "Move", {
-              text (C::ToggleFrame, 0, "Entry frame", "Leave the entry frame, or go back into the last measure"),
-              text (C::PrevEntry, 0, u ("\xe2\x86\x90 Note"), "Previous note"),
-              text (C::NextEntry, 0, u ("Note \xe2\x86\x92"), "Next note"),
-              text (C::PrevMeasure, 0, u ("\xe2\x86\x90 Measure"), "Previous measure"),
-              text (C::NextMeasure, 0, u ("Measure \xe2\x86\x92"), "Next measure"),
-              text (C::PrevClip, 0, u ("\xe2\x86\x90 Clip"), "Previous clip"),
-              text (C::NextClip, 0, u ("Clip \xe2\x86\x92"), "Next clip") },
+        { "Move", tabPic (I::Move), {
+              pic (C::ToggleFrame, 0, I::Frame, "Leave the entry frame, or go back into the last measure"),
+              sym (C::PrevEntry, 0, str ({ quarter }), 22, "Previous note", I::ArrowLeft),
+              sym (C::NextEntry, 0, str ({ quarter }), 22, "Next note", I::ArrowRight),
+              pic (C::PrevMeasure, 0, I::Measure, "Previous measure", I::ArrowLeft),
+              pic (C::NextMeasure, 0, I::Measure, "Next measure", I::ArrowRight),
+              pic (C::PrevClip, 0, I::Clip, "Previous clip", I::ArrowLeft),
+              pic (C::NextClip, 0, I::Clip, "Next clip", I::ArrowRight) },
           allT },
     };
 
     for (int i = 0; i < (int) palettes.size(); ++i)
     {
-        auto b = std::make_unique<IconButton> (Icon::None, palettes[(size_t) i].name);
+        auto b = makeButton (palettes[(size_t) i].tab);
         b->setRadioGroupId (88);
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
         b->setTooltip (palettes[(size_t) i].name + " palette");
+        b->setTitle (palettes[(size_t) i].name);
         b->onClick = [this, i] { showPalette (i); };
         addAndMakeVisible (*b);
         paletteTabs.push_back (std::move (b));
     }
     showPalette (firstPaletteFor (proc.tool));
+}
+
+std::unique_ptr<IconButton> StaffPaperEditor::makeButton (const PaletteItem& it)
+{
+    auto b = std::make_unique<IconButton> (it.icon, it.text);
+    if (it.glyph.isNotEmpty()) b->setGlyph (it.glyph, it.glyphSize, it.glyphY);
+    b->setBadge (it.badge);
+    if (it.staffLine >= 0) b->setStaffLine (it.staffLine);
+    return b;
 }
 
 int StaffPaperEditor::firstPaletteFor (int tool) const
@@ -1441,8 +1481,7 @@ void StaffPaperEditor::showPalette (int index)
     paletteButtons.clear();
     for (const auto& it : palettes[(size_t) index].items)
     {
-        auto b = std::make_unique<IconButton> (it.icon, it.text);
-        if (it.glyph.isNotEmpty()) b->setGlyph (it.glyph, it.glyphSize, it.glyphY);
+        auto b = makeButton (it);
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
         b->setTooltip (tipFor (it.tip, it.cmd, it.arg));
@@ -1590,12 +1629,30 @@ void StaffPaperEditor::paint (juce::Graphics& g)
         else
             g.fillRect (x, kHeaderH + kLauncherH + 11, 1, kToolbarH - 22);
 
-    // status bar
+    // status bar: the hint line on the left (reserved), messages in the middle, transport on the right
     auto bar = getLocalBounds().removeFromBottom (kStatusH);
     g.setColour (p.panel);
     g.fillRect (bar);
     g.setColour (p.line);
     g.fillRect (bar.removeFromTop (1));
+    auto hintArea = bar.reduced (10, 0).removeFromLeft (juce::jmin (440, bar.getWidth() * 2 / 5));
+    if (hint.isNotEmpty())
+    {
+        const auto name = hint.upToFirstOccurrenceOf ("\t", false, false), keys = hint.fromFirstOccurrenceOf ("\t", false, false);
+        const auto nameFont = HouseLook::uiFont (11.0f, false), keyFont = HouseLook::uiFont (11.0f);
+        auto area = hintArea;
+        const int kw = keys.isEmpty() ? 0 : juce::roundToInt (juce::GlyphArrangement::getStringWidth (keyFont, keys)) + 12;
+        const int nw = juce::jmin (area.getWidth() - kw, juce::roundToInt (juce::GlyphArrangement::getStringWidth (nameFont, name)) + 2);
+        g.setColour (p.ink);
+        g.setFont (nameFont);
+        g.drawText (name, area.removeFromLeft (nw), juce::Justification::centredLeft, true);
+        if (kw > 0)
+        {
+            g.setColour (look.palette().accentMark());
+            g.setFont (keyFont);
+            g.drawText (keys, area.withTrimmedLeft (10), juce::Justification::centredLeft, false);
+        }
+    }
     g.setColour (p.muted);
     g.setFont (HouseLook::uiFont (12.0f, false));
     juce::String status;
@@ -1604,7 +1661,7 @@ void StaffPaperEditor::paint (juce::Graphics& g)
     if (editor && ! editor->lastMessage().empty()) status << "    " << juce::String (editor->lastMessage());
     if (editor && editor->midiEntry) status << "    MIDI entry on";
     if (notice.isNotEmpty()) status = notice;
-    g.drawText (status, bar.reduced (10, 0), juce::Justification::centredLeft);
+    g.drawText (status, bar.withTrimmedLeft (hintArea.getRight() + 16).withTrimmedRight (260), juce::Justification::centredLeft, true);
     juce::String right;
     if (proc.trackName.isNotEmpty()) right << proc.trackName << "    ";
     if (proc.project.followHostTempo)
@@ -1798,8 +1855,24 @@ double StaffPaperEditor::writtenTick (const Score& s, double tick)
     return -1;
 }
 
+void StaffPaperEditor::updateHint()
+{
+    // the tooltip of whatever is under the pointer (or its nearest parent that has one), shown in the hint line
+    juce::String h;
+    for (auto* c = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse(); c != nullptr && c != this;
+         c = c->getParentComponent())
+        if (auto* t = dynamic_cast<juce::TooltipClient*> (c))
+            if (! (h = t->getTooltip()).isEmpty()) break;
+    if (h != hint)
+    {
+        hint = h;
+        repaint (getLocalBounds().removeFromBottom (kStatusH));
+    }
+}
+
 void StaffPaperEditor::timerCallback()
 {
+    updateHint();
     // follow Bitwig's meter (independently of the tempo sync)
     if (proc.project.followHostMeter && proc.hostHasMeter.load())
     {
@@ -2012,7 +2085,7 @@ void StaffPaperEditor::refreshOthers (bool force)
         out.push_back (std::move (o));
     }
     staff.setOthers (std::move (out), remote.active ? remote.uid : proc.scoreUid, remote.active ? remote.label : ownLabel(), targetRank);
-    scoreButton.setText (peerList.empty() ? juce::String ("Tracks") : "Tracks (" + juce::String ((int) peerList.size() + 1) + ")");
+    scoreButton.setText (peerList.empty() ? juce::String() : juce::String ((int) peerList.size() + 1));
 }
 
 void StaffPaperEditor::editTrack (uint64_t uid, int clip)

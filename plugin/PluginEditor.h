@@ -37,7 +37,6 @@ private:
     uint64_t editorUid = 0; // 0: the editor is on one of our clips, else on that track's clip
 
     HouseLook look;
-    juce::TooltipWindow tooltips { this, 600 };
     StaffView staff;
     ClipView clips;
 
@@ -50,26 +49,26 @@ private:
         void paint (juce::Graphics&) override;
         void mouseUp (const juce::MouseEvent&) override { if (onClick) onClick(); }
     } title;
-    IconButton newClip { Icon::Plus, "New" }, dupClip { Icon::Duplicate }, delClip { Icon::Trash }, loopClip { Icon::Loop };
+    IconButton newClip { Icon::Plus }, dupClip { Icon::Duplicate }, delClip { Icon::Trash }, loopClip { Icon::Loop };
     IconButton undoButton { Icon::Undo }, redoButton { Icon::Redo };
-    IconButton hearButton { Icon::Speaker, "Hear" };
-    IconButton exportButton { Icon::Export, "MusicXML" }, dragButton { Icon::Drag, "MIDI" };
+    IconButton hearButton { Icon::Speaker };
+    IconButton exportButton { Icon::Export }, dragButton { Icon::Drag };
     IconButton commandsButton { Icon::Keyboard }, settingsButton { Icon::Sliders };
-    IconButton zoomOut { Icon::Minus }, zoomIn { Icon::Plus }, themeButton { Icon::Sun }, colourButton { Icon::None, "Colour" };
+    IconButton zoomOut { Icon::Minus }, zoomIn { Icon::Plus }, themeButton { Icon::Sun }, colourButton { Icon::None, "1" };
 
     // launcher row (right side): sync and transport
-    IconButton tempoSync { Icon::None, "Tempo: Bitwig" }, meterSync { Icon::None, "Meter: Bitwig" };
+    IconButton tempoSync { Icon::Metronome }, meterSync;
     IconButton playButton { Icon::Play }, stopButton { Icon::Stop }, rewindButton { Icon::Rewind };
     juce::Slider tempoSlider;
 
     // main toolbar
-    IconButton entryTool { Icon::Pencil, "Entry" }, selectTool { Icon::Arrow, "Select" }, staffTool { Icon::Staff, "Staff" };
-    IconButton insertButton { Icon::Insert, "Insert" };
+    IconButton entryTool { Icon::Pencil }, selectTool { Icon::Arrow }, staffTool { Icon::Staff };
+    IconButton insertButton { Icon::Insert };
     IconButton layerButtons[staffpaper::kLayers];
     juce::Label layerCaption;
-    IconButton clefButton, grandStaffButton { Icon::None, "Grand staff" };
-    IconButton keySync { Icon::None, "Key: own" };
-    IconButton scoreButton { Icon::Bars, "Tracks" };
+    IconButton clefButton, grandStaffButton { Icon::GrandStaff };
+    IconButton keySync { Icon::Lock };
+    IconButton scoreButton { Icon::Bars };
     IconButton staffUpButton { Icon::StaffUp }, staffDownButton { Icon::StaffDown };
     juce::ComboBox gridBox;
     juce::ComboBox tonicBox, scaleBox; // the key from a measure: tonic and scale (major, minor, church modes)
@@ -85,15 +84,19 @@ private:
         float glyphSize, glyphY;
         Icon icon;
         juce::String tip;
+        Icon badge = Icon::None;
+        int staffLine = -1; // glyph drawn on five staff lines (clefs, time signatures)
     };
     struct Palette
     {
         juce::String name;
+        PaletteItem tab; // the tab's own picture
         std::vector<PaletteItem> items;
         int tools; // which tools show it: 1 Entry, 2 Select, 4 Staff
     };
     bool paletteForTool (int index) const;
     int firstPaletteFor (int tool) const;
+    static std::unique_ptr<IconButton> makeButton (const PaletteItem&);
     std::array<int, 3> lastPalette { -1, -1, -1 }; // the palette last open with each tool
     std::vector<Palette> palettes;
     std::vector<std::unique_ptr<IconButton>> paletteTabs, paletteButtons;
@@ -102,6 +105,9 @@ private:
 
     // status bar
     juce::String lastKey, lastCommand;
+    // the hint line at the bottom left: the name and shortcut of the control under the pointer
+    juce::String hint;
+    void updateHint();
     juce::String notice; // a one-off message (e.g. after a drop), cleared by the next key
     bool dropHover = false;
     int importMidiFile (const juce::File&); // clips added

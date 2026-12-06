@@ -20,6 +20,11 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
     const juce::PathStrokeType st (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     auto strokeIt = [&] { g.strokePath (p, st); };
     auto fillIt = [&] { g.fillPath (p); };
+    auto head = [&] (float cx, float cy) { // a black notehead, tilted like the real one
+        juce::Path h;
+        h.addEllipse (-2.3f * s, -1.55f * s, 4.6f * s, 3.1f * s);
+        p.addPath (h, juce::AffineTransform::rotation (-0.35f).translated (P (cx, cy)));
+    };
     auto arrowHead = [&] (float x, float y, float dx, float dy) { // open chevron pointing along (dx, dy)
         const float nx = -dy, ny = dx;
         line (x - dx * 3 + nx * 3, y - dy * 3 + ny * 3, x, y);
@@ -255,6 +260,185 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             line (14, 3.5f, 14, 12.5f);
             strokeIt();
             return;
+
+        // ---- notation pictures ----
+        case Icon::Tie:
+            head (3.8f, 11);
+            head (12.2f, 11);
+            fillIt();
+            p.clear();
+            p.startNewSubPath (P (3.5f, 8));
+            p.quadraticTo (P (8, 3.5f), P (12.5f, 8));
+            strokeIt();
+            return;
+        case Icon::SlurStart:
+        case Icon::SlurEnd:
+        {
+            const bool start = icon == Icon::SlurStart;
+            auto X = [&] (float x) { return start ? x : 16 - x; };
+            head (X (3.8f), 12);
+            fillIt();
+            p.clear();
+            p.startNewSubPath (P (X (3.5f), 9));
+            p.cubicTo (P (X (5), 3), P (X (11), 2), P (X (15), 4));
+            strokeIt();
+            return;
+        }
+        case Icon::Beam:
+        case Icon::BeamBreak:
+        case Icon::BeamFlat:
+        {
+            const float y1 = icon == Icon::BeamFlat ? 3.0f : 4.5f, y2 = icon == Icon::BeamFlat ? 3.0f : 2.0f;
+            head (4.2f, 12.5f);
+            head (11.7f, icon == Icon::BeamFlat ? 12.5f : 11);
+            fillIt();
+            p.clear();
+            line (6, 12.2f, 6, y1);
+            line (13.5f, icon == Icon::BeamFlat ? 12.2f : 10.7f, 13.5f, y2);
+            strokeIt();
+            p.clear();
+            auto beam = [&] (float xa, float xb) {
+                auto y = [&] (float x) { return y1 + (y2 - y1) * (x - 6) / 7.5f; };
+                p.startNewSubPath (P (xa, y (xa) - 0.2f));
+                p.lineTo (P (xb, y (xb) - 0.2f));
+                p.lineTo (P (xb, y (xb) + 2.2f));
+                p.lineTo (P (xa, y (xa) + 2.2f));
+                p.closeSubPath();
+            };
+            if (icon == Icon::BeamBreak) { beam (5.3f, 8.4f); beam (11.1f, 14.2f); }
+            else beam (5.3f, 14.2f);
+            fillIt();
+            return;
+        }
+        case Icon::StemFlip:
+            head (8, 8);
+            fillIt();
+            p.clear();
+            line (10, 7.6f, 10, 1.5f);
+            line (6, 8.4f, 6, 14.5f);
+            strokeIt();
+            return;
+        case Icon::Hide:
+            p.startNewSubPath (P (1.5f, 8));
+            p.quadraticTo (P (8, 1.5f), P (14.5f, 8));
+            p.quadraticTo (P (8, 14.5f), P (1.5f, 8));
+            p.closeSubPath();
+            p.addEllipse (P (6, 6).x, P (6, 6).y, 4 * s, 4 * s);
+            line (2.5f, 13.5f, 13.5f, 2.5f);
+            strokeIt();
+            return;
+        case Icon::SelectBox:
+        case Icon::SelectAll:
+        case Icon::SelectMeasure:
+        {
+            rrect (1.5f, 2.5f, 13, 11, 1.5f);
+            juce::Path dashed;
+            const float dash[] = { 2.0f * s, 1.6f * s };
+            st.createDashedStroke (dashed, p, dash, 2);
+            g.fillPath (dashed);
+            p.clear();
+            if (icon == Icon::SelectAll)
+                for (int k = 0; k < 3; ++k) line (4, 5.5f + k * 2.5f, 12, 5.5f + k * 2.5f);
+            if (icon == Icon::SelectMeasure)
+            {
+                line (5, 4.5f, 5, 11.5f);
+                line (11, 4.5f, 11, 11.5f);
+            }
+            strokeIt();
+            return;
+        }
+        case Icon::Metronome:
+            p.startNewSubPath (P (4, 14));
+            p.lineTo (P (6.5f, 2));
+            p.lineTo (P (9.5f, 2));
+            p.lineTo (P (12, 14));
+            p.closeSubPath();
+            line (4.8f, 10.5f, 11.2f, 10.5f);
+            line (8, 10.5f, 12.5f, 4);
+            strokeIt();
+            return;
+        case Icon::GrandStaff:
+            p.startNewSubPath (P (3.6f, 1.5f));
+            p.quadraticTo (P (2.4f, 2), P (2.4f, 4.5f));
+            p.lineTo (P (2.4f, 6.5f));
+            p.quadraticTo (P (2.4f, 8), P (1.2f, 8));
+            p.quadraticTo (P (2.4f, 8), P (2.4f, 9.5f));
+            p.lineTo (P (2.4f, 11.5f));
+            p.quadraticTo (P (2.4f, 14), P (3.6f, 14.5f));
+            for (int k = 0; k < 3; ++k)
+            {
+                line (5, 2.5f + k * 2, 14.5f, 2.5f + k * 2);
+                line (5, 9.5f + k * 2, 14.5f, 9.5f + k * 2);
+            }
+            strokeIt();
+            return;
+        case Icon::Frame:
+            rrect (1.5f, 2.5f, 13, 11, 2);
+            line (6, 4.5f, 6, 11.5f);
+            strokeIt();
+            return;
+        case Icon::Clip:
+            rrect (1.5f, 3.5f, 13, 9, 2);
+            strokeIt();
+            p.clear();
+            p.addTriangle (P (6.5f, 5.8f), P (6.5f, 10.2f), P (10.2f, 8));
+            fillIt();
+            return;
+        case Icon::Transpose:
+            line (5, 13.5f, 5, 2.5f);
+            arrowHead (5, 2.5f, 0, -1);
+            line (11, 2.5f, 11, 13.5f);
+            arrowHead (11, 13.5f, 0, 1);
+            strokeIt();
+            return;
+        case Icon::Move:
+            line (8, 1.5f, 8, 14.5f);
+            line (1.5f, 8, 14.5f, 8);
+            arrowHead (8, 1.5f, 0, -1);
+            arrowHead (8, 14.5f, 0, 1);
+            arrowHead (1.5f, 8, -1, 0);
+            arrowHead (14.5f, 8, 1, 0);
+            strokeIt();
+            return;
+        case Icon::Tuplet: // the bracket alone (IconButton writes its ratio inside)
+            line (1.5f, 10, 1.5f, 6);
+            p.lineTo (P (5, 6));
+            line (11, 6, 14.5f, 6);
+            p.lineTo (P (14.5f, 10));
+            strokeIt();
+            return;
+
+        // ---- badges ----
+        case Icon::ArrowUp:    line (8, 14, 8, 2.5f); arrowHead (8, 2.5f, 0, -1); strokeIt(); return;
+        case Icon::ArrowDown:  line (8, 2, 8, 13.5f); arrowHead (8, 13.5f, 0, 1); strokeIt(); return;
+        case Icon::ArrowLeft:  line (14, 8, 2.5f, 8); arrowHead (2.5f, 8, -1, 0); strokeIt(); return;
+        case Icon::ArrowRight: line (2, 8, 13.5f, 8); arrowHead (13.5f, 8, 1, 0); strokeIt(); return;
+        case Icon::Lock:
+            rrect (3, 7.5f, 10, 7, 1.2f);
+            fillIt();
+            p.clear();
+            p.startNewSubPath (P (5.2f, 7.5f));
+            p.lineTo (P (5.2f, 5));
+            p.quadraticTo (P (5.2f, 2), P (8, 2));
+            p.quadraticTo (P (10.8f, 2), P (10.8f, 5));
+            p.lineTo (P (10.8f, 7.5f));
+            strokeIt();
+            return;
+        case Icon::Swap:
+            line (2, 5, 13.5f, 5);
+            arrowHead (13.5f, 5, 1, 0);
+            line (14, 11, 2.5f, 11);
+            arrowHead (2.5f, 11, -1, 0);
+            strokeIt();
+            return;
+        case Icon::Auto:
+            line (3, 14, 8, 2);
+            p.lineTo (P (13, 14));
+            line (5, 9.5f, 11, 9.5f);
+            strokeIt();
+            return;
+        case Icon::Cross: line (3, 3, 13, 13); line (13, 3, 3, 13); strokeIt(); return;
+        case Icon::Measure: line (4, 1.5f, 4, 14.5f); line (12, 1.5f, 12, 14.5f); line (4, 8, 12, 8); strokeIt(); return;
     }
 }
 
@@ -274,11 +458,56 @@ void IconButton::setGlyph (const juce::String& g, float size, float yOffset)
 int IconButton::idealWidth() const
 {
     int w = 14;
-    if (icon != Icon::None || glyph.isNotEmpty()) w += 16;
-    if (getButtonText().isNotEmpty())
+    if (staffLine >= 0 || icon == Icon::Tuplet) w += 28;
+    else if (icon != Icon::None || glyph.isNotEmpty()) w += 16;
+    if (badge != Icon::None) w += 6;
+    if (getButtonText().isNotEmpty() && icon != Icon::Tuplet)
         w += juce::roundToInt (juce::GlyphArrangement::getStringWidth (HouseLook::uiFont (12.5f), getButtonText())) + (w > 14 ? 6 : 0);
     if (! swatch.isTransparent()) w += 14;
-    return std::max (w, 30);
+    return std::max (w, 34);
+}
+
+// A glyph string as a path, its ink box centred in `box` and shrunk to fit it.
+static void fillGlyphs (juce::Graphics& g, const juce::String& glyphs, float size, juce::Rectangle<float> box)
+{
+    juce::Font musicFont (juce::FontOptions (MusicFont::typeface()).withPointHeight (size > 0 ? size : 20.0f));
+    juce::GlyphArrangement ga;
+    ga.addLineOfText (musicFont, glyphs, 0.0f, 0.0f);
+    juce::Path path;
+    ga.createPath (path);
+    const auto ink = path.getBounds();
+    if (ink.isEmpty()) return;
+    const float k = std::min (1.0f, std::min (box.getHeight() / ink.getHeight(), (box.getWidth() + 4.0f) / ink.getWidth()));
+    path.applyTransform (juce::AffineTransform::translation (-ink.getCentreX(), -ink.getCentreY())
+                             .scaled (k)
+                             .translated (box.getCentreX(), box.getCentreY()));
+    g.fillPath (path);
+}
+
+// Five staff lines with the glyph sitting on one of them, as clefs and time signatures do.
+// "A\nB" puts A on the second line from the top and B on the second from the bottom (a time signature).
+static void drawOnStaff (juce::Graphics& g, juce::Colour lineColour, const juce::String& glyphs, int staffLine, juce::Rectangle<float> box)
+{
+    const float space = std::floor (box.getHeight() / 5.0f);
+    const float bottom = std::round (box.getCentreY() + space * 2.0f);
+    g.setColour (lineColour.withMultipliedAlpha (0.45f));
+    for (int k = 0; k < 5; ++k) g.fillRect (box.getX(), bottom - k * space - 0.5f, box.getWidth(), 1.0f);
+    g.setColour (lineColour);
+    const auto font = MusicFont::forStaffSpace (space);
+    auto drawAt = [&] (const juce::String& t, float baseline) {
+        const float w = juce::GlyphArrangement::getStringWidth (font, t);
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (font, t, box.getCentreX() - w * 0.5f, baseline);
+        ga.draw (g);
+    };
+    const auto parts = juce::StringArray::fromLines (glyphs);
+    if (parts.size() > 1)
+    {
+        drawAt (parts[0], bottom - 3 * space);
+        drawAt (parts[1], bottom - 1 * space);
+    }
+    else
+        drawAt (glyphs, bottom - (float) staffLine * space);
 }
 
 void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
@@ -292,40 +521,49 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     g.setColour (ink);
 
     auto r = getLocalBounds().toFloat().withTrimmedBottom (1.0f).translated (0, down ? 0.5f : 0.0f);
-    const auto text = getButtonText();
+    const auto text = icon == Icon::Tuplet ? juce::String() : getButtonText();
     const auto font = HouseLook::uiFont (12.5f);
     const float textW = text.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (font, text);
-    const bool hasIcon = icon != Icon::None || glyph.isNotEmpty();
-    float glyphW = 16.0f;
-    juce::Font musicFont (juce::FontOptions (MusicFont::typeface()).withPointHeight (glyphSize > 0 ? glyphSize : 20.0f));
-    if (glyph.isNotEmpty()) glyphW = std::max (12.0f, juce::GlyphArrangement::getStringWidth (musicFont, glyph));
+    const bool hasPicture = icon != Icon::None || glyph.isNotEmpty();
+    const float picW = staffLine >= 0 || icon == Icon::Tuplet ? 28.0f : 16.0f;
     const float swatchW = swatch.isTransparent() ? 0.0f : 14.0f;
-    const float total = (hasIcon ? glyphW : 0.0f) + (hasIcon && textW > 0 ? 6.0f : 0.0f) + textW + swatchW;
+    const float total = (hasPicture ? picW : 0.0f) + (hasPicture && textW > 0 ? 6.0f : 0.0f) + textW + swatchW;
     float x = r.getCentreX() - total * 0.5f;
 
-    if (glyph.isNotEmpty())
+    if (hasPicture)
     {
-        // fit the glyph's real ink box inside the button, centred
-        juce::GlyphArrangement ga;
-        ga.addLineOfText (musicFont, glyph, 0.0f, 0.0f);
-        juce::Path path;
-        ga.createPath (path);
-        const auto ink = path.getBounds();
-        const auto box = juce::Rectangle<float> (x, r.getY() + 5.0f, glyphW, r.getHeight() - 10.0f);
-        if (! ink.isEmpty())
+        // with a badge the picture moves up and left a little to leave the corner free
+        const bool badged = badge != Icon::None;
+        auto pic = juce::Rectangle<float> (x, r.getY() + 5.0f, picW, r.getHeight() - 10.0f);
+        if (badged) pic = pic.translated (-3.0f, -2.0f).reduced (0.0f, 1.0f);
+        if (staffLine >= 0)
+            drawOnStaff (g, ink, glyph, staffLine, pic.withSizeKeepingCentre (picW, std::min (r.getHeight() - 6.0f, 28.0f)));
+        else if (glyph.isNotEmpty())
+            fillGlyphs (g, glyph, glyphSize, pic);
+        else
         {
-            const float k = std::min (1.0f, std::min (box.getHeight() / ink.getHeight(), (box.getWidth() + 4.0f) / ink.getWidth()));
-            path.applyTransform (juce::AffineTransform::translation (-ink.getCentreX(), -ink.getCentreY())
-                                     .scaled (k)
-                                     .translated (box.getCentreX(), box.getCentreY() + glyphY * 0.0f));
-            g.fillPath (path);
+            if (icon == Icon::Tuplet) // a tuplet bracket with the ratio in its gap
+            {
+                const auto f = HouseLook::uiFont (11.0f);
+                const float tw = juce::GlyphArrangement::getStringWidth (f, getButtonText()) + 6.0f;
+                const auto b = pic.withSizeKeepingCentre (picW, 10.0f);
+                juce::Path br;
+                br.startNewSubPath (b.getX(), b.getBottom());
+                br.lineTo (b.getX(), b.getCentreY());
+                br.lineTo (b.getCentreX() - tw * 0.5f, b.getCentreY());
+                br.startNewSubPath (b.getCentreX() + tw * 0.5f, b.getCentreY());
+                br.lineTo (b.getRight(), b.getCentreY());
+                br.lineTo (b.getRight(), b.getBottom());
+                g.strokePath (br, juce::PathStrokeType (1.4f));
+                g.setFont (f);
+                g.drawText (getButtonText(), b.withSizeKeepingCentre (tw, 14.0f), juce::Justification::centred, false);
+            }
+            else
+                drawIcon (g, icon, pic.withSizeKeepingCentre (picW, 16.0f));
         }
-        x += glyphW + (textW > 0 ? 6.0f : 0.0f);
-    }
-    else if (icon != Icon::None)
-    {
-        drawIcon (g, icon, { x, r.getCentreY() - 8.0f, 16.0f, 16.0f });
-        x += 16.0f + (textW > 0 ? 6.0f : 0.0f);
+        if (badged)
+            drawIcon (g, badge, { pic.getRight() - 1.0f, r.getBottom() - 15.0f, 11.0f, 11.0f }, 1.5f);
+        x += picW + (textW > 0 ? 6.0f : 0.0f);
     }
     if (textW > 0)
     {
