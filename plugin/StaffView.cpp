@@ -1816,13 +1816,14 @@ void StaffView::drawLane (juce::Graphics& g)
         g.setColour (theme.line.withAlpha (0.5f));
         g.fillRect (juce::Rectangle<float> (mg.x + mg.width - scrollX, inner.getY(), 1.0f, inner.getHeight()));
     }
-    // every node, spread apart where several share a position; the other tracks first, so ours stay on top
+    // every node, spread apart where several share a position, drawn in layers so the edited track is always
+    // in front: 0 the other tracks, 1 our stems, 2 our nodes, 3 our selected nodes (the ones being edited)
     layoutLaneNodes();
-    for (int pass = 0; pass < 2; ++pass)
+    for (int pass = 0; pass < 4; ++pass)
         for (const auto& n : laneNodes)
         {
             const bool own = n.staff < ownCount;
-            if (own != (pass == 1)) continue;
+            if (own != (pass > 0)) continue;
             const float x = n.x - scrollX;
             if (x < -10 || x > (float) getWidth() + 10) continue;
             const auto& e = score->staves[(size_t) n.staff].measures[(size_t) n.measure].layers[(size_t) n.layer][(size_t) n.entry];
@@ -1839,10 +1840,16 @@ void StaffView::drawLane (juce::Graphics& g)
             }
             const Tick t = score->measureStart (n.measure) + score->onsetOf (n.staff, n.measure, n.layer, n.entry);
             const bool selected = editor && editor->selection().contains (n.staff, t);
+            if (pass == 3 && ! selected) continue;
+            if (pass == 2 && selected) continue;
             // the track's colour; a velocity set by hand is a filled node, one that comes from the dynamic a ring
             const auto c = selected ? theme.selection() : theme.mark();
-            g.setColour (c.withAlpha (selected ? 0.9f : 0.6f));
-            g.fillRect (juce::Rectangle<float> (x - 1.0f, y, 2.0f, inner.getBottom() - y));
+            if (pass == 1)
+            {
+                g.setColour (c.withAlpha (selected ? 0.9f : 0.6f));
+                g.fillRect (juce::Rectangle<float> (x - 1.0f, y, 2.0f, inner.getBottom() - y));
+                continue;
+            }
             g.setColour (c);
             if (e.velocity > 0 || selected)
                 g.fillEllipse (x - 4.0f, y - 4.0f, 8.0f, 8.0f);
