@@ -36,6 +36,11 @@ public:
         uint32_t colour = 0;
         int playClip = -1;     // the clip that is sounding (or -1)
         double playTick = -1;  // performance position in it (-1 = not playing)
+        double playTickStopped = -1; // own transport, stopped: where the playhead waits (-1 = none)
+        bool synced = true;    // the tempo follows Bitwig
+        // the own transports of all unsynced instances start and stop together: the newest command wins
+        uint32_t transportGen = 0;
+        bool transportPlaying = false;
     };
     void publishStatus (const Status&);          // also the heartbeat; call a few times a second
     void publishProject (const std::string& text);
@@ -54,6 +59,10 @@ public:
     void setRank (uint64_t uid, int64_t rank);
     int64_t sharedRank() const; // this instance's rank as it is on the board now
 
+    // Move another instance's own playhead (a performance tick in the clip it is showing); anyone may.
+    void requestSeek (uint64_t toUid, double tick);
+    bool takeSeek (double& tick); // a request for this instance since the last call
+
     // Edits for another instance's clip. False when its mailbox is still full.
     bool sendEdit (uint64_t toUid, int clip, const std::string& scoreText);
     // An edit someone sent us. Call finishEdit() once it is applied and published.
@@ -63,6 +72,7 @@ public:
     static int64_t nowMs();
 
 private:
+    uint32_t lastSeekGen = 0;
     struct Board;
     struct Slot;
     Board* board = nullptr;

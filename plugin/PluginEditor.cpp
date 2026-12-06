@@ -705,6 +705,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     settingsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showSettings(); };
     zoomIn.setTooltip ("Zoom in (Cmd + mouse wheel; Option + mouse wheel spaces the notes closer or further apart)");
     staff.onNoteSpacingChanged = [this] (float f) { proc.noteSpacing = f; };
+    staff.onPlayheadMoved = [this] (uint64_t key, double tick) { movePlayhead (key, tick); };
     zoomOut.setTooltip ("Zoom out");
     zoomIn.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() * 1.15f); proc.zoom = staff.getStaffSpace(); };
     zoomOut.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() / 1.15f); proc.zoom = staff.getStaffSpace(); };
@@ -863,6 +864,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         refreshToolbar();
     };
     proc.onScoreOrder = [this] { refreshOthers (true); };
+    clips.onSelectForeign = [this] (int i) { editTrack (remote.uid, i); };
     clips.onDragOut = [this] (int i, const juce::MouseEvent&) { startMidiDrag (i); };
 
     proc.onProjectReplaced = [this] {
@@ -1051,8 +1053,11 @@ void StaffPaperEditor::refreshToolbar()
     title.repaint();
     loopClip.setToggleState (sel >= 0 && sel < (int) prj.clips.size() && prj.clips[(size_t) sel].loop && prj.songClip != sel,
                              juce::dontSendNotification);
-    loopClip.setEnabled (prj.songClip != sel);
-    delClip.setEnabled (prj.clips.size() > 1);
+    // another track's clips are changed in that track's own window
+    loopClip.setEnabled (! remote.active && prj.songClip != sel);
+    delClip.setEnabled (! remote.active && prj.clips.size() > 1);
+    newClip.setEnabled (! remote.active);
+    dupClip.setEnabled (! remote.active);
 
     if (editor)
     {
@@ -1871,6 +1876,83 @@ double StaffPaperEditor::writtenTickFromPerformance (int clip, double tick) cons
     return writtenTick (proc.project.clips[(size_t) clip].score, tick);
 }
 
+double StaffPaperEditor::performanceTick (const Score& s, double written)
+{
+    double acc = 0;
+    for (int mi : playbackOrder (s))
+    {
+        const double start = (double) s.measureStart (mi), cap = (double) s.measureCapacity (mi);
+        if (written >= start && written < start + cap) return acc + (written - start);
+        acc += cap;
+    }
+    return std::max (0.0, written);
+}
+
+const Score* StaffPaperEditor::trackScore (uint64_t key, int clip) const
+{
+    const Project* prj = nullptr;
+    if (key == proc.scoreUid) prj = &proc.project;
+    else if (const auto it = peerProjects.find (key); it != peerProjects.end() && it->second.ok) prj = &it->second.project;
+    if (prj == nullptr || prj->clips.empty()) return nullptr;
+    return &prj->clips[(size_t) juce::jlimit (0, (int) prj->clips.size() - 1, clip)].score;
+}
+
+void StaffPaperEditor::updatePlayheads()
+{
+    // every track in the view: where its playhead is (playing, or waiting while its own transport is stopped),
+    // put into this view's measures
+    const auto& target = shownScore();
+    const uint64_t viewKey = remote.active ? remote.uid : proc.scoreUid;
+    std::vector<StaffView::Playhead> out;
+    auto add = [&] (uint64_t key, int playClip, double playTick, double stoppedTick, bool synced, juce::Colour colour) {
+        StaffView::Playhead ph;
+        ph.key = key;
+        ph.colour = colour;
+        ph.moving = playTick >= 0;
+        ph.draggable = ! synced;
+        const double perf = playTick >= 0 ? playTick : stoppedTick;
+        int clip = 0, shift = 0;
+        if (key == viewKey) clip = remote.active ? remote.clip : proc.project.selectedClip;
+        else if (const auto it = shownTracks.find (key); it != shownTracks.end()) { clip = it->second.clip; shift = it->second.shift; }
+        else return;
+        const auto* sc = key == viewKey ? &target : trackScore (key, clip);
+        if (sc == nullptr || perf < 0 || playClip != clip) return;
+        const double w = writtenTick (*sc, perf);
+        if (w < 0) return;
+        const int k = sc->measureAtTick ((Tick) w);
+        const int m = k - shift;
+        if (m < 0 || m >= target.numMeasures()) return;
+        ph.tick = (double) target.measureStart (m) + (w - (double) sc->measureStart (k));
+        out.push_back (ph);
+    };
+    const double own = proc.playheadTick.load(), ownStopped = proc.playheadTickStopped.load();
+    const int ownClip = (own >= 0 || ownStopped >= 0) ? proc.playheadClip.load() : -1;
+    add (proc.scoreUid, ownClip, own, ownStopped, proc.project.followHostTempo, accentColour());
+    for (const auto& p : peerList)
+        add (p.uid, p.status.playClip, p.status.playTick, p.status.playTickStopped, p.status.synced,
+             juce::Colour (p.status.colour != 0 ? p.status.colour : NumberedColours::colour (1).getARGB()).withAlpha (1.0f));
+    staff.setPlayheads (std::move (out));
+}
+
+void StaffPaperEditor::movePlayhead (uint64_t key, double viewTick)
+{
+    // from this view's measures to that track's clip, then to its performance time
+    const auto& target = shownScore();
+    const uint64_t viewKey = remote.active ? remote.uid : proc.scoreUid;
+    int clip = 0, shift = 0;
+    if (key == viewKey) clip = remote.active ? remote.clip : proc.project.selectedClip;
+    else if (const auto it = shownTracks.find (key); it != shownTracks.end()) { clip = it->second.clip; shift = it->second.shift; }
+    else return;
+    const auto* sc = key == viewKey ? &target : trackScore (key, clip);
+    if (sc == nullptr || target.numMeasures() == 0) return;
+    const int m = target.measureAtTick ((Tick) viewTick);
+    const int k = juce::jlimit (0, std::max (0, sc->numMeasures() - 1), m + shift);
+    const double w = (double) sc->measureStart (k) + (viewTick - (double) target.measureStart (m));
+    const double perf = performanceTick (*sc, w);
+    if (key == proc.scoreUid) proc.seekTo (perf);
+    else proc.bus.requestSeek (key, perf);
+}
+
 double StaffPaperEditor::writtenTick (const Score& s, double tick)
 {
     if (tick < 0) return -1;
@@ -1923,15 +2005,7 @@ void StaffPaperEditor::timerCallback()
     const double t = proc.playheadTick.load();
     if (++timerTicks % 3 == 0) refreshPeers();
     if (remote.pending) sendRemote(); // also after leaving the other track, until it arrives
-    if (remote.active)
-    {
-        double rt = -1;
-        for (const auto& p : peerList)
-            if (p.uid == remote.uid && p.status.playClip == remote.clip) rt = writtenTick (remote.score, p.status.playTick);
-        staff.setPlayheadTick (rt);
-    }
-    else
-        staff.setPlayheadTick (pc == proc.project.selectedClip ? writtenTickFromPerformance (pc, t) : -1.0);
+    updatePlayheads();
     double progress = 0;
     const int playingClip = proc.playingClip.load();
     if (playingClip >= 0 && playingClip < (int) proc.project.clips.size() && pc == playingClip && t >= 0)
@@ -1941,8 +2015,18 @@ void StaffPaperEditor::timerCallback()
         for (int mi : playbackOrder (sc)) len += (double) sc.measureCapacity (mi);
         progress = len > 0 ? t / len : 0;
     }
-    clips.setStatus (playingClip, proc.queuedClip.load(), proc.hostPlaying.load(), progress);
-    if (proc.queuedClip.load() >= 0) clips.repaint(); // blink
+    updateClipStrip();
+    if (clips.showingForeign())
+    {
+        // the edited track's own launcher state
+        for (const auto& p : peerList)
+            if (p.uid == remote.uid) clips.setStatus (p.status.playClip, -2, p.status.transportPlaying != 0, 0);
+    }
+    else
+    {
+        clips.setStatus (playingClip, proc.queuedClip.load(), proc.hostPlaying.load(), progress);
+        if (proc.queuedClip.load() >= 0) clips.repaint(); // blink
+    }
 
     static int tick = 0;
     if (++tick % 10 == 0) repaint (getLocalBounds().removeFromBottom (kStatusH));
@@ -2031,6 +2115,27 @@ void StaffPaperEditor::refreshPeers()
     refreshOthers();
 }
 
+void StaffPaperEditor::updateClipStrip()
+{
+    // the clip launcher shows the clips of the track being edited here
+    const PeerProject* pp = nullptr;
+    juce::Colour colour;
+    if (remote.active)
+        if (const auto it = peerProjects.find (remote.uid); it != peerProjects.end() && it->second.ok && ! it->second.project.clips.empty())
+        {
+            pp = &it->second;
+            colour = NumberedColours::colour (1);
+            for (const auto& p : peerList)
+                if (p.uid == remote.uid && p.status.colour != 0) colour = juce::Colour (p.status.colour).withAlpha (1.0f);
+        }
+    const uint64_t uid = pp != nullptr ? remote.uid : 0;
+    const uint32_t gen = pp != nullptr ? pp->gen : 0;
+    const int clip = pp != nullptr ? remote.clip : -1;
+    if (uid == stripUid && gen == stripGen && clip == stripClip && colour == stripColour) return;
+    stripUid = uid; stripGen = gen; stripClip = clip; stripColour = colour;
+    clips.showForeign (pp != nullptr ? &pp->project : nullptr, clip, colour);
+}
+
 void StaffPaperEditor::refreshOthers (bool force)
 {
     auto& target = shownScore();
@@ -2076,6 +2181,13 @@ void StaffPaperEditor::refreshOthers (bool force)
     // every track shows in its own numbered colour (instances never share one)
     for (auto& src : sources)
         src.colour = (src.colour != 0 ? juce::Colour (src.colour) : NumberedColours::colour (1)).withAlpha (1.0f).getARGB();
+    shownTracks.clear();
+    for (const auto& src : sources)
+    {
+        int shift = 0;
+        if (targetIsSong && src.prj->songClip == src.clip) shift = (int) std::lround (targetOffset - src.prj->offsetBars);
+        shownTracks[src.key] = { src.clip, shift, juce::Colour (src.colour) };
+    }
 
     juce::String sig;
     sig << target.numMeasures() << "|" << (juce::int64) editorUid << "|" << targetClip << "|" << (juce::int64) targetRank << "|"

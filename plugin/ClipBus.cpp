@@ -22,7 +22,7 @@ constexpr size_t kMail = 96 * 1024;  // one edited clip
 constexpr size_t kName = 64;
 constexpr int64_t kAliveMs = 4000;   // no heartbeat for this long = gone
 constexpr uint32_t kMagic = 0x46594b50; // "FYKP"
-const char* kShmName = "/fkypr.clipbus.1";
+const char* kShmName = "/fkypr.clipbus.2"; // .2: transport and seek fields
 
 static_assert (std::atomic<uint64_t>::is_always_lock_free, "shared atomics must be lock free");
 static_assert (std::atomic<int64_t>::is_always_lock_free, "shared atomics must be lock free");
@@ -84,6 +84,13 @@ struct ClipBus::Slot
     uint32_t colour;
     int32_t playClip;
     double playTick;
+    double playTickStopped;
+    uint32_t transportGen;
+    uint8_t synced, transportPlaying;
+
+    // a seek request from anyone: the tick is written, then the count moves on
+    std::atomic<uint32_t> seekGen;
+    std::atomic<double> seekTick;
 
     std::atomic<uint32_t> dataSeq;
     uint32_t gen;
@@ -195,7 +202,10 @@ void ClipBus::claim()
         s.heartbeat.store (now);
         s.rank.store (myRank);
         s.mailState.store (0);
-        seqWrite (s.statusSeq, [&] { s.name[0] = 0; s.colour = 0; s.playClip = -1; s.playTick = -1; });
+        seqWrite (s.statusSeq, [&] {
+            s.name[0] = 0; s.colour = 0; s.playClip = -1; s.playTick = -1; s.playTickStopped = -1;
+            s.transportGen = 0; s.synced = 1; s.transportPlaying = 0; });
+        lastSeekGen = s.seekGen.load(); // old requests were for the slot's last owner
         seqWrite (s.dataSeq, [&] { s.gen = ++myGen; s.dataLen = 0; });
         return;
     }
@@ -248,7 +258,34 @@ void ClipBus::publishStatus (const Status& st)
         s->colour = st.colour;
         s->playClip = st.playClip;
         s->playTick = st.playTick;
+        s->playTickStopped = st.playTickStopped;
+        s->transportGen = st.transportGen;
+        s->synced = st.synced ? 1 : 0;
+        s->transportPlaying = st.transportPlaying ? 1 : 0;
     });
+}
+
+void ClipBus::requestSeek (uint64_t toUid, double tick)
+{
+    if (! board) return;
+    for (auto& s : board->slots)
+        if (s.owner.load() == toUid)
+        {
+            s.seekTick.store (tick);
+            s.seekGen.fetch_add (1);
+            return;
+        }
+}
+
+bool ClipBus::takeSeek (double& tick)
+{
+    auto* s = mine();
+    if (! s) return false;
+    const auto g = s->seekGen.load();
+    if (g == lastSeekGen) return false;
+    lastSeekGen = g;
+    tick = s->seekTick.load();
+    return true;
 }
 
 void ClipBus::publishProject (const std::string& text)
@@ -280,9 +317,17 @@ std::vector<ClipBus::Peer> ClipBus::peers() const
         char name[kName];
         uint32_t colour = 0;
         int32_t clip = -1;
-        double tick = -1;
-        if (! seqRead (s.statusSeq, [&] { std::memcpy (name, s.name, kName); colour = s.colour; clip = s.playClip; tick = s.playTick; }))
+        double tick = -1, stoppedTick = -1;
+        uint32_t tgen = 0;
+        uint8_t synced = 1, tplaying = 0;
+        if (! seqRead (s.statusSeq, [&] {
+                std::memcpy (name, s.name, kName); colour = s.colour; clip = s.playClip; tick = s.playTick;
+                stoppedTick = s.playTickStopped; tgen = s.transportGen; synced = s.synced; tplaying = s.transportPlaying; }))
             continue;
+        p.status.playTickStopped = stoppedTick;
+        p.status.transportGen = tgen;
+        p.status.synced = synced != 0;
+        p.status.transportPlaying = tplaying != 0;
         name[kName - 1] = 0;
         p.status.trackName = juce::String::fromUTF8 (name);
         p.status.colour = colour;

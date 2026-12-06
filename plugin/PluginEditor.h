@@ -139,6 +139,11 @@ private:
         uint32_t seenGen = 0;
     } remote;
     juce::String othersSignature;
+    void updateClipStrip();
+    uint64_t stripUid = 0;
+    uint32_t stripGen = 0;
+    int stripClip = -1;
+    juce::Colour stripColour;
     int timerTicks = 0;
 
     staffpaper::Score& shownScore();
@@ -181,6 +186,13 @@ private:
     void timerCallback() override;
     double writtenTickFromPerformance (int clip, double tick) const;
     static double writtenTick (const staffpaper::Score&, double tick);
+    static double performanceTick (const staffpaper::Score&, double written); // its first time through
+    // the playheads: one per track in the view, each in its own colour and at its own timing
+    struct ShownTrack { int clip = 0; int shift = 0; juce::Colour colour; }; // their measure = ours + shift
+    std::map<uint64_t, ShownTrack> shownTracks;
+    void updatePlayheads();
+    void movePlayhead (uint64_t key, double viewTick);
+    const staffpaper::Score* trackScore (uint64_t key, int clip) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StaffPaperEditor)
 };

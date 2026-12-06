@@ -29,7 +29,19 @@ public:
 
     void setScore (staffpaper::Score* score, staffpaper::Editor* editor);
     void setKeyMap (const staffpaper::KeyMap* km) { keyMap = km; }
-    void setPlayheadTick (double tick); // < 0 hides the playhead
+    // The playheads: one per track shown (the edited one and the others in the full score), each over its own
+    // staves. A track with its own transport (tempo not synced) has a handle on top to drag it; the drop snaps
+    // to the grid (Alt or a free grid: exactly where it is dropped) and goes to onPlayheadMoved.
+    struct Playhead
+    {
+        uint64_t key = 0;      // the track (ownKey for the staves being edited)
+        double tick = -1;      // written tick in this view, < 0 hidden
+        bool moving = false;   // playing; a stopped one is drawn faint
+        bool draggable = false;
+        juce::Colour colour;
+    };
+    void setPlayheads (std::vector<Playhead>);
+    std::function<void (uint64_t key, double writtenTick)> onPlayheadMoved;
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
     // How far apart the notes are, as a factor of the normal spacing (kMinSpacing tight ... kMaxSpacing wide).
@@ -152,7 +164,12 @@ private:
     // horizontal spreading to fill the view: music spreads a little, empty measures take the rest
     float stretch = 1.0f, springs = 0, stretchEmpty = 1.0f, springsEmpty = 0;
     float scrollX = 0, scrollY = 0;
-    double playheadTick = -1;
+    std::vector<Playhead> playheads;
+    int draggedPlayhead = -1;
+    double draggedPlayheadTick = -1;
+    juce::Rectangle<float> playheadSpan (const Playhead&) const; // content coordinates, empty if not shown
+    float playheadX (double tick) const;
+    double snapToGrid (double tick) const;
     bool followCursor = true;
     Tool tool = Tool::Entry;
     int grid = 0;
@@ -190,7 +207,7 @@ private:
     staffpaper::VelocityTable velocities;
 
     // mouse
-    enum class Drag { None, Select, Velocity, LineEnd, VelocityShape } drag = Drag::None;
+    enum class Drag { None, Select, Velocity, LineEnd, VelocityShape, Playhead } drag = Drag::None;
 
     // octave lines, worked out while laying out (notes are lent to the drawing at their written octave)
     std::vector<std::array<std::vector<staffpaper::OctaveSpan>, staffpaper::kLayers>> octSpans;

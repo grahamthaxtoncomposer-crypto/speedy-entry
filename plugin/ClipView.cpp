@@ -13,7 +13,7 @@ const char* kClipColourNames[] = { "Red", "Orange", "Lime", "Green", "Teal", "Bl
 juce::Colour textOn (juce::Colour c) { return c.getPerceivedBrightness() > 0.6f ? juce::Colour (0xff171916) : juce::Colour (0xfff2f0e9); }
 }
 
-ClipView::ClipView (Project& p) : project (p)
+ClipView::ClipView (Project& p) : ownProject (p), prj (&p)
 {
     theme = { juce::Colour (0xff20231f), juce::Colour (0xff2a2d28), juce::Colour (0xfff2f0e9), juce::Colour (0xffa4a69c),
               juce::Colour (0xff41443d), juce::Colour (0xffccff66), juce::Colour (0xff3ddc97) };
@@ -41,24 +41,44 @@ void ClipView::setStatus (int p, int q, bool hp, double prog)
     repaint();
 }
 
+void ClipView::showForeign (const Project* p, int selected, juce::Colour trackColour)
+{
+    // another track is being edited here: its clips fill the strip, and a click opens one of them
+    const bool was = foreign;
+    foreign = p != nullptr;
+    if (foreign)
+    {
+        foreignCopy = *p;
+        foreignCopy.selectedClip = juce::jlimit (0, std::max (0, (int) foreignCopy.clips.size() - 1), selected);
+        foreignColour = trackColour;
+        prj = &foreignCopy;
+        finishRename (false);
+    }
+    else prj = &ownProject;
+    for (auto* b : { &stopAll, &song, &quantize }) b->setEnabled (! foreign);
+    if (was != foreign) scrollToSelected();
+    repaint();
+}
+
 juce::Colour ClipView::clipColour (int i) const
 {
-    if (i < 0 || i >= (int) project.clips.size()) return theme.trackColour;
-    const auto c = project.clips[(size_t) i].colour;
-    return c == 0 ? theme.trackColour : juce::Colour (c);
+    const auto track = foreign ? foreignColour : theme.trackColour;
+    if (i < 0 || i >= (int) prj->clips.size()) return track;
+    const auto c = prj->clips[(size_t) i].colour;
+    return c == 0 ? track : juce::Colour (c);
 }
 
 juce::String ClipView::displayName (int i) const
 {
-    if (i < 0 || i >= (int) project.clips.size()) return {};
-    const juce::String n (project.clips[(size_t) i].name);
+    if (i < 0 || i >= (int) prj->clips.size()) return {};
+    const juce::String n (prj->clips[(size_t) i].name);
     return hasOwnName (i) ? n : "Clip " + juce::String (i + 1);
 }
 
 bool ClipView::hasOwnName (int i) const
 {
-    if (i < 0 || i >= (int) project.clips.size()) return false;
-    const juce::String n = juce::String (project.clips[(size_t) i].name).trim();
+    if (i < 0 || i >= (int) prj->clips.size()) return false;
+    const juce::String n = juce::String (prj->clips[(size_t) i].name).trim();
     if (n.isEmpty() || n == "Clip") return false;
     // "Clip 3" and the like are the automatic names
     return ! (n.startsWith ("Clip ") && n.substring (5).containsOnly ("0123456789"));
@@ -96,7 +116,7 @@ int ClipView::visibleSlots() const
 {
     // every clip, then empty slots out to the edge (at least one)
     const int fit = (int) std::ceil ((slotsArea().getWidth() - kPad + scroll) / (float) (kSlot + kGap));
-    return std::max ((int) project.clips.size() + 1, fit);
+    return std::max ((int) prj->clips.size() + 1, fit);
 }
 
 int ClipView::slotAt (juce::Point<int> p) const
@@ -111,7 +131,7 @@ void ClipView::scrollToSelected()
 {
     const auto a = slotsArea().reduced (kPad, 0);
     if (a.getWidth() <= 0) { scroll = 0; return; }
-    const auto r = slotArea (project.selectedClip).translated (juce::roundToInt (scroll), 0);
+    const auto r = slotArea (prj->selectedClip).translated (juce::roundToInt (scroll), 0);
     if (r.getX() - scroll < a.getX()) scroll = (float) (r.getX() - a.getX());
     else if (r.getRight() - scroll > a.getRight()) scroll = (float) (r.getRight() - a.getRight());
     scroll = std::max (0.0f, scroll);
@@ -121,7 +141,7 @@ void ClipView::scrollToSelected()
 void ClipView::paint (juce::Graphics& g)
 {
     {
-        const float total = (float) ((int) project.clips.size() + 1) * (kSlot + kGap) + 2 * kPad;
+        const float total = (float) ((int) prj->clips.size() + 1) * (kSlot + kGap) + 2 * kPad;
         scroll = juce::jlimit (0.0f, std::max (0.0f, total - (float) slotsArea().getWidth()), scroll);
     }
     const bool dark = theme.bg.getPerceivedBrightness() < 0.5f;
@@ -129,8 +149,8 @@ void ClipView::paint (juce::Graphics& g)
     g.setColour (theme.line);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
-    song.setToggleState (playing == -1 && project.songClip >= 0, juce::dontSendNotification);
-    quantize.setButtonText (juce::String ("Q  ") + launchQuantizeName (project.quantize));
+    song.setToggleState (playing == -1 && prj->songClip >= 0, juce::dontSendNotification);
+    quantize.setButtonText (juce::String ("Q  ") + launchQuantizeName (prj->quantize));
 
     // the launcher lane: a recessed strip the slots sit in
     const auto lane = slotsArea().toFloat().reduced (0, 3);
@@ -139,7 +159,7 @@ void ClipView::paint (juce::Graphics& g)
 
     g.saveState();
     g.reduceClipRegion (slotsArea());
-    const int n = (int) project.clips.size();
+    const int n = (int) prj->clips.size();
     const int shown = visibleSlots();
     for (int i = 0; i < shown; ++i)
     {
@@ -154,7 +174,7 @@ void ClipView::paint (juce::Graphics& g)
             g.fillRoundedRectangle (r, 5.0f);
             g.setColour (theme.line.withAlpha (hot ? 1.0f : 0.6f));
             g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.0f);
-            if (i == n || hot)
+            if (! foreign && (i == n || hot))
             {
                 g.setColour (hot ? theme.text : theme.dim);
                 drawIcon (g, Icon::Plus, r.withSizeKeepingCentre (14, 14), 1.6f);
@@ -167,9 +187,9 @@ void ClipView::paint (juce::Graphics& g)
             continue;
         }
 
-        const auto& c = project.clips[(size_t) i];
+        const auto& c = prj->clips[(size_t) i];
         auto col = clipColour (i);
-        const bool selected = project.selectedClip == i;
+        const bool selected = prj->selectedClip == i;
         const bool isPlaying = playing == i;
         const bool isQueued = queued == i;
         if (! selected) col = col.withMultipliedSaturation (0.85f).withMultipliedBrightness (dark ? 0.82f : 0.95f);
@@ -226,7 +246,7 @@ void ClipView::paint (juce::Graphics& g)
         // own name along the bottom, then small marks for song / one-shot
         auto textArea = r.reduced (5, 0).withTrimmedTop (21).withTrimmedBottom (isPlaying ? 7 : 3);
         juce::String marks;
-        if (project.songClip == i) marks << "song";
+        if (prj->songClip == i) marks << "song";
         else if (! c.loop) marks << "once";
         if (hasOwnName (i))
         {
@@ -252,14 +272,15 @@ void ClipView::paint (juce::Graphics& g)
 
 void ClipView::addClip()
 {
-    const int n = (int) project.clips.size();
+    if (foreign) return; // another track's clips change in its own window
+    const int n = (int) prj->clips.size();
     Clip c;
     c.name = "Clip " + std::to_string (n + 1);
     c.colour = 0; // follows the track
     c.score = Score::makeEmpty (4);
-    if (! project.clips.empty())
+    if (! prj->clips.empty())
     {
-        const auto& prev = project.clips[(size_t) project.selectedClip].score;
+        const auto& prev = prj->clips[(size_t) prj->selectedClip].score;
         c.score.timeSig = prev.timeSig;
         c.score.keyFifths = prev.keyFifths;
         c.score.keyName = prev.keyName;
@@ -271,7 +292,7 @@ void ClipView::addClip()
         }
         c.score.playback = prev.playback;
     }
-    project.clips.push_back (c);
+    prj->clips.push_back (c);
     if (onSelect) onSelect (n);
     if (onProjectEdited) onProjectEdited();
     scrollToSelected();
@@ -279,12 +300,13 @@ void ClipView::addClip()
 
 void ClipView::duplicateClip (int i)
 {
-    if (i < 0 || i >= (int) project.clips.size()) return;
-    auto c = project.clips[(size_t) i];
+    if (foreign) return; // another track's clips change in its own window
+    if (i < 0 || i >= (int) prj->clips.size()) return;
+    auto c = prj->clips[(size_t) i];
     if (hasOwnName (i)) c.name += " copy";
     else c.name = "Clip " + std::to_string (i + 2);
-    project.clips.insert (project.clips.begin() + i + 1, c);
-    if (project.songClip > i) project.songClip++;
+    prj->clips.insert (prj->clips.begin() + i + 1, c);
+    if (prj->songClip > i) prj->songClip++;
     if (onSelect) onSelect (i + 1);
     if (onProjectEdited) onProjectEdited();
     scrollToSelected();
@@ -293,31 +315,34 @@ void ClipView::duplicateClip (int i)
 
 void ClipView::deleteClip (int i)
 {
-    if (i < 0 || i >= (int) project.clips.size() || project.clips.size() <= 1) return;
-    project.clips.erase (project.clips.begin() + i);
-    if (project.songClip == i) project.songClip = -1;
-    else if (project.songClip > i) project.songClip--;
-    project.selectedClip = std::min (std::max (0, i - (i == (int) project.clips.size() ? 1 : 0)), (int) project.clips.size() - 1);
-    if (onSelect) onSelect (project.selectedClip);
+    if (foreign) return; // another track's clips change in its own window
+    if (i < 0 || i >= (int) prj->clips.size() || prj->clips.size() <= 1) return;
+    prj->clips.erase (prj->clips.begin() + i);
+    if (prj->songClip == i) prj->songClip = -1;
+    else if (prj->songClip > i) prj->songClip--;
+    prj->selectedClip = std::min (std::max (0, i - (i == (int) prj->clips.size() ? 1 : 0)), (int) prj->clips.size() - 1);
+    if (onSelect) onSelect (prj->selectedClip);
     if (onProjectEdited) onProjectEdited();
     repaint();
 }
 
 void ClipView::toggleLoop (int i)
 {
-    if (i < 0 || i >= (int) project.clips.size() || project.songClip == i) return;
-    project.clips[(size_t) i].loop = ! project.clips[(size_t) i].loop;
+    if (foreign) return; // another track's clips change in its own window
+    if (i < 0 || i >= (int) prj->clips.size() || prj->songClip == i) return;
+    prj->clips[(size_t) i].loop = ! prj->clips[(size_t) i].loop;
     if (onProjectEdited) onProjectEdited();
     repaint();
 }
 
 void ClipView::showQuantizeMenu()
 {
+    if (foreign) return; // another track's clips change in its own window
     juce::PopupMenu m;
     m.addSectionHeader ("Launch quantize");
     for (int q = 0; q < (int) LaunchQuantize::Count; ++q)
-        m.addItem (launchQuantizeName ((LaunchQuantize) q), true, project.quantize == (LaunchQuantize) q, [this, q] {
-            project.quantize = (LaunchQuantize) q;
+        m.addItem (launchQuantizeName ((LaunchQuantize) q), true, prj->quantize == (LaunchQuantize) q, [this, q] {
+            prj->quantize = (LaunchQuantize) q;
             if (onProjectEdited) onProjectEdited();
             repaint();
         });
@@ -345,9 +370,15 @@ void ClipView::mouseDown (const juce::MouseEvent& e)
     dragFrom = -1;
     dragStarted = false;
     const auto pos = e.getPosition();
-    const int n = (int) project.clips.size();
+    const int n = (int) prj->clips.size();
     const int slot = slotAt (pos);
     if (slot < 0) return;
+    if (foreign)
+    {
+        // another track's clips: open one to edit; launching and changing them stay with that track
+        if (slot < n && ! e.mods.isPopupMenu() && onSelectForeign) onSelectForeign (slot);
+        return;
+    }
     if (slot >= n)
     {
         if (! e.mods.isPopupMenu()) addClip();
@@ -370,13 +401,13 @@ void ClipView::mouseDrag (const juce::MouseEvent& e)
 void ClipView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int slot = slotAt (e.getPosition());
-    if (slot >= 0 && slot < (int) project.clips.size() && ! launchButton (slot).contains (e.getPosition()))
+    if (! foreign && slot >= 0 && slot < (int) prj->clips.size() && ! launchButton (slot).contains (e.getPosition()))
         startRename (slot);
 }
 
 void ClipView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
 {
-    const float total = (float) ((int) project.clips.size() + 1) * (kSlot + kGap);
+    const float total = (float) ((int) prj->clips.size() + 1) * (kSlot + kGap);
     const float d = (std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY) * 300.0f;
     scroll = juce::jlimit (0.0f, std::max (0.0f, total + 2 * kPad - (float) slotsArea().getWidth()), scroll - d);
     repaint();
@@ -384,14 +415,15 @@ void ClipView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDe
 
 void ClipView::startRename (int i)
 {
-    if (i < 0 || i >= (int) project.clips.size()) return;
-    project.selectedClip = i;
+    if (foreign) return; // another track's clips change in its own window
+    if (i < 0 || i >= (int) prj->clips.size()) return;
+    prj->selectedClip = i;
     scrollToSelected();
     renaming = i;
     auto r = slotArea (i);
     nameEditor.setBounds (r.getX() - 4, r.getY() + 8, std::max (150, r.getWidth() + 8), 26);
     nameEditor.setFont (juce::FontOptions (HouseLook::uiFontName(), 13.0f, juce::Font::plain));
-    nameEditor.setText (hasOwnName (i) ? juce::String (project.clips[(size_t) i].name) : juce::String(), false);
+    nameEditor.setText (hasOwnName (i) ? juce::String (prj->clips[(size_t) i].name) : juce::String(), false);
     nameEditor.setTextToShowWhenEmpty ("Clip " + juce::String (i + 1), theme.dim);
     nameEditor.setVisible (true);
     nameEditor.toFront (true);
@@ -405,61 +437,62 @@ void ClipView::finishRename (bool keep)
     const int i = renaming;
     renaming = -1;
     nameEditor.setVisible (false);
-    if (keep && i < (int) project.clips.size())
+    if (keep && i < (int) prj->clips.size())
     {
         auto t = nameEditor.getText().trim();
-        project.clips[(size_t) i].name = (t.isEmpty() ? "Clip " + juce::String (i + 1) : t).toStdString();
+        prj->clips[(size_t) i].name = (t.isEmpty() ? "Clip " + juce::String (i + 1) : t).toStdString();
         if (onProjectEdited) onProjectEdited();
     }
-    if (onSelect) onSelect (project.selectedClip);
+    if (onSelect) onSelect (prj->selectedClip);
     repaint();
 }
 
 void ClipView::showClipMenu (int i)
 {
+    if (foreign) return; // another track's clips change in its own window
     juce::PopupMenu m;
     auto changed = [this] { if (onProjectEdited) onProjectEdited(); repaint(); };
     m.addItem ("Launch", [this, i] { if (onLaunch) onLaunch (i); });
     m.addItem ("Rename", [this, i] { startRename (i); });
-    m.addItem ("Loop", project.songClip != i, project.clips[(size_t) i].loop, [this, i, changed] {
-        project.clips[(size_t) i].loop = ! project.clips[(size_t) i].loop;
+    m.addItem ("Loop", prj->songClip != i, prj->clips[(size_t) i].loop, [this, i, changed] {
+        prj->clips[(size_t) i].loop = ! prj->clips[(size_t) i].loop;
         changed();
     });
-    m.addItem ("Song clip (follows Bitwig's timeline)", true, project.songClip == i, [this, i, changed] {
-        project.songClip = project.songClip == i ? -1 : i;
+    m.addItem ("Song clip (follows Bitwig's timeline)", true, prj->songClip == i, [this, i, changed] {
+        prj->songClip = prj->songClip == i ? -1 : i;
         changed();
     });
     m.addItem ("Duplicate", [this, i] { duplicateClip (i); });
     m.addItem ("Move left", i > 0, false, [this, i, changed] {
-        std::swap (project.clips[(size_t) i], project.clips[(size_t) i - 1]);
-        if (project.selectedClip == i) project.selectedClip--;
-        if (project.songClip == i) project.songClip--; else if (project.songClip == i - 1) project.songClip++;
+        std::swap (prj->clips[(size_t) i], prj->clips[(size_t) i - 1]);
+        if (prj->selectedClip == i) prj->selectedClip--;
+        if (prj->songClip == i) prj->songClip--; else if (prj->songClip == i - 1) prj->songClip++;
         changed();
     });
-    m.addItem ("Move right", i + 1 < (int) project.clips.size(), false, [this, i, changed] {
-        std::swap (project.clips[(size_t) i], project.clips[(size_t) i + 1]);
-        if (project.selectedClip == i) project.selectedClip++;
-        if (project.songClip == i) project.songClip++; else if (project.songClip == i + 1) project.songClip--;
+    m.addItem ("Move right", i + 1 < (int) prj->clips.size(), false, [this, i, changed] {
+        std::swap (prj->clips[(size_t) i], prj->clips[(size_t) i + 1]);
+        if (prj->selectedClip == i) prj->selectedClip++;
+        if (prj->songClip == i) prj->songClip++; else if (prj->songClip == i + 1) prj->songClip--;
         changed();
     });
     juce::PopupMenu colour;
-    colour.addItem ("Track colour", true, project.clips[(size_t) i].colour == 0, [this, i, changed] {
-        project.clips[(size_t) i].colour = 0;
+    colour.addItem ("Track colour", true, prj->clips[(size_t) i].colour == 0, [this, i, changed] {
+        prj->clips[(size_t) i].colour = 0;
         changed();
     });
     for (size_t k = 0; k < std::size (kClipColours); ++k)
     {
         const auto c = kClipColours[k];
-        colour.addColouredItem (2000 + (int) k, kClipColourNames[k], juce::Colour (c), true, project.clips[(size_t) i].colour == c);
+        colour.addColouredItem (2000 + (int) k, kClipColourNames[k], juce::Colour (c), true, prj->clips[(size_t) i].colour == c);
     }
     m.addSubMenu ("Colour", colour);
     m.addSeparator();
-    m.addItem ("Delete", project.clips.size() > 1, false, [this, i] { deleteClip (i); });
+    m.addItem ("Delete", prj->clips.size() > 1, false, [this, i] { deleteClip (i); });
     juce::Component::SafePointer<ClipView> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (slotArea (i))).withParentComponent (getTopLevelComponent()),
                      [safe, i] (int r) {
                          if (! safe || r < 2000) return;
-                         safe->project.clips[(size_t) i].colour = kClipColours[(size_t) (r - 2000)];
+                         safe->prj->clips[(size_t) i].colour = kClipColours[(size_t) (r - 2000)];
                          if (safe->onProjectEdited) safe->onProjectEdited();
                          safe->repaint();
                      });

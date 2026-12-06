@@ -338,10 +338,14 @@ int StaffView::otherAt (juce::Point<float> p) const
     return groupOf[(size_t) best];
 }
 
-void StaffView::setPlayheadTick (double t)
+void StaffView::setPlayheads (std::vector<Playhead> p)
 {
-    if (std::abs (t - playheadTick) < 1.0) return;
-    playheadTick = t;
+    bool same = p.size() == playheads.size();
+    for (size_t i = 0; same && i < p.size(); ++i)
+        same = p[i].key == playheads[i].key && std::abs (p[i].tick - playheads[i].tick) < 1.0 && p[i].moving == playheads[i].moving
+               && p[i].draggable == playheads[i].draggable && p[i].colour == playheads[i].colour;
+    if (same) return;
+    playheads = std::move (p);
     repaint();
 }
 
@@ -1560,21 +1564,66 @@ void StaffView::drawCursor (juce::Graphics& g)
                 juce::Justification::centredLeft);
 }
 
-void StaffView::drawPlayhead (juce::Graphics& g)
+float StaffView::playheadX (double tick) const
 {
-    if (playheadTick < 0 || geo.measures.empty()) return;
-    double t = playheadTick;
+    double t = tick;
     for (int m = 0; m < (int) geo.measures.size(); ++m)
     {
         const Tick cap = score->measureCapacity (m);
-        if (t < (double) cap || m + 1 == (int) geo.measures.size())
-        {
-            const float x = xForTick (m, (Tick) t);
-            g.setColour (theme.playhead);
-            g.fillRect (juce::Rectangle<float> (x, rowTop() - space * 4, 2.0f, rowBottom() - rowTop() + space * 8));
-            return;
-        }
+        if (t < (double) cap || m + 1 == (int) geo.measures.size()) return xForTick (m, (Tick) t);
         t -= (double) cap;
+    }
+    return 0;
+}
+
+juce::Rectangle<float> StaffView::playheadSpan (const Playhead& p) const
+{
+    // over the staves of that track only
+    float top = 1e9f, bottom = -1e9f;
+    for (int s = 0; s < (int) middleY.size() && s < (int) groupOf.size(); ++s)
+    {
+        const int g = groupOf[(size_t) s];
+        const bool mine = g < 0 ? p.key == ownKey : (g < (int) others.size() && others[(size_t) g].key == p.key);
+        if (! mine) continue;
+        top = std::min (top, mid (s) - space * 3.5f);
+        bottom = std::max (bottom, mid (s) + space * 3.5f);
+    }
+    if (top > bottom) return {};
+    return { 0, top, 1, bottom - top }; // only the height matters
+}
+
+double StaffView::snapToGrid (double tick) const
+{
+    if (grid <= 0 || score->numMeasures() == 0) return tick;
+    const int m = score->measureAtTick ((Tick) tick);
+    const Tick ms = score->measureStart (m);
+    if (grid >= 10) return (double) ms; // measure
+    const Tick g = std::max<Tick> (1, gridTicks (m));
+    return (double) (ms + (Tick) std::llround ((tick - (double) ms) / (double) g) * g);
+}
+
+void StaffView::drawPlayhead (juce::Graphics& g)
+{
+    if (geo.measures.empty()) return;
+    for (int i = 0; i < (int) playheads.size(); ++i)
+    {
+        const auto& p = playheads[(size_t) i];
+        const double tick = i == draggedPlayhead ? draggedPlayheadTick : p.tick;
+        auto span = playheadSpan (p);
+        if (tick < 0 || span.isEmpty()) continue;
+        const float x = playheadX (tick);
+        const auto c = p.colour.withMultipliedAlpha (p.moving || i == draggedPlayhead ? 1.0f : 0.55f);
+        g.setColour (c);
+        g.fillRect (juce::Rectangle<float> (x - 1.0f, span.getY(), 2.0f, span.getHeight()));
+        if (p.draggable)
+        {
+            // the handle: a small tab on top, pointing down at the line
+            juce::Path h;
+            const float y = span.getY();
+            h.addRoundedRectangle (x - 6.0f, y - 12.0f, 12.0f, 8.0f, 2.5f);
+            h.addTriangle (x - 6.0f, y - 5.0f, x + 6.0f, y - 5.0f, x, y + 1.0f);
+            g.fillPath (h);
+        }
     }
 }
 
@@ -2262,6 +2311,27 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
     dragStart = dragNow = e.position;
     drag = Drag::None;
 
+    // a playhead's handle: drag that track's playhead
+    if (! (showLane && laneArea().contains (e.position)))
+    {
+        const auto c = e.position + juce::Point<float> (scrollX, scrollY);
+        for (int i = (int) playheads.size() - 1; i >= 0; --i)
+        {
+            const auto& p = playheads[(size_t) i];
+            const auto span = playheadSpan (p);
+            if (! p.draggable || p.tick < 0 || span.isEmpty()) continue;
+            const float x = playheadX (p.tick);
+            if (juce::Rectangle<float> (x - 8.0f, span.getY() - 14.0f, 16.0f, 18.0f).contains (c))
+            {
+                draggedPlayhead = i;
+                draggedPlayheadTick = p.tick;
+                drag = Drag::Playhead;
+                repaint();
+                return;
+            }
+        }
+    }
+
     // octave lines: drag a picked line's end to another note, or pick a line
     if (const auto* h = pickedHit(); h && h->kind < 6)
         for (int end = 0; end < (h->twoEnds ? 2 : 1); ++end)
@@ -2387,6 +2457,13 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
 {
     dragNow = e.position;
     if (drag == Drag::LineEnd) { repaint(); return; }
+    if (drag == Drag::Playhead)
+    {
+        const double t = tickAtX (e.position.x + scrollX);
+        draggedPlayheadTick = e.mods.isAltDown() ? t : snapToGrid (t);
+        repaint();
+        return;
+    }
     if (drag == Drag::VelocityShape)
     {
         if (laneTool == LaneTool::Draw)
@@ -2417,6 +2494,19 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
 
 void StaffView::mouseUp (const juce::MouseEvent& e)
 {
+    if (drag == Drag::Playhead)
+    {
+        drag = Drag::None;
+        if (draggedPlayhead >= 0 && draggedPlayhead < (int) playheads.size())
+        {
+            auto& p = playheads[(size_t) draggedPlayhead];
+            p.tick = draggedPlayheadTick;
+            if (onPlayheadMoved) onPlayheadMoved (p.key, draggedPlayheadTick);
+        }
+        draggedPlayhead = -1;
+        repaint();
+        return;
+    }
     if (drag == Drag::LineEnd)
     {
         drag = Drag::None;

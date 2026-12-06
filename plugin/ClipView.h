@@ -33,6 +33,10 @@ public:
     // The colour a clip is drawn in: its own, or the track's when it follows the track.
     juce::Colour clipColour (int i) const;
     void scrollToSelected();
+    // Show another track's clips (nullptr = our own again). selected = the clip edited there.
+    void showForeign (const staffpaper::Project* p, int selected, juce::Colour trackColour);
+    bool showingForeign() const { return foreign; }
+    std::function<void (int)> onSelectForeign; // a click on one of those clips
     int rightReserve = 0; // room on the right for the window's own buttons
 
     // clip actions (also used by the window's buttons)
@@ -55,7 +59,11 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    staffpaper::Project& project;
+    staffpaper::Project& ownProject;
+    staffpaper::Project* prj;          // the clips shown: our own, or the edited track's copy
+    staffpaper::Project foreignCopy;
+    bool foreign = false;
+    juce::Colour foreignColour;
     Theme theme;
     int playing = -1, queued = -2;
     bool hostPlaying = false;

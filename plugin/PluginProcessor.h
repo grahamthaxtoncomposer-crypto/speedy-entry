@@ -63,9 +63,12 @@ public:
     void returnToSong();         // back to the song clip following Bitwig's timeline
 
     // own transport (sync off)
-    void ownPlay() { ownPlaying.store (true); }
-    void ownStop() { ownPlaying.store (false); }
+    // Play and Stop start and stop every unsynced instance together (each at its own tempo).
+    void ownPlay() { ownTransport (true); }
+    void ownStop() { ownTransport (false); }
     void ownRewind() { rewindRequest.store (true); }
+    // Move the own playhead to a performance tick in the clip it is showing (sync off only).
+    void seekTo (double tick) { seekRequest.store (std::max (0.0, tick)); }
     std::atomic<double> ownTempo { 120.0 };
 
     // ---- status for the UI (written by the audio thread)
@@ -77,6 +80,7 @@ public:
     std::atomic<int> playingClip { -1 }; // -1 = song clip (or nothing)
     std::atomic<int> queuedClip { -2 };  // -2 = nothing queued, -1 = stop queued
     std::atomic<double> playheadTick { -1.0 };
+    std::atomic<double> playheadTickStopped { -1.0 }; // own transport stopped: where it waits
     std::atomic<int> playheadClip { -1 };
     std::atomic<bool> silent { false };   // launcher stopped
 
@@ -133,6 +137,9 @@ private:
 
     // own transport
     std::atomic<bool> rewindRequest { false };
+    std::atomic<double> seekRequest { -1.0 };
+    uint32_t transportGen = 0;
+    void ownTransport (bool play);
     double ownBeat = 0;
 
     std::array<std::atomic<uint32_t>, 4> held {};

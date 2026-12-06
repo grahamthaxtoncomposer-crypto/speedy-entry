@@ -29,8 +29,25 @@ StaffPaperProcessor::~StaffPaperProcessor()
 
 // ---------------------------------------------------------------- the clip board (message thread)
 
+void StaffPaperProcessor::ownTransport (bool play)
+{
+    // a newer command than any instance has given, so every unsynced instance follows it
+    uint32_t newest = transportGen;
+    for (const auto& p : bus.peers()) newest = std::max (newest, p.status.transportGen);
+    transportGen = newest + 1;
+    ownPlaying.store (play);
+}
+
 void StaffPaperProcessor::timerCallback()
 {
+    // test aid (Linux test machine without an audio device): drive the audio callback from here
+    if (std::getenv ("FKYPR_FAKE_AUDIO") != nullptr)
+    {
+        juce::AudioBuffer<float> buf (2, (int) (sampleRate / 15.0));
+        buf.clear();
+        juce::MidiBuffer m;
+        processBlock (buf, m);
+    }
     // someone may have moved our staff in the score
     const auto shared = bus.sharedRank();
     if (shared != scoreRank)
@@ -73,12 +90,26 @@ void StaffPaperProcessor::timerCallback()
         if (colourChanged) { cacheState(); projectDirty = true; }
     }
 
+    // the unsynced instances' own transports start and stop together; seeks from other windows
+    const bool synced = project.followHostTempo;
+    for (const auto& p : bus.peers())
+        if (! p.status.synced && p.status.transportGen > transportGen)
+        {
+            transportGen = p.status.transportGen;
+            if (! synced) ownPlaying.store (p.status.transportPlaying);
+        }
+    if (double t; bus.takeSeek (t) && ! synced) seekTo (t);
+
     ClipBus::Status st;
     st.trackName = trackName.isNotEmpty() ? trackName : juce::String ("Track");
     st.colour = NumberedColours::colour (project.colourNumber).getARGB();
     const double tick = playheadTick.load();
-    st.playClip = tick >= 0 ? playheadClip.load() : -1;
+    st.playClip = tick >= 0 || (! project.followHostTempo && playheadTickStopped.load() >= 0) ? playheadClip.load() : -1;
     st.playTick = tick;
+    st.playTickStopped = synced ? -1.0 : playheadTickStopped.load();
+    st.synced = synced;
+    st.transportGen = transportGen;
+    st.transportPlaying = ownPlaying.load();
     bus.publishStatus (st);
 
     // an edit another window made to one of our clips
@@ -364,6 +395,16 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             scheduler.allNotesOff (0, [this] (int s, bool, int ch, int note, int) { out.addEvent (juce::MidiMessage::noteOff (ch, note), s); });
             scheduler.reset();
         }
+        if (const double t = seekRequest.exchange (-1.0); t >= 0)
+        {
+            // to that tick of what is showing: the launched clip, else the song clip, else the timeline
+            const double bar = (hostHasMeter.load() ? hostNum.load() : 4) * 4.0 / juce::jmax (1, hostHasMeter.load() ? hostDen.load() : 4);
+            if (activeClip >= 0) ownBeat = clipStartBeat + t / PPQ;
+            else if (set->songClip >= 0) ownBeat = set->offsetBars * bar + t / PPQ;
+            else ownBeat = t / PPQ;
+            scheduler.allNotesOff (0, [this] (int s, bool, int ch, int note, int) { out.addEvent (juce::MidiMessage::noteOff (ch, note), s); });
+            scheduler.reset();
+        }
         playing = ownPlaying.load();
         beat = ownBeat;
         bpm = ownTempo.load();
@@ -526,16 +567,21 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         double rel = beat - clipStartBeat;
         if (set->loop[(size_t) activeClip]) rel = std::fmod (std::max (0.0, rel), len);
         playheadTick.store (playing ? rel * PPQ : -1.0);
+        playheadTickStopped.store (! playing && ! set->sync ? rel * PPQ : -1.0);
         playheadClip.store (activeClip);
     }
     else if (! stopped && set->songClip >= 0)
     {
         const double rel = beat - set->offsetBars * beatsPerBar;
         playheadTick.store (playing && rel >= 0 ? rel * PPQ : -1.0);
+        playheadTickStopped.store (! playing && ! set->sync ? std::max (0.0, rel) * PPQ : -1.0);
         playheadClip.store (set->songClip);
     }
     else
+    {
         playheadTick.store (-1.0);
+        playheadTickStopped.store (-1.0);
+    }
 
     midi.swapWith (out);
 }
