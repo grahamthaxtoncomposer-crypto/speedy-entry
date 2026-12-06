@@ -254,6 +254,10 @@ struct Score
     TimeSig timeSig;   // opening meter
     int keyFifths = 0; // opening key
     int keyName = -1;  // its root and scale (keyCode), -1 = just the signature
+    // velocity lane: how far the nodes that share a position (chords, layers, staves, other tracks) are
+    // spread apart, 0 = not at all ... kSpreadSteps = as far as they go without reaching the next note's
+    static constexpr int kSpreadSteps = 1000;
+    int velocitySpread = 0;
     std::vector<MeasureInfo> measures;
     std::vector<Staff> staves;
     PlaybackSettings playback;

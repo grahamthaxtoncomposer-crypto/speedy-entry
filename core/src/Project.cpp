@@ -132,9 +132,10 @@ namespace
 
     void writeScore (Writer& w, const Score& s)
     {
-        w.tok ("score").num (5).nl();
+        w.tok ("score").num (6).nl();
         w.tok ("title").str (s.title).nl();
         w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok ("key").num (s.keyFifths).num (s.keyName).nl();
+        w.tok ("spread").num (s.velocitySpread).nl();
         const auto& pb = s.playback;
         w.tok ("playback").real (pb.normalLength).real (pb.staccatoLength).num (pb.staccatoVelocity)
             .real (pb.tenutoLength).real (pb.legatoOverlap).real (pb.slurEndLength)
@@ -188,7 +189,7 @@ namespace
         s = Score {};
         r.expect ("score");
         const auto version = r.num();
-        if (version < 1 || version > 5) r.fail ("unsupported score version");
+        if (version < 1 || version > 6) r.fail ("unsupported score version");
         r.expect ("title");
         s.title = r.str();
         r.expect ("meter");
@@ -197,6 +198,11 @@ namespace
         r.expect ("key");
         s.keyFifths = (int) r.num();
         if (version >= 5) s.keyName = std::max (-1, (int) r.num());
+        if (version >= 6)
+        {
+            r.expect ("spread");
+            s.velocitySpread = (int) std::clamp<long long> (r.num(), 0, Score::kSpreadSteps);
+        }
         r.expect ("playback");
         auto& pb = s.playback;
         pb.normalLength = r.real();

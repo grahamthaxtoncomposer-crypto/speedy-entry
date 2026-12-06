@@ -109,7 +109,7 @@ if(STAFFPAPER_BUILD_PLUGIN)
 
     # Offscreen render check used in CI: draws a sample score to a PNG.
     juce_add_console_app(StaffPaperRenderCheck PRODUCT_NAME "StaffPaperRenderCheck")
-    target_sources(StaffPaperRenderCheck PRIVATE tools/RenderCheck.cpp plugin/StaffView.cpp plugin/Glyphs.cpp)
+    target_sources(StaffPaperRenderCheck PRIVATE tools/RenderCheck.cpp plugin/StaffView.cpp plugin/Widgets.cpp plugin/HouseLook.cpp plugin/Glyphs.cpp)
     target_include_directories(StaffPaperRenderCheck PRIVATE plugin)
     target_compile_definitions(StaffPaperRenderCheck PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 STAFFPAPER_NO_PROCESSOR=1 PLUGIN_DISPLAY_NAME="${PLUGIN_DISPLAY_NAME}")
     target_link_libraries(StaffPaperRenderCheck PRIVATE staffpaper_core staffpaper_fonts

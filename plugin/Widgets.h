@@ -11,7 +11,7 @@ enum class Icon
     Copy, Cut, Paste, Erase, Bars, Menu, Staff,
     // notation pictures
     Tie, SlurStart, SlurEnd, Beam, BeamBreak, BeamFlat, StemFlip, Hide, SelectBox, SelectAll, SelectMeasure,
-    Metronome, GrandStaff, Frame, Clip, Transpose, Move, Tuplet,
+    Metronome, GrandStaff, Frame, Clip, Transpose, Move, Tuplet, LineTool, CurveTool,
     // small corner badges (drawn on top of a picture)
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure
 };

@@ -408,6 +408,24 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             strokeIt();
             return;
 
+        case Icon::LineTool:
+            line (2.5f, 13, 13.5f, 3);
+            strokeIt();
+            p.clear();
+            p.addEllipse (P (1, 11.5f).x, P (1, 11.5f).y, 3 * s, 3 * s);
+            p.addEllipse (P (12, 1.5f).x, P (12, 1.5f).y, 3 * s, 3 * s);
+            fillIt();
+            return;
+        case Icon::CurveTool:
+            p.startNewSubPath (P (2.5f, 13));
+            p.quadraticTo (P (12, 13), P (13.5f, 3));
+            strokeIt();
+            p.clear();
+            p.addEllipse (P (1, 11.5f).x, P (1, 11.5f).y, 3 * s, 3 * s);
+            p.addEllipse (P (12, 1.5f).x, P (12, 1.5f).y, 3 * s, 3 * s);
+            fillIt();
+            return;
+
         // ---- badges ----
         case Icon::ArrowUp:    line (8, 14, 8, 2.5f); arrowHead (8, 2.5f, 0, -1); strokeIt(); return;
         case Icon::ArrowDown:  line (8, 2, 8, 13.5f); arrowHead (8, 13.5f, 0, 1); strokeIt(); return;

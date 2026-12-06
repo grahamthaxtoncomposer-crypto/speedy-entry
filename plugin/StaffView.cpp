@@ -91,6 +91,67 @@ StaffView::StaffView()
     setWantsKeyboardFocus (true);
     setMouseClickGrabsKeyboardFocus (true);
     setOpaque (true);
+    static const char* tips[4] = {
+        "Velocity: pick and drag (selected notes move together; double-click goes back to the dynamic)",
+        "Velocity: draw freehand across the notes",
+        "Velocity: straight line (drag from the first velocity to the last)",
+        "Velocity: curve (drag; Shift bends the other way, the mouse wheel bends more or less)" };
+    for (int k = 0; k < 4; ++k)
+    {
+        auto& b = laneButtons[(size_t) k];
+        b.setRadioGroupId (991);
+        b.setTooltip (tips[k]);
+        b.setWantsKeyboardFocus (false);
+        b.setMouseClickGrabsKeyboardFocus (false);
+        b.setConnectedEdges ((k > 0 ? juce::Button::ConnectedOnLeft : 0) | (k < 3 ? juce::Button::ConnectedOnRight : 0));
+        b.onClick = [this, k] { setLaneTool ((LaneTool) k); };
+        addAndMakeVisible (b);
+    }
+    laneButtons[0].setToggleState (true, juce::dontSendNotification);
+
+    // spread: how far apart the nodes that share a position are drawn (kept with the clip, seen by every track)
+    spreadSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    spreadSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    spreadSlider.setRange (0, Score::kSpreadSteps, 1);
+    spreadSlider.setVelocityBasedMode (false);
+    spreadSlider.setMouseDragSensitivity (Score::kSpreadSteps * 2); // fine: half a step per pixel; Shift is finer still
+    spreadSlider.setVelocityModeParameters (0.2, 1, 0.0, true, juce::ModifierKeys::shiftModifier);
+    spreadSlider.setDoubleClickReturnValue (true, 0);
+    spreadSlider.setWantsKeyboardFocus (false);
+    spreadSlider.setTooltip ("Spread velocities that share a position (this clip, seen by every track; Shift is finer, double-click resets)");
+    spreadSlider.onDragStart = [this] { if (editor) editor->checkpoint(); };
+    spreadSlider.onValueChange = [this] {
+        if (! score) return;
+        score->velocitySpread = (int) spreadSlider.getValue();
+        if (onScoreEdited) onScoreEdited();
+        repaint();
+    };
+    spreadSlider.onDragEnd = [this] { if (editor) editor->edited(); };
+    addAndMakeVisible (spreadSlider);
+}
+
+void StaffView::resized()
+{
+    spacingDirty = true;
+    const auto header = laneArea().removeFromTop (kLaneHeaderH).reduced (0, 3).toNearestInt();
+    int x = 84;
+    for (auto& b : laneButtons)
+    {
+        b.setVisible (showLane);
+        b.setBounds (x, header.getY(), 30, header.getHeight());
+        x += 30;
+    }
+    spreadSlider.setVisible (showLane);
+    spreadSlider.setBounds (header.withLeft (getWidth() - 10 - 150).withWidth (150));
+}
+
+void StaffView::setLaneTool (LaneTool t)
+{
+    laneTool = t;
+    for (int k = 0; k < 4; ++k)
+        laneButtons[(size_t) k].setToggleState (k == (int) t, juce::dontSendNotification);
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+    repaint();
 }
 
 // ---------------------------------------------------------------- theme
@@ -321,6 +382,17 @@ bool StaffView::layerDimmed (int layer) const
 juce::Rectangle<float> StaffView::laneArea() const
 {
     return getLocalBounds().toFloat().removeFromBottom (laneHeight());
+}
+
+juce::Rectangle<float> StaffView::laneInner() const
+{
+    return laneArea().withTrimmedTop (kLaneHeaderH + 4.0f).withTrimmedBottom (8.0f);
+}
+
+int StaffView::velocityAt (float y) const
+{
+    const auto in = laneInner();
+    return juce::jlimit (1, 127, juce::roundToInt ((in.getBottom() - y) / std::max (1.0f, in.getHeight()) * 127.0f));
 }
 
 // ---------------------------------------------------------------- layout
@@ -1695,54 +1767,210 @@ void StaffView::drawLane (juce::Graphics& g)
     g.fillRect (area);
     g.setColour (theme.line);
     g.fillRect (area.withHeight (1.0f));
-    const auto inner = area.reduced (0, 10).withTrimmedTop (4);
-    for (int k = 1; k <= 3; ++k)
+    const auto inner = laneInner();
+    for (int k = 0; k <= 4; ++k)
     {
         const float y = inner.getBottom() - inner.getHeight() * (float) k / 4.0f;
-        g.setColour (theme.line.withAlpha (0.6f));
+        g.setColour (theme.line.withAlpha (k == 0 || k == 4 ? 0.35f : 0.6f));
         g.fillRect (juce::Rectangle<float> (area.getX(), y, area.getWidth(), 1.0f));
     }
+    // header: the name, the tools (buttons), then the tracks shown: the one being edited, the others greyed
+    auto header = area.withHeight (kLaneHeaderH).withTrimmedLeft (8);
     g.setColour (theme.muted);
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-    g.drawText ("VELOCITY", area.reduced (8, 4).removeFromTop (14), juce::Justification::topLeft);
+    g.drawText ("VELOCITY", header.removeFromLeft (70), juce::Justification::centredLeft);
+    header.removeFromLeft (4 * 30 + 16 + 6);
+    {
+        // the spread slider's caption, and its value kept in step with the clip
+        auto cap = header.removeFromRight (10 + 150 + 52).removeFromLeft (52);
+        g.setColour (theme.muted);
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.drawText ("SPREAD", cap, juce::Justification::centredRight);
+        if (score && ! spreadSlider.isMouseButtonDown())
+            spreadSlider.setValue (score->velocitySpread, juce::dontSendNotification);
+    }
+    auto chip = [&] (const juce::String& name, juce::Colour c, bool editable) {
+        const auto f = juce::FontOptions (11.0f, editable ? juce::Font::bold : juce::Font::plain);
+        const float w = juce::GlyphArrangement::getStringWidth (f, name) + 16.0f;
+        if (w > header.getWidth()) return;
+        auto r = header.removeFromLeft (w);
+        header.removeFromLeft (10);
+        g.setColour (c.withAlpha (editable ? 1.0f : 0.45f));
+        g.fillEllipse (r.getX(), r.getCentreY() - 3.5f, 7.0f, 7.0f);
+        g.setColour (editable ? theme.ink : theme.muted);
+        g.setFont (f);
+        g.drawText (name, r.withTrimmedLeft (11), juce::Justification::centredLeft);
+    };
+    if (! others.empty())
+    {
+        chip ((ownLabel.isNotEmpty() ? ownLabel : juce::String ("This track")) + " (edited)", theme.mark(), true);
+        for (const auto& o : others) chip (o.label, o.colour, false);
+    }
     if (! score) return;
 
     g.saveState();
-    g.reduceClipRegion (area.toNearestInt());
-    const auto col = theme.mark();
+    g.reduceClipRegion (laneArea().withTrimmedTop (kLaneHeaderH).toNearestInt());
     for (int m = 0; m < (int) geo.measures.size(); ++m)
     {
         const auto& mg = geo.measures[(size_t) m];
-        if (mg.x + mg.width - scrollX < 0 || mg.x - scrollX > (float) getWidth()) continue;
         g.setColour (theme.line.withAlpha (0.5f));
-        g.fillRect (juce::Rectangle<float> (mg.x + mg.width - scrollX, area.getY(), 1.0f, area.getHeight()));
-        for (int s = 0; s < std::min ((int) score->staves.size(), ownCount); ++s)
+        g.fillRect (juce::Rectangle<float> (mg.x + mg.width - scrollX, inner.getY(), 1.0f, inner.getHeight()));
+    }
+    // every node, spread apart where several share a position; the other tracks first, so ours stay on top
+    layoutLaneNodes();
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto& n : laneNodes)
+        {
+            const bool own = n.staff < ownCount;
+            if (own != (pass == 1)) continue;
+            const float x = n.x - scrollX;
+            if (x < -10 || x > (float) getWidth() + 10) continue;
+            const auto& e = score->staves[(size_t) n.staff].measures[(size_t) n.measure].layers[(size_t) n.layer][(size_t) n.entry];
+            const int v = velocities[(size_t) n.staff][(size_t) n.measure][(size_t) n.layer][(size_t) n.entry];
+            const float y = inner.getBottom() - inner.getHeight() * (float) v / 127.0f;
+            if (! own)
+            {
+                const auto c = otherInk (n.staff);
+                g.setColour (c.withAlpha (0.35f));
+                g.fillRect (juce::Rectangle<float> (x - 0.5f, y, 1.0f, inner.getBottom() - y));
+                g.setColour (c.withAlpha (0.75f));
+                g.drawEllipse (x - 3.0f, y - 3.0f, 6.0f, 6.0f, 1.2f);
+                continue;
+            }
+            const Tick t = score->measureStart (n.measure) + score->onsetOf (n.staff, n.measure, n.layer, n.entry);
+            const bool selected = editor && editor->selection().contains (n.staff, t);
+            // the track's colour; a velocity set by hand is a filled node, one that comes from the dynamic a ring
+            const auto c = selected ? theme.selection() : theme.mark();
+            g.setColour (c.withAlpha (selected ? 0.9f : 0.6f));
+            g.fillRect (juce::Rectangle<float> (x - 1.0f, y, 2.0f, inner.getBottom() - y));
+            g.setColour (c);
+            if (e.velocity > 0 || selected)
+                g.fillEllipse (x - 4.0f, y - 4.0f, 8.0f, 8.0f);
+            else
+            {
+                g.setColour (theme.panel);
+                g.fillEllipse (x - 4.0f, y - 4.0f, 8.0f, 8.0f);
+                g.setColour (c);
+                g.drawEllipse (x - 3.5f, y - 3.5f, 7.0f, 7.0f, 1.6f);
+            }
+            if (selected)
+            {
+                g.setColour (theme.paper);
+                g.drawEllipse (x - 4.0f, y - 4.0f, 8.0f, 8.0f, 1.0f);
+            }
+        }
+    // the line or curve being drawn
+    if (drag == Drag::VelocityShape && (laneTool == LaneTool::Line || laneTool == LaneTool::Curve))
+    {
+        juce::Path p;
+        const auto a = dragStart, b = dragNow;
+        p.startNewSubPath (a);
+        for (int k = 1; k <= 32; ++k)
+        {
+            const float t = (float) k / 32.0f;
+            const float shaped = laneTool == LaneTool::Curve ? std::pow (t, curveBend) : t;
+            p.lineTo (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * shaped);
+        }
+        g.setColour (theme.mark());
+        g.strokePath (p, juce::PathStrokeType (1.5f));
+        g.fillEllipse (a.x - 3, a.y - 3, 6, 6);
+        g.fillEllipse (b.x - 3, b.y - 3, 6, 6);
+    }
+    g.restoreState();
+}
+
+void StaffView::layoutLaneNodes()
+{
+    // one node per note or chord, of every staff shown (ours and the other tracks'), at its onset;
+    // the nodes that share an onset spread evenly around it, by the clip's spread setting, at most so far
+    // that they stay clear of the neighbouring onsets' nodes
+    laneNodes.clear();
+    std::map<int, std::vector<size_t>> byX; // onset x in tenths of a pixel -> nodes there
+    for (int s = 0; s < (int) score->staves.size(); ++s)
+        for (int m = 0; m < (int) geo.measures.size() && m < score->numMeasures(); ++m)
             for (int l = 0; l < kLayers; ++l)
             {
                 const auto& es = score->staves[(size_t) s].measures[(size_t) m].layers[(size_t) l];
+                const auto& egs = geo.measures[(size_t) m].entries[(size_t) s][(size_t) l];
+                for (int i = 0; i < (int) es.size() && i < (int) egs.size(); ++i)
+                {
+                    if (es[(size_t) i].rest || es[(size_t) i].notes.empty()) continue;
+                    const float x = egs[(size_t) i].x + headWidth() * 0.5f;
+                    byX[juce::roundToInt (x * 10.0f)].push_back (laneNodes.size());
+                    laneNodes.push_back ({ s, m, l, i, x });
+                }
+            }
+    const float amount = (float) score->velocitySpread / (float) Score::kSpreadSteps;
+    constexpr float nodeGap = 10.0f; // a node's width and a little air
+    for (auto it = byX.begin(); it != byX.end(); ++it)
+    {
+        const auto& ids = it->second;
+        if (ids.size() < 2 || amount <= 0) continue;
+        const float x = (float) it->first / 10.0f;
+        // the room to each side: half the way to the neighbouring onset, less a node
+        float room = 1e9f;
+        if (it != byX.begin()) room = std::min (room, (x - (float) std::prev (it)->first / 10.0f) * 0.5f - nodeGap * 0.5f);
+        if (std::next (it) != byX.end()) room = std::min (room, ((float) std::next (it)->first / 10.0f - x) * 0.5f - nodeGap * 0.5f);
+        if (room > 1e8f) room = nodeGap * (float) ids.size();
+        room = std::max (0.0f, room);
+        const float width = 2.0f * room * amount;
+        for (size_t k = 0; k < ids.size(); ++k)
+            laneNodes[ids[k]].x = x - width * 0.5f + width * (float) k / (float) (ids.size() - 1);
+    }
+}
+
+const StaffView::LaneNode* StaffView::laneNodeOf (int s, int m, int l, int i) const
+{
+    for (const auto& n : laneNodes)
+        if (n.staff == s && n.measure == m && n.layer == l && n.entry == i) return &n;
+    return nullptr;
+}
+
+void StaffView::collectLaneNotes()
+{
+    // only the edited track's notes (the others are drawn but can't be changed here); with a selection, only it
+    velDrag.clear();
+    const auto& sel = editor->selection();
+    for (int s = 0; s < (int) score->staves.size(); ++s)
+        for (int m = 0; m < score->numMeasures() && m < (int) geo.measures.size(); ++m)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                const auto& es = score->staves[(size_t) s].measures[(size_t) m].layers[(size_t) l];
+                Tick t = score->measureStart (m);
                 for (int i = 0; i < (int) es.size(); ++i)
                 {
                     const auto& e = es[(size_t) i];
-                    if (e.rest || e.notes.empty()) continue;
-                    const int v = velocities[(size_t) s][(size_t) m][(size_t) l][(size_t) i];
-                    const float x = mg.entries[(size_t) s][(size_t) l][(size_t) i].x + headWidth() * 0.5f - scrollX + (float) s * 2.0f;
-                    const float y = inner.getBottom() - inner.getHeight() * (float) v / 127.0f;
-                    const Tick t = score->measureStart (m) + score->onsetOf (s, m, l, i);
-                    const bool selected = editor && editor->selection().contains (s, t);
-                    const auto c = selected ? theme.selection() : (e.velocity > 0 ? theme.ink.withAlpha (0.75f) : theme.muted.withAlpha (0.8f));
-                    g.setColour (c.withAlpha (selected ? 0.9f : 0.55f));
-                    g.fillRect (juce::Rectangle<float> (x - 1.0f, y, 2.0f, inner.getBottom() - y));
-                    g.setColour (c);
-                    g.fillEllipse (x - 4.0f, y - 4.0f, 8.0f, 8.0f);
-                    if (selected)
+                    if (! e.rest && ! e.notes.empty() && (! sel.active || sel.contains (s, t)))
                     {
-                        g.setColour (theme.paper);
-                        g.drawEllipse (x - 4.0f, y - 4.0f, 8.0f, 8.0f, 1.0f);
+                        const auto* n = laneNodeOf (s, m, l, i);
+                        const float x = (n ? n->x : geo.measures[(size_t) m].entries[(size_t) s][(size_t) l][(size_t) i].x + headWidth() * 0.5f)
+                                        - scrollX;
+                        velDrag.push_back ({ s, m, l, i, velocities[(size_t) s][(size_t) m][(size_t) l][(size_t) i], e.velocity, x });
                     }
+                    t += e.duration();
                 }
             }
+}
+
+void StaffView::shapeVelocities (juce::Point<float> a, juce::Point<float> b, bool freehand)
+{
+    // freehand: the notes between the last two mouse positions take the stroke's height there.
+    // line / curve: every note between the two ends follows it; the rest go back to what they were.
+    const float x0 = std::min (a.x, b.x), x1 = std::max (a.x, b.x);
+    for (const auto& v : velDrag)
+    {
+        auto& e = score->staves[(size_t) v.staff].measures[(size_t) v.measure].layers[(size_t) v.layer][(size_t) v.entry];
+        if (v.x < x0 - (freehand ? 3.0f : 0.0f) || v.x > x1 + (freehand ? 3.0f : 0.0f))
+        {
+            if (! freehand) e.velocity = v.raw;
+            continue;
+        }
+        const float t = x1 > x0 ? (v.x - a.x) / (b.x - a.x) : 0.0f;
+        const float shaped = laneTool == LaneTool::Curve ? std::pow (juce::jlimit (0.0f, 1.0f, t), curveBend) : t;
+        e.velocity = velocityAt (a.y + (b.y - a.y) * shaped);
     }
-    g.restoreState();
+    if (onScoreEdited) onScoreEdited();
+    repaint();
 }
 
 bool StaffView::laneHit (juce::Point<float> p, int& staff, int& measure, int& layer, int& entry) const
@@ -1761,7 +1989,8 @@ bool StaffView::laneHit (juce::Point<float> p, int& staff, int& measure, int& la
                 for (int i = 0; i < (int) es.size(); ++i)
                 {
                     if (es[(size_t) i].rest) continue;
-                    const float ex = mg.entries[(size_t) s][(size_t) l][(size_t) i].x + headWidth() * 0.5f + (float) s * 2.0f;
+                    const auto* n = laneNodeOf (s, m, l, i);
+                    const float ex = n ? n->x : mg.entries[(size_t) s][(size_t) l][(size_t) i].x + headWidth() * 0.5f;
                     if (std::abs (ex - x) < best)
                     {
                         best = std::abs (ex - x);
@@ -2059,9 +2288,19 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             return;
         }
 
-    // velocity lane: pick a note, drag to change it (all selected notes move together)
+    // velocity lane: pick a note, drag to change it (all selected notes move together); or draw, line, curve
     if (showLane && laneArea().contains (e.position))
     {
+        if (e.position.y < laneArea().getY() + kLaneHeaderH) return;
+        if (laneTool != LaneTool::Select)
+        {
+            editor->checkpoint();
+            collectLaneNotes();
+            drag = Drag::VelocityShape;
+            lastDraw = e.position;
+            if (laneTool == LaneTool::Draw) shapeVelocities (e.position, e.position, true);
+            return;
+        }
         int s, m, l, i;
         if (laneHit (e.position, s, m, l, i))
         {
@@ -2094,7 +2333,8 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
                         for (int ii = 0; ii < (int) es.size(); ++ii)
                         {
                             if (! es[(size_t) ii].rest && sel.contains (st, tt))
-                                velDrag.push_back ({ st, mm, ll, ii, velocities[(size_t) st][(size_t) mm][(size_t) ll][(size_t) ii] });
+                                velDrag.push_back ({ st, mm, ll, ii, velocities[(size_t) st][(size_t) mm][(size_t) ll][(size_t) ii],
+                                                     es[(size_t) ii].velocity, 0.0f });
                             tt += es[(size_t) ii].duration();
                         }
                     }
@@ -2134,9 +2374,23 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
 {
     dragNow = e.position;
     if (drag == Drag::LineEnd) { repaint(); return; }
+    if (drag == Drag::VelocityShape)
+    {
+        if (laneTool == LaneTool::Draw)
+        {
+            shapeVelocities (lastDraw, e.position, true);
+            lastDraw = e.position;
+        }
+        else
+        {
+            curveBend = e.mods.isShiftDown() ? 1.0f / std::abs (curveBendBase) : std::abs (curveBendBase);
+            shapeVelocities (dragStart, e.position, false);
+        }
+        return;
+    }
     if (drag == Drag::Velocity)
     {
-        const float h = laneArea().reduced (0, 10).getHeight();
+        const float h = laneInner().getHeight();
         const int delta = juce::roundToInt ((dragStart.y - e.position.y) / std::max (1.0f, h) * 127.0f);
         for (const auto& v : velDrag)
             score->staves[(size_t) v.staff].measures[(size_t) v.measure].layers[(size_t) v.layer][(size_t) v.entry].velocity
@@ -2208,7 +2462,7 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
         else
             selectRange (dragStart, e.position, e.mods.isShiftDown());
     }
-    if (drag == Drag::Velocity)
+    if (drag == Drag::Velocity || drag == Drag::VelocityShape)
         editor->edited();
     drag = Drag::None;
     velDrag.clear();
@@ -2226,6 +2480,7 @@ void StaffView::mouseDoubleClick (const juce::MouseEvent& e)
     }
     if (showLane && laneArea().contains (e.position))
     {
+        if (laneTool != LaneTool::Select || e.position.y < laneArea().getY() + kLaneHeaderH) return;
         // double-click a velocity: back to the dynamics' level
         int s, m, l, i;
         if (laneHit (e.position, s, m, l, i))
@@ -2247,6 +2502,13 @@ void StaffView::mouseDoubleClick (const juce::MouseEvent& e)
 
 void StaffView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (drag == Drag::VelocityShape && laneTool == LaneTool::Curve)
+    {
+        curveBendBase = juce::jlimit (1.05f, 8.0f, curveBendBase * (w.deltaY > 0 ? 1.15f : 1.0f / 1.15f));
+        curveBend = e.mods.isShiftDown() ? 1.0f / curveBendBase : curveBendBase;
+        shapeVelocities (dragStart, e.position, false);
+        return;
+    }
     if (e.mods.isCommandDown())
     {
         setStaffSpace (space * (w.deltaY > 0 ? 1.1f : 0.9f));

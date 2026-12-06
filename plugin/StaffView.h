@@ -10,6 +10,8 @@
 #include "staffpaper/Playback.h"
 #include "staffpaper/Score.h"
 
+#include "Widgets.h"
+
 #include <array>
 #include <functional>
 #include <map>
@@ -44,7 +46,10 @@ public:
     int getGrid() const { return grid; }
     static juce::String gridName (int g);
 
-    void setShowVelocityLane (bool on) { showLane = on; repaint(); }
+    void setShowVelocityLane (bool on) { showLane = on; resized(); repaint(); }
+    // The velocity lane's tools, as in Bitwig: pick and drag, draw freehand, a straight line, a curve.
+    enum class LaneTool { Select, Draw, Line, Curve };
+    void setLaneTool (LaneTool t);
     void markSpacingDirty() { spacingDirty = true; repaint(); }
 
     // Other tracks' staves, drawn with this score like a full score. Their
@@ -89,7 +94,7 @@ public:
     std::function<void (staffpaper::Command)> onWindowCommand;
 
     void paint (juce::Graphics&) override;
-    void resized() override { spacingDirty = true; }
+    void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -178,7 +183,7 @@ private:
     staffpaper::VelocityTable velocities;
 
     // mouse
-    enum class Drag { None, Select, Velocity, LineEnd } drag = Drag::None;
+    enum class Drag { None, Select, Velocity, LineEnd, VelocityShape } drag = Drag::None;
 
     // octave lines, worked out while laying out (notes are lent to the drawing at their written octave)
     std::vector<std::array<std::vector<staffpaper::OctaveSpan>, staffpaper::kLayers>> octSpans;
@@ -213,8 +218,24 @@ private:
                  juce::Point<float> note1, juce::Point<float> line0, juce::Point<float> line1, bool twoEnds);
     const LineHit* pickedHit() const;
     juce::Point<float> dragStart, dragNow;
-    struct VelDrag { int staff, measure, layer, entry, from; };
+    struct VelDrag { int staff, measure, layer, entry, from, raw; float x; };
     std::vector<VelDrag> velDrag;
+    // velocity lane tools
+    LaneTool laneTool = LaneTool::Select;
+    std::array<IconButton, 4> laneButtons { IconButton { Icon::Arrow }, IconButton { Icon::Pencil },
+                                            IconButton { Icon::LineTool }, IconButton { Icon::CurveTool } };
+    static constexpr float kLaneHeaderH = 26.0f;
+    juce::Rectangle<float> laneInner() const; // where 0 ... 127 is drawn
+    int velocityAt (float y) const;
+    void collectLaneNotes();
+    struct LaneNode { int staff, measure, layer, entry; float x; }; // x in content coordinates (before scrolling)
+    std::vector<LaneNode> laneNodes; // laid out while painting, with the other tracks' staves in place
+    void layoutLaneNodes();
+    const LaneNode* laneNodeOf (int staff, int measure, int layer, int entry) const;
+    juce::Slider spreadSlider;                  // the editable notes (selected ones only, when there is a selection) into velDrag
+    void shapeVelocities (juce::Point<float> from, juce::Point<float> to, bool freehand);
+    float curveBendBase = 2.5f, curveBend = 2.5f;
+    juce::Point<float> lastDraw; // the curve tool's shape: > 1 starts slow, < 1 starts fast (Shift flips it)
     staffpaper::Selection selBeforeDrag;
 
     void computeLayout();
@@ -223,7 +244,7 @@ private:
     float mid (int staff) const { return middleY[(size_t) staff]; }
     float yForPos (int staff, int pos) const { return mid (staff) - pos * space * 0.5f; }
     float headWidth() const { return space * 1.18f; }
-    float laneHeight() const { return showLane ? 92.0f : 0.0f; }
+    float laneHeight() const { return showLane ? 120.0f : 0.0f; }
     juce::Rectangle<float> laneArea() const;
     void computeStems (int staff, int m, int layer);
     void ensureCursorVisible();

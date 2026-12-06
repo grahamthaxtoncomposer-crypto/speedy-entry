@@ -701,6 +701,11 @@ static void testOctaveLines()
     const auto again = octaveSpans (back, 0, 0);
     CHECK (again.size() == 1 && again[0].manual && again[0].i0 == 2 && again[0].i1 == 3);
     CHECK (back.staves[0].measures[0].layers[0][1].noAutoOctave);
+
+    // the velocity lane's spread is kept with the clip too
+    s.velocitySpread = 437;
+    CHECK (scoreFromText (scoreToText (s), back));
+    CHECK (back.velocitySpread == 437);
 }
 
 static void testDynamicsSetStartingVelocity()
