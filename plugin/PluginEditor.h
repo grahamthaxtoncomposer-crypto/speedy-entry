@@ -171,6 +171,7 @@ private:
     void showColourMenu();
     void showClefMenu();
     void showOverflowWindow();
+    void showMoveLayersWindow();
     void showDeleteWindow();
     void showKeyMenu();
     void setTool (int tool);         // 0 Entry, 1 Select, 2 Staff

@@ -838,6 +838,7 @@ bool Editor::performPitch (Command cmd, int arg)
         case Command::LowerHalfStep: return alterTarget (-1, false);
         case Command::RaiseHalfStepMeasure: return alterTarget (+1, true);
         case Command::LowerHalfStepMeasure: return alterTarget (-1, true);
+        case Command::SetAccidental: return setAccidental (std::clamp (arg, 1, 5) - 3);
         case Command::Enharmonic: return enharmonic (false);
         case Command::EnharmonicMeasure: return enharmonic (true);
         case Command::ToggleAccidental:
@@ -949,23 +950,14 @@ bool Editor::performNotation (Command cmd, int)
             return true;
         }
         case Command::FreezeStem:
-        {
-            Entry* e = target();
-            if (! e) return false;
-            checkpoint();
-            Ref r;
-            targetRef (r);
-            const bool up = autoStemUp (*e, score.clefAtEntry (r.staff, r.measure, r.entry, r.layer), layerStemRule (score.staves[r.staff].measures[r.measure], r.layer));
-            e->stem = up ? StemDir::Down : StemDir::Up; // flip from what is showing
-            changed();
-            return true;
-        }
+            return flipStems();
         case Command::AutoStem:
         {
-            Entry* e = target();
-            if (! e) return false;
+            Ref r;
+            if (! targetRef (r)) return false;
             checkpoint();
-            e->stem = StemDir::Auto;
+            for (int i : stemUnit (r.staff, r.measure, r.layer, r.entry))
+                score.staves[(size_t) r.staff].measures[(size_t) r.measure].layers[(size_t) r.layer][(size_t) i].stem = StemDir::Auto;
             changed();
             return true;
         }
@@ -1074,6 +1066,7 @@ bool Editor::performSelecting (Command cmd, int)
             return true;
         case Command::ClearSelection: return clearSelectionMusic();
         case Command::Paste: return pasteAtCursor();
+        case Command::MoveLayers: return false; // the window asks which layers go where
         default: return false;
     }
 }
@@ -1168,6 +1161,36 @@ void Editor::extendSelection (int delta)
     changed();
 }
 
+std::vector<Entry> Editor::extractRange (int st, int l, Tick from, Tick to) const
+{
+    // a layer's music from `from` to `to` as one run (rests fill any gaps before entries)
+    std::vector<Entry> out;
+    Tick pos = from;
+    for (int m = score.measureAtTick (from); m < score.numMeasures() && score.measureStart (m) < to; ++m)
+    {
+        Tick t = score.measureStart (m);
+        for (const auto& e : score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l])
+        {
+            if (t >= from && t < to)
+            {
+                if (t > pos)
+                    for (auto [v, d] : decomposeTicks (t - pos))
+                    {
+                        Entry r;
+                        r.value = v;
+                        r.dots = d;
+                        r.rest = true;
+                        out.push_back (r);
+                    }
+                out.push_back (e);
+                pos = std::max (pos, t + e.duration());
+            }
+            t += e.duration();
+        }
+    }
+    return out;
+}
+
 void Editor::copySelection()
 {
     if (! sel.active) return;
@@ -1178,38 +1201,166 @@ void Editor::copySelection()
         std::array<std::vector<Entry>, kLayers> layers;
         for (int l = 0; l < kLayers; ++l)
         {
-            Tick pos = sel.start;
-            for (int m = score.measureAtTick (sel.start); m < score.numMeasures() && score.measureStart (m) < sel.end; ++m)
-            {
-                const Tick ms = score.measureStart (m);
-                Tick t = ms;
-                for (const auto& e : score.staves[st].measures[m].layers[l])
-                {
-                    if (t >= sel.start && t < sel.end)
-                    {
-                        if (t > pos)
-                            for (auto [v, d] : decomposeTicks (t - pos))
-                            {
-                                Entry r;
-                                r.value = v;
-                                r.dots = d;
-                                r.rest = true;
-                                layers[l].push_back (r);
-                            }
-                        layers[l].push_back (e);
-                        pos = std::max (pos, t + e.duration());
-                    }
-                    t += e.duration();
-                }
-            }
+            layers[(size_t) l] = extractRange (st, l, sel.start, sel.end);
             // a layer with only filler rests copies as nothing
             bool any = false;
-            for (const auto& e : layers[l]) any = any || ! e.rest;
-            if (l > 0 && ! any) layers[l].clear();
+            for (const auto& e : layers[(size_t) l]) any = any || ! e.rest;
+            if (l > 0 && ! any) layers[(size_t) l].clear();
         }
         cb.staves.push_back (std::move (layers));
     }
     clipboard() = std::move (cb);
+}
+
+std::vector<int> Editor::stemUnit (int st, int m, int l, int i) const
+{
+    // the stems that turn together: the entry's beamed group, or just the entry
+    for (const auto& g : beamGroups (score, st, m, l))
+        if (std::find (g.begin(), g.end(), i) != g.end()) return g;
+    return { i };
+}
+
+bool Editor::stemShowsUp (int st, int m, int l, const std::vector<int>& unit) const
+{
+    const auto& es = score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l];
+    const auto clef = score.clefAtEntry (st, m, unit.front(), l);
+    const int rule = layerStemRule (score.staves[(size_t) st].measures[(size_t) m], l);
+    return unit.size() > 1 ? groupStemUp (es, unit, clef, rule) : autoStemUp (es[(size_t) unit.front()], clef, rule);
+}
+
+bool Editor::setAccidental (int alter)
+{
+    struct Hit { Note* n; int keyAlter; };
+    std::vector<Hit> hits;
+    std::optional<Ref> single;
+    if (sel.active)
+        forSelected ([&] (Entry& e, int, int m, int, int) {
+            if (e.rest) return;
+            for (auto& n : e.notes) hits.push_back ({ &n, keyAlterForStep (score.keyAt (m), n.pitch.step()) });
+        });
+    else
+    {
+        Ref r;
+        if (! targetRef (r)) return false;
+        Note* n = targetNote (entriesAt (r)[(size_t) r.entry]);
+        if (! n) return false;
+        hits.push_back ({ n, keyAlterForStep (score.keyAt (r.measure), n->pitch.step()) });
+        single = r;
+    }
+    if (hits.empty()) { message = "No notes in the selection"; if (onChange) onChange(); return false; }
+    const bool all = std::all_of (hits.begin(), hits.end(), [&] (const Hit& h) { return h.n->pitch.alter == alter; });
+    checkpoint();
+    for (auto& h : hits) h.n->pitch.alter = all ? h.keyAlter : alter;
+    if (single) audition (*single);
+    changed();
+    return true;
+}
+
+bool Editor::flipStems()
+{
+    // every unit (beamed group or single note) to turn, with the way it shows now
+    struct Unit { int st, m, l; std::vector<int> idx; bool up; };
+    std::vector<Unit> units;
+    auto add = [&] (int st, int m, int l, int i) {
+        auto u = stemUnit (st, m, l, i);
+        for (const auto& k : units)
+            if (k.st == st && k.m == m && k.l == l && k.idx == u) return;
+        units.push_back ({ st, m, l, u, stemShowsUp (st, m, l, u) });
+    };
+    if (sel.active)
+        forSelected ([&] (Entry& e, int st, int m, int l, int i) { if (! e.rest) add (st, m, l, i); });
+    else
+    {
+        Ref r;
+        if (! targetRef (r)) return false;
+        if (entriesAt (r)[(size_t) r.entry].rest) return false;
+        add (r.staff, r.measure, r.layer, r.entry);
+    }
+    if (units.empty()) { message = "No notes to flip"; if (onChange) onChange(); return false; }
+    checkpoint();
+    for (const auto& u : units)
+        for (int i : u.idx)
+            score.staves[(size_t) u.st].measures[(size_t) u.m].layers[(size_t) u.l][(size_t) i].stem = u.up ? StemDir::Down : StemDir::Up;
+    message = "Stems flipped";
+    changed();
+    return true;
+}
+
+bool Editor::moveLayers (const std::array<int, kLayers>& to, bool copy)
+{
+    if (! sel.active) return false;
+    std::array<bool, kLayers> taken {};
+    bool any = false;
+    for (int l = 0; l < kLayers; ++l)
+    {
+        const int d = to[(size_t) l];
+        if (d < 0 || d >= kLayers) continue;
+        if (taken[(size_t) d]) { message = "Each layer can be the destination only once"; if (onChange) onChange(); return false; }
+        taken[(size_t) d] = true;
+        any = any || d != l;
+    }
+    if (! any) return false;
+    checkpoint();
+    const Tick from = sel.start, until = sel.end;
+    for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
+    {
+        // measures with no notes at all are left exactly as they were (no rests appear in them)
+        const auto before = score.staves[(size_t) st].measures;
+        // read every source first, so nothing is overwritten before it has moved
+        std::array<std::vector<Entry>, kLayers> src;
+        for (int l = 0; l < kLayers; ++l) src[(size_t) l] = extractRange (st, l, from, until);
+        std::array<std::optional<std::vector<Entry>>, kLayers> write;
+        for (int l = 0; l < kLayers; ++l)
+        {
+            const int d = to[(size_t) l];
+            if (d < 0 || d == l) continue;
+            if (! copy && ! write[(size_t) l]) write[(size_t) l] = std::vector<Entry> {}; // left behind: emptied
+        }
+        for (int l = 0; l < kLayers; ++l)
+        {
+            const int d = to[(size_t) l];
+            if (d < 0 || d == l) continue;
+            auto music = src[(size_t) l];
+            for (auto& e : music) e.stem = StemDir::Auto; // stems follow the new layer
+            write[(size_t) d] = std::move (music);
+        }
+        for (int l = 0; l < kLayers; ++l)
+        {
+            if (! write[(size_t) l]) continue;
+            auto add = std::move (*write[(size_t) l]);
+            const Tick removedEnd = removeRange (st, l, from, until);
+            Tick len = 0;
+            for (const auto& e : add) len += e.duration();
+            for (auto [v, d] : decomposeTicks (std::max<Tick> (0, std::max (until, removedEnd) - (from + len))))
+            {
+                Entry r;
+                r.value = v;
+                r.dots = d;
+                r.rest = true;
+                add.push_back (r);
+            }
+            insertAt (st, l, from, std::move (add));
+        }
+        // layers 2-4 that hold only rests in a measure are empty there
+        for (int m = score.measureAtTick (from); m < score.numMeasures() && score.measureStart (m) < until; ++m)
+            for (int l = 1; l < kLayers; ++l)
+            {
+                auto& es = score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l];
+                if (std::all_of (es.begin(), es.end(), [] (const Entry& e) { return e.rest; })) es.clear();
+            }
+        for (int m = score.measureAtTick (from); m < score.numMeasures() && score.measureStart (m) < until && m < (int) before.size(); ++m)
+        {
+            bool notes = false;
+            for (const auto& lay : before[(size_t) m].layers)
+                for (const auto& e : lay) notes = notes || ! e.rest;
+            if (! notes) score.staves[(size_t) st].measures[(size_t) m].layers = before[(size_t) m].layers;
+        }
+    }
+    last.valid = false;
+    clampCursor();
+    message = copy ? "Layers copied" : "Layers moved";
+    changed();
+    return true;
 }
 
 bool Editor::clearSelectionMusic()
@@ -2171,6 +2322,22 @@ void Editor::forSelected (const std::function<void (Entry&, int, int, int, int)>
 
 bool Editor::applyToSelection (Command cmd)
 {
+    if (cmd == Command::FreezeStem) { flipStems(); return true; }
+    if (cmd == Command::Enharmonic)
+    {
+        // respell every selected note
+        bool anyNote = false;
+        forSelected ([&] (Entry& e, int, int, int, int) { anyNote = anyNote || (! e.rest && ! e.notes.empty()); });
+        if (! anyNote) { message = "No notes in the selection"; if (onChange) onChange(); return true; }
+        checkpoint();
+        forSelected ([&] (Entry& e, int, int, int, int) {
+            if (e.rest) return;
+            for (auto& n : e.notes) respell (n.pitch);
+            e.sortNotes();
+        });
+        changed();
+        return true;
+    }
     switch (cmd)
     {
         case Command::Staccato: case Command::Tenuto: case Command::Accent: case Command::HideEntry:

@@ -284,7 +284,7 @@ static void testClassicMacKeys()
     CHECK (parseKey ("alt+3", k) && km.lookup (k).command == Command::StartTuplet && km.lookup (k).arg == 3);
     CHECK (parseKey ("alt+1", k) && km.lookup (k).command == Command::TupletDialog);
     CHECK (parseKey ("alt+shift+5", k) && km.lookup (k).command == Command::EnterRestValue && km.lookup (k).arg == 5);
-    CHECK (parseKey ("alt+9", k) && km.lookup (k).command == Command::EnharmonicMeasure);
+    CHECK (parseKey ("alt+shift+l", k) && km.lookup (k).command == Command::MoveLayers);
     CHECK (parseKey ("alt+l", k) && km.lookup (k).command == Command::AutoStem);
     CHECK (parseKey ("alt+equals", k) && km.lookup (k).command == Command::TiePrevious);
     CHECK (parseKey ("'", k) && km.lookup (k).command == Command::ToggleVoice);
@@ -1054,8 +1054,78 @@ static void testKeys()
     CHECK (! ed.removeMark (8, 0, 0, 0, -1, 0, -1)); // nothing left to delete
 }
 
+static void testFlipStemsAndMoveLayers()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 4); // four beamed eighths
+    auto& es = s.staves[0].measures[0].layers[0];
+    const auto groups = beamGroups (s, 0, 0, 0);
+    CHECK (! groups.empty() && groups[0].size() >= 2);
+    // flip at the second note: every note beamed to it turns with it
+    ed.setCursor ({ 0, 0, 1, 30 });
+    CHECK (ed.perform (Command::FreezeStem));
+    const auto first = es[(size_t) groups[0][0]].stem;
+    CHECK (first != StemDir::Auto);
+    for (int i : groups[0]) CHECK (es[(size_t) i].stem == first);
+    // again: back the other way
+    ed.setCursor ({ 0, 0, 1, 30 });
+    CHECK (ed.perform (Command::FreezeStem));
+    for (int i : groups[0]) CHECK (es[(size_t) i].stem != first && es[(size_t) i].stem != StemDir::Auto);
+
+    // layers: 1 has D4 quarters, 2 has G4 quarters; swap them, then move 1 on to 3
+    Score t = Score::makeEmpty (2);
+    Editor e2 (t);
+    e2.setCursor ({ 0, 0, 0, 29 });
+    for (int i = 0; i < 4; ++i) e2.perform (Command::EnterValue, 5);
+    e2.setCursor ({ 0, 0, 0, 32, 1 });
+    for (int i = 0; i < 4; ++i) e2.perform (Command::EnterValue, 5);
+    auto L = [&] (int l) -> std::vector<Entry>& { return t.staves[0].measures[0].layers[(size_t) l]; };
+    CHECK (L (0).size() == 4 && L (1).size() == 4);
+    e2.setSelection ({ true, 0, 0, 0, t.measureStart (1) });
+    CHECK (e2.moveLayers ({ 1, 0, -1, -1 }, false));
+    CHECK (L (0).size() == 4 && L (0)[0].notes[0].pitch.dia == 32);
+    CHECK (L (1).size() == 4 && L (1)[0].notes[0].pitch.dia == 29);
+    CHECK (! e2.moveLayers ({ 2, 2, -1, -1 }, false)); // one destination, twice
+    // chain: 1 -> 3 and 2 -> 1 (layer 2 empties, layer 1 takes layer 2's music)
+    CHECK (e2.moveLayers ({ 2, 0, -1, -1 }, false));
+    CHECK (L (2).size() == 4 && L (2)[0].notes[0].pitch.dia == 32);
+    CHECK (L (0)[0].notes[0].pitch.dia == 29);
+    CHECK (L (1).empty());
+    // copy keeps the source
+    CHECK (e2.moveLayers ({ 3, -1, -1, -1 }, true));
+    CHECK (L (3).size() == 4 && L (0)[0].notes[0].pitch.dia == 29 && L (3)[0].notes[0].pitch.dia == 29);
+    e2.perform (Command::Undo);
+    CHECK (L (3).empty());
+
+    // accidentals: sharp, again = back to the key; enharmonic cycles C# Db B## with no triples
+    Score a = Score::makeEmpty (1);
+    Editor e3 (a);
+    e3.setCursor ({ 0, 0, 0, 28 });
+    e3.perform (Command::EnterValue, 5);
+    e3.setCursor ({ 0, 0, 0, 28 });
+    auto& p = a.staves[0].measures[0].layers[0][0].notes[0].pitch;
+    CHECK (e3.perform (Command::SetAccidental, 4) && p.alter == 1);
+    std::vector<int> seen;
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK (p.midi() == 61 && std::abs (p.alter) <= 2);
+        seen.push_back (p.dia * 10 + p.alter);
+        e3.setCursor ({ 0, 0, 0, p.dia });
+        e3.perform (Command::Enharmonic);
+    }
+    CHECK (seen.size() == 3 && seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2]);
+    CHECK (p.midi() == 61 && p.dia * 10 + p.alter == seen[0]); // back round
+    e3.setCursor ({ 0, 0, 0, p.dia });
+    CHECK (e3.perform (Command::SetAccidental, 4) && p.alter == 0);
+    e3.setCursor ({ 0, 0, 0, p.dia });
+    CHECK (e3.perform (Command::SetAccidental, 4) && p.alter == 1);
+}
+
 int main()
 {
+    testFlipStemsAndMoveLayers();
     testPitch();
     testKeyMap();
     testEntryAndFill();

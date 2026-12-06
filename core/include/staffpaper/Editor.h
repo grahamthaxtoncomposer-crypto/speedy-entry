@@ -93,6 +93,7 @@ public:
     void setInsertMode (bool on) { insert = on; if (onChange) onChange(); }
     const Tuplet& pendingTuplet() const { return tupletPending; }
     const std::string& lastMessage() const { return message; }
+    void setMessage (const std::string& m) { message = m; if (onChange) onChange(); }
 
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
@@ -111,6 +112,17 @@ public:
     void copySelection();
     bool clearSelectionMusic();
     bool pasteAtCursor();
+    // Move (or copy) the selected music between layers: to[l] = the layer that layer l's
+    // music goes to, -1 = it stays. Each destination is used once. Every source is read
+    // before anything is written, so swaps and chains (1->2, 2->3) work. The destination's
+    // music in the selection is replaced; a moved layer left behind is emptied.
+    bool moveLayers (const std::array<int, kLayers>& to, bool copy);
+    // Flip the stem of the entry at the insertion bar, or of every selected note, from the
+    // way it shows now; notes beamed to it turn with it.
+    bool flipStems();
+    // Set the accidental (-2..2) on the note at the crossbar, or on every selected note;
+    // when every one already has it, they go back to what the key gives.
+    bool setAccidental (int alter);
     bool setDynamic (int dynamicIndex); // 0..9 = pppp..ffff on the target entry; toggles off when the same
 
     // Move the note at the crossbar (or the whole entry, or every selected note) to
@@ -227,6 +239,9 @@ private:
     void audition (const Ref& r);
     void extendSelection (int delta);
     Tick removeRange (int staff, int layer, Tick from, Tick to); // returns the end of what was removed
+    std::vector<Entry> extractRange (int staff, int layer, Tick from, Tick to) const;
+    std::vector<int> stemUnit (int staff, int measure, int layer, int index) const;
+    bool stemShowsUp (int staff, int measure, int layer, const std::vector<int>& unit) const;
     void insertAt (int staff, int layer, Tick at, std::vector<Entry> entries);
     void ensureMeasure (int index);
     void placeNotes (int staff, int preferredLayer, Tick at, const Entry& rhythm, const std::vector<Note>& notes);

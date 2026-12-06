@@ -15,9 +15,9 @@ namespace
 {
 const char* kGroups[][2] = {
     { "Entering notes", "EnterValue InsertValue EnterRestValue Dot StartTuplet TupletDialog AddChordNote RemoveChordNote ToggleRest ClearToRest DeleteEntry DeleteMusic GraceNote SlashGraceNote ToggleInsertMode" },
-    { "Pitch and accidentals", "RaiseHalfStep LowerHalfStep RaiseHalfStepMeasure LowerHalfStepMeasure Enharmonic EnharmonicMeasure ToggleAccidental FreezeAccidental AccidentalParens" },
+    { "Pitch and accidentals", "SetAccidental Enharmonic RaiseHalfStep LowerHalfStep ToggleAccidental FreezeAccidental AccidentalParens" },
     { "Ties, beams, stems", "TieNext TiePrevious BreakJoinBeam ResetBeams FlatBeam FreezeStem AutoStem HideEntry" },
-    { "Layers (voices)", "ToggleVoice SetLayer" },
+    { "Layers (voices)", "ToggleVoice SetLayer MoveLayers" },
     { "Articulations, slurs, dynamics (these change playback)", "Staccato Tenuto Accent SlurStart SlurEnd DynamicsMenu SetDynamic" },
     { "Staves, clefs, keys, time signatures", "GrandStaff SetClef KeyMenu SetKey SetMeter MoveToStaffAbove MoveToStaffBelow" },
     { "Moving around", "CursorUp CursorDown OctaveUp OctaveDown PrevEntry NextEntry PrevMeasure NextMeasure StaffUp StaffDown ToggleFrame PrevClip NextClip" },
@@ -82,6 +82,14 @@ juce::String describeCommand (Command c, int arg)
             return juce::String ("Transpose: ") + t[juce::jlimit (1, 6, arg) - 1];
         }
         case Command::DoubleDurations: return "Double the note values";
+        case Command::SetAccidental:
+        {
+            static const char* a[] = { "Double flat", "Flat", "Natural", "Sharp", "Double sharp" };
+            return juce::String (a[juce::jlimit (1, 5, arg) - 1]) + " (again: back to the key)";
+        }
+        case Command::Enharmonic: return "Enharmonic spelling (also the whole selection)";
+        case Command::FreezeStem: return "Flip stem (with the notes beamed to it; the whole selection in Select)";
+        case Command::MoveLayers: return "Move layers... (move or copy the selection's layers to other layers)";
         case Command::HalveDurations: return "Halve the note values";
         case Command::MoveToStaffAbove: return "Move the note to the staff above";
         case Command::MoveToStaffBelow: return "Move the note to the staff below";
@@ -623,6 +631,137 @@ struct DeletePanel : public juce::Component
     }
 };
 
+struct MoveLayersPanel : public juce::Component
+{
+    // One row per layer: where its music goes. A destination taken in one row is greyed out in the others.
+    std::array<juce::ComboBox, kLayers> to;
+    IconButton move { Icon::None, "Move" }, copy { Icon::None, "Copy" }, ok { Icon::None, "Move layers" }, cancel { Icon::None, "Cancel" };
+    std::function<void (std::array<int, kLayers>, bool)> onDone;
+    std::function<void()> onCancel;
+    HouseLook& look;
+    juce::Rectangle<int> card;
+    std::array<bool, kLayers> hasMusic {};
+
+    MoveLayersPanel (HouseLook& l, std::array<bool, kLayers> music) : look (l), hasMusic (music)
+    {
+        for (int i = 0; i < kLayers; ++i)
+        {
+            auto& c = to[(size_t) i];
+            c.addItem (juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94  stays")), 1);
+            for (int d = 0; d < kLayers; ++d) c.addItem ("Layer " + juce::String (d + 1), d + 2);
+            c.setSelectedId (1, juce::dontSendNotification);
+            c.onChange = [this] { refresh(); };
+            c.setWantsKeyboardFocus (false);
+            addAndMakeVisible (c);
+        }
+        for (auto* b : { &move, &copy })
+        {
+            b->toggleLook = true;
+            b->setWantsKeyboardFocus (false);
+            addAndMakeVisible (*b);
+        }
+        move.setToggleState (true, juce::dontSendNotification);
+        move.onClick = [this] { setCopy (false); };
+        copy.onClick = [this] { setCopy (true); };
+        ok.onClick = [this] { done(); };
+        cancel.onClick = [this] { if (onCancel) onCancel(); };
+        for (auto* b : { &ok, &cancel }) { b->setWantsKeyboardFocus (false); addAndMakeVisible (*b); }
+        setWantsKeyboardFocus (true);
+        refresh();
+    }
+
+    bool copying() const { return copy.getToggleState(); }
+    void setCopy (bool c)
+    {
+        copy.setToggleState (c, juce::dontSendNotification);
+        move.setToggleState (! c, juce::dontSendNotification);
+        ok.setButtonText (c ? "Copy layers" : "Move layers");
+        repaint();
+    }
+    int dest (int i) const { return to[(size_t) i].getSelectedId() - 2; } // -1 = stays
+
+    void refresh()
+    {
+        for (int i = 0; i < kLayers; ++i)
+            for (int d = 0; d < kLayers; ++d)
+            {
+                bool taken = false;
+                for (int j = 0; j < kLayers; ++j) taken = taken || (j != i && dest (j) == d);
+                to[(size_t) i].setItemEnabled (d + 2, ! taken);
+            }
+        bool any = false;
+        for (int i = 0; i < kLayers; ++i) any = any || (dest (i) >= 0 && dest (i) != i);
+        ok.setEnabled (any);
+        repaint();
+    }
+
+    void done()
+    {
+        if (! ok.isEnabled()) return;
+        std::array<int, kLayers> map {};
+        for (int i = 0; i < kLayers; ++i) map[(size_t) i] = dest (i);
+        if (onDone) onDone (map, copying());
+    }
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey) { if (onCancel) onCancel(); return true; }
+        if (k == juce::KeyPress::returnKey) { done(); return true; }
+        return true; // nothing else gets through while the box is open
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& p = look.palette();
+        g.fillAll (juce::Colours::black.withAlpha (look.isDark() ? 0.45f : 0.2f));
+        auto r = card.toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (r.translated (0, 4).expanded (2), 14.0f);
+        g.setColour (p.panel);
+        g.fillRoundedRectangle (r, 12.0f);
+        g.setColour (p.line);
+        g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+        g.setColour (p.ink);
+        g.setFont (HouseLook::uiFont (16.0f));
+        g.drawText (copying() ? "Copy layers" : "Move layers", card.reduced (20, 0).withHeight (52).withY (card.getY() + 6), juce::Justification::centredLeft);
+        for (int i = 0; i < kLayers; ++i)
+        {
+            const auto b = to[(size_t) i].getBounds();
+            g.setColour (hasMusic[(size_t) i] ? p.ink : p.muted);
+            g.setFont (HouseLook::uiFont (14.0f));
+            g.drawText ("Layer " + juce::String (i + 1) + juce::String (juce::CharPointer_UTF8 ("  \xe2\x86\x92")),
+                        card.getX() + 20, b.getY(), 110, b.getHeight(), juce::Justification::centredLeft);
+            if (! hasMusic[(size_t) i])
+            {
+                g.setColour (p.muted);
+                g.setFont (HouseLook::uiFont (12.0f, false));
+                g.drawText ("(empty here)", b.getRight() + 10, b.getY(), 120, b.getHeight(), juce::Justification::centredLeft);
+            }
+        }
+        g.setColour (p.muted);
+        g.setFont (HouseLook::uiFont (12.0f, false));
+        g.drawFittedText (copying() ? "The music stays where it is and also goes to the chosen layer, replacing what is there in the selection."
+                                    : "The music goes to the chosen layer, replacing what is there in the selection; the layer it left is emptied. Swaps work (1 to 2 and 2 to 1).",
+                          card.getX() + 20, ok.getY() - 44, card.getWidth() - 40, 36, juce::Justification::topLeft, 2);
+    }
+
+    void resized() override
+    {
+        card = getLocalBounds().withSizeKeepingCentre (std::min (520, getWidth() - 20), std::min (getHeight() - 10, 58 + 40 + kLayers * 40 + 50 + 52));
+        auto r = card.reduced (20, 0).withTrimmedTop (58);
+        auto mode = r.removeFromTop (30);
+        move.setBounds (mode.removeFromLeft (90));
+        mode.removeFromLeft (6);
+        copy.setBounds (mode.removeFromLeft (90));
+        r.removeFromTop (12);
+        for (auto& c : to) c.setBounds (r.removeFromTop (40).withTrimmedLeft (110).withWidth (170).reduced (0, 5));
+        auto buttons = card.reduced (20, 14).removeFromBottom (32);
+        cancel.setBounds (buttons.removeFromRight (100));
+        buttons.removeFromRight (8);
+        ok.setBounds (buttons.removeFromRight (140));
+    }
+};
+
 } // namespace
 
 // --------------------------------------------------------------------------- editor
@@ -838,6 +977,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::PrevClip) selectClip (proc.project.selectedClip - 1);
         if (c == Command::NextClip) selectClip (proc.project.selectedClip + 1);
         if (c == Command::KeyMenu) showKeyMenu();
+        if (c == Command::MoveLayers) showMoveLayersWindow();
         if (c == Command::StaffUp || c == Command::StaffDown) moveToNextTrack (c == Command::StaffUp);
     };
 
@@ -1195,6 +1335,52 @@ void StaffPaperEditor::showDeleteWindow()
     overlay->grabKeyboardFocus();
 }
 
+void StaffPaperEditor::showMoveLayersWindow()
+{
+    if (! editor || overlay) return;
+    const auto& sel = editor->selection();
+    if (! sel.active)
+    {
+        editor->setMessage ("Select some music first, then move its layers");
+        repaint();
+        return;
+    }
+    // which layers have notes in the selection
+    std::array<bool, kLayers> music {};
+    const auto& sc = shownScore();
+    for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) sc.staves.size(); ++st)
+        for (int m = sc.measureAtTick (sel.start); m < sc.numMeasures() && sc.measureStart (m) < sel.end; ++m)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                Tick t = sc.measureStart (m);
+                for (const auto& e : sc.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l])
+                {
+                    if (t >= sel.start && t < sel.end && ! e.rest) music[(size_t) l] = true;
+                    t += e.duration();
+                }
+            }
+    auto panel = std::make_unique<MoveLayersPanel> (look, music);
+    auto close = [this] {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StaffPaperEditor> (this)] {
+            if (! safe) return;
+            safe->overlay.reset();
+            safe->resized();
+            safe->staff.markSpacingDirty();
+            safe->staff.grabKeyboardFocus();
+            safe->edited();
+        });
+    };
+    panel->onDone = [this, close] (std::array<int, kLayers> map, bool copy) {
+        if (editor) editor->moveLayers (map, copy);
+        close();
+    };
+    panel->onCancel = close;
+    overlay = std::move (panel);
+    addAndMakeVisible (*overlay);
+    resized();
+    overlay->grabKeyboardFocus();
+}
+
 void StaffPaperEditor::showOverflowWindow()
 {
     if (! editor || ! editor->overflowPending()) return;
@@ -1363,19 +1549,14 @@ void StaffPaperEditor::buildPalettes()
               sym (C::ToggleRest, 0, str ({ Glyph::restQuarter }), 22, "Note or rest (turn one into the other)", I::Swap),
               pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)") }),
           entryT },
-        { "Pitch", tabSym (sharp, 22), {
-              sym (C::RaiseHalfStep, 0, sharp, 22, "Half step up", I::ArrowUp),
-              sym (C::LowerHalfStep, 0, flat, 22, "Half step down", I::ArrowDown),
-              sym (C::OctaveUp, 0, str ({ ottava }), 18, "Insertion bar up an octave", I::ArrowUp),
-              sym (C::OctaveDown, 0, str ({ ottava }), 18, "Insertion bar down an octave", I::ArrowDown),
-              sym (C::Enharmonic, 0, sharp + flat, 22, u ("Enharmonic (C\xe2\x99\xaf becomes D\xe2\x99\xad)")),
-              sym (C::RaiseHalfStepMeasure, 0, sharp, 22, "Whole measure a half step up", I::Measure),
-              sym (C::LowerHalfStepMeasure, 0, flat, 22, "Whole measure a half step down", I::Measure),
-              sym (C::EnharmonicMeasure, 0, sharp + flat, 22, "Enharmonic, the rest of the measure", I::Measure),
-              sym (C::ToggleAccidental, 0, str ({ Glyph::natural }), 22, "Show accidental (courtesy), or hide it"),
-              sym (C::AccidentalParens, 0, str ({ Glyph::parenLeft, Glyph::sharp, Glyph::parenRight }), 22, "Accidental in parentheses"),
-              sym (C::FreezeAccidental, 0, sharp, 22, "Freeze accidental (keep it whatever the key)", I::Lock) },
-          entryT },
+        { "Accidentals", tabSym (sharp, 22), {
+              sym (C::Enharmonic, 0, sharp + flat, 22, u ("Enharmonic spelling (C\xe2\x99\xaf becomes D\xe2\x99\xad)")),
+              sym (C::SetAccidental, 4, sharp, 22, "Sharp (again: back to the key)"),
+              sym (C::SetAccidental, 2, flat, 22, "Flat (again: back to the key)"),
+              sym (C::SetAccidental, 5, str ({ Glyph::doubleSharp }), 22, "Double sharp (again: back to the key)"),
+              sym (C::SetAccidental, 1, str ({ Glyph::doubleFlat }), 22, "Double flat (again: back to the key)"),
+              sym (C::SetAccidental, 3, str ({ Glyph::natural }), 22, "Natural (again: back to the key)") },
+          bothT },
         { "Ties", tabPic (I::Tie), {
               pic (C::TieNext, 0, I::Tie, "Tie to the next note", I::ArrowRight),
               pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft) },
@@ -1390,6 +1571,7 @@ void StaffPaperEditor::buildPalettes()
               pic (C::Copy, 0, I::Copy, "Copy"),
               pic (C::Cut, 0, I::Cut, "Cut (rests take its place)"),
               pic (C::Paste, 0, I::Paste, "Paste at the insertion bar"),
+              [&] { auto it = pic (C::MoveLayers, 0, I::Swap, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)")); it.text = u ("1\xe2\x86\x922"); return it; }(),
               pic (C::ClearToRest, 0, I::Erase, "Turn into rests of the same length (nothing moves)"),
               pic (C::DeleteMusic, 0, I::Trash, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")) },
           selectT },
@@ -1408,7 +1590,7 @@ void StaffPaperEditor::buildPalettes()
               sym (C::HalveDurations, 0, str ({ eighth }), 22, "Halve the note values (the music after moves back)", I::ArrowDown) },
           selectT },
         { "Stems & beams", tabPic (I::Beam), {
-              pic (C::FreezeStem, 0, I::StemFlip, "Flip stem (the whole selection in Select)"),
+              pic (C::FreezeStem, 0, I::StemFlip, "Flip stem (with the notes beamed to it; the whole selection in Select)"),
               pic (C::AutoStem, 0, I::StemFlip, "Automatic stem direction", I::Auto),
               pic (C::BreakJoinBeam, 0, I::BeamBreak, "Break or join the beam (in Select, beam the selection together)"),
               pic (C::ResetBeams, 0, I::Beam, "Reset beams (by the time signature)", I::Auto),
@@ -1450,6 +1632,8 @@ void StaffPaperEditor::buildPalettes()
           staffT },
         { "Move", tabPic (I::Move), {
               pic (C::ToggleFrame, 0, I::Frame, "Leave the entry frame, or go back into the last measure"),
+              sym (C::OctaveUp, 0, str ({ ottava }), 18, "Insertion bar up an octave", I::ArrowUp),
+              sym (C::OctaveDown, 0, str ({ ottava }), 18, "Insertion bar down an octave", I::ArrowDown),
               sym (C::PrevEntry, 0, str ({ quarter }), 22, "Previous note", I::ArrowLeft),
               sym (C::NextEntry, 0, str ({ quarter }), 22, "Next note", I::ArrowRight),
               pic (C::PrevMeasure, 0, I::Measure, "Previous measure", I::ArrowLeft),

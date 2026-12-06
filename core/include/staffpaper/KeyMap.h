@@ -33,6 +33,7 @@ enum class Command
     EnharmonicMeasure,
     ToggleAccidental,   // show/hide; forces a courtesy accidental when none would show
     AccidentalParens,
+    SetAccidental,      // arg 1 double flat, 2 flat, 3 natural, 4 sharp, 5 double sharp (again = back to the key's)
     // ties, beams, stems
     TieNext,
     TiePrevious,
@@ -75,6 +76,7 @@ enum class Command
     Copy,
     Cut,
     Paste,
+    MoveLayers,         // the Move layers box (handled by the UI, which calls Editor::moveLayers)
     ClearSelection,     // delete the selected music (rests remain in layer 1)
     // dynamics
     SetDynamic,         // arg = 1 (pppp) ... 10 (ffff)

@@ -2187,7 +2187,8 @@ bool StaffView::runCommand (Command cmd, int arg)
         case Command::ShowCommands:
         case Command::PrevClip:
         case Command::NextClip:
-        case Command::KeyMenu: if (onWindowCommand) onWindowCommand (cmd); return true;
+        case Command::KeyMenu:
+        case Command::MoveLayers: if (onWindowCommand) onWindowCommand (cmd); return true;
         case Command::MeasureMenu:
         {
             computeLayout();

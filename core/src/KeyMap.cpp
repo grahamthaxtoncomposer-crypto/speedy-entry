@@ -38,6 +38,7 @@ namespace
         { Command::EnharmonicMeasure, "EnharmonicMeasure" },
         { Command::ToggleAccidental, "ToggleAccidental" },
         { Command::AccidentalParens, "AccidentalParens" },
+        { Command::SetAccidental, "SetAccidental" },
         { Command::TieNext, "TieNext" },
         { Command::TiePrevious, "TiePrevious" },
         { Command::BreakJoinBeam, "BreakJoinBeam" },
@@ -75,6 +76,7 @@ namespace
         { Command::Copy, "Copy" },
         { Command::Cut, "Cut" },
         { Command::Paste, "Paste" },
+        { Command::MoveLayers, "MoveLayers" },
         { Command::ClearSelection, "ClearSelection" },
         { Command::SetDynamic, "SetDynamic" },
         { Command::DynamicsMenu, "DynamicsMenu" },
@@ -289,18 +291,13 @@ ctrl+delete = DeleteMusic
 # --- accidentals and spelling
 plus = RaiseHalfStep
 minus = LowerHalfStep
-alt+plus = RaiseHalfStepMeasure
-alt+minus = LowerHalfStepMeasure
-ctrl+plus = RaiseHalfStepMeasure
-ctrl+minus = LowerHalfStepMeasure
 9 = Enharmonic
-alt+9 = EnharmonicMeasure
-ctrl+9 = EnharmonicMeasure
 * = ToggleAccidental
 shift+8 = ToggleAccidental
 alt+* = FreezeAccidental
 alt+shift+* = FreezeAccidental
 p = AccidentalParens
+alt+shift+l = MoveLayers
 
 # --- ties, beams, stems, visibility, grace notes
 equals = TieNext
@@ -462,9 +459,10 @@ const CommandTraits& traitsOf (Command c)
         set ({ Command::DeleteMusic, Command::DoubleDurations, Command::HalveDurations }, { G::Entering, A::Always, keep, layout });
         // pitch and accidentals
         set ({ Command::RaiseHalfStep, Command::LowerHalfStep, Command::RaiseHalfStepMeasure, Command::LowerHalfStepMeasure,
-               Command::Enharmonic, Command::EnharmonicMeasure, Command::ToggleAccidental, Command::AccidentalParens,
+               Command::EnharmonicMeasure, Command::ToggleAccidental, Command::AccidentalParens,
                Command::FreezeAccidental },
              { G::Pitch, A::Frame });
+        set ({ Command::SetAccidental, Command::Enharmonic }, { G::Pitch, A::FrameOrSelection, keep });
         set ({ Command::Transpose }, { G::Pitch, A::Always, keep, layout });
         // ties at the insertion bar; beams, stems and marks also on a selection
         set ({ Command::TieNext, Command::TiePrevious }, { G::Notation, A::Frame });
@@ -480,6 +478,7 @@ const CommandTraits& traitsOf (Command c)
         set ({ Command::SelectNext, Command::SelectPrev, Command::SelectMeasure }, { G::Selecting, A::Frame, keep });
         set ({ Command::SelectAll, Command::Copy, Command::Cut, Command::ClearSelection }, { G::Selecting, A::Always, keep });
         set ({ Command::Paste }, { G::Selecting, A::Always });
+        set ({ Command::MoveLayers }, { G::Selecting, A::Always, keep, false, window });
         // staves, clefs, keys, time signatures, octave lines: from the insertion bar or the selection's first measure
         set ({ Command::GrandStaff }, { G::Staff, A::Always, false, layout });
         set ({ Command::MoveToStaffAbove, Command::MoveToStaffBelow, Command::SetClef, Command::OctaveLine, Command::SetKey,
