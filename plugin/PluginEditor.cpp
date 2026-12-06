@@ -1014,7 +1014,7 @@ void StaffPaperEditor::refreshToolbar()
     meterSync.setToggleState (proc.project.followHostMeter, juce::dontSendNotification);
     meterSync.setTooltip (proc.project.followHostMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)");
     for (auto* b : { &playButton, &stopButton, &rewindButton })
-        b->setVisible (own);
+        b->setEnabled (own);
     tempoSlider.setEnabled (own);
     hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
     entryTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
@@ -1735,27 +1735,33 @@ void StaffPaperEditor::resized()
         placeL (left, dupClip, 32, 4);
         placeL (left, loopClip, 32, 4);
         placeL (left, delClip, 32, 4);
+        left = left.withLeft (delClip.getRight());
+        // transport and sync, centred in the room between the clip buttons and undo: tempo sync, the own
+        // transport (only when not synced), the tempo, the meter sync
+        // (always the same place: the play buttons are greyed while Bitwig drives the playback)
+        std::vector<std::pair<juce::Component*, int>> transport { { &tempoSync, fit (tempoSync) }, { &rewindButton, 32 },
+                                                                  { &playButton, 32 }, { &stopButton, 32 }, { &tempoSlider, 96 },
+                                                                  { &meterSync, fit (meterSync) } };
+        int tw = 0;
+        for (size_t i = 0; i < transport.size(); ++i)
+            tw += transport[i].second + ((i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
+        auto room = left.withTrimmedLeft (12).withRight (undoButton.getX() - 16);
+        // short of room: the clip buttons give way first
         for (auto* c : std::initializer_list<juce::Component*> { &delClip, &loopClip, &dupClip, &newClip })
-            if (c->getRight() > undoButton.getX() - 8) c->setBounds ({});
+            if (room.getWidth() < tw && c->getWidth() > 0)
+            {
+                room.setLeft (c->getX());
+                c->setBounds ({});
+            }
+        const int x0 = room.getX() + std::max (0, (room.getWidth() - tw) / 2);
+        auto t = juce::Rectangle<int> (x0, b.getY(), tw, b.getHeight());
+        for (size_t i = 0; i < transport.size(); ++i)
+            placeL (t, *transport[i].first, transport[i].second, (i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
     }
 
-    // launcher row: the clip strip, with sync and transport on the right
-    {
-        auto band = r.removeFromTop (kLauncherH);
-        auto b = band.withSizeKeepingCentre (band.getWidth() - 20, bh);
-        const int start = b.getRight();
-        placeR (b, meterSync, fit (meterSync), 10);
-        placeR (b, tempoSlider, 96, 6);
-        if (! proc.project.followHostTempo)
-        {
-            placeR (b, stopButton, 32, 0);
-            placeR (b, playButton, 32, 0);
-            placeR (b, rewindButton, 32, 6);
-        }
-        placeR (b, tempoSync, fit (tempoSync), 0);
-        clips.rightReserve = start - b.getRight() + 24;
-        clips.setBounds (band);
-    }
+    // launcher row: the clip strip across the whole width
+    clips.rightReserve = 0;
+    clips.setBounds (r.removeFromTop (kLauncherH));
 
     // Lay out groups of controls across a row: controls in a group sit `inner`
     // apart, and the free space is shared out evenly between the groups, so the
