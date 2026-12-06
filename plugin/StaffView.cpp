@@ -352,6 +352,12 @@ void StaffView::setStaffSpace (float s)
     repaint();
 }
 
+void StaffView::setNoteSpacing (float f)
+{
+    noteSpacing = juce::jlimit (kMinSpacing, kMaxSpacing, f);
+    repaint();
+}
+
 void StaffView::setTool (Tool t)
 {
     tool = t;
@@ -478,7 +484,7 @@ StaffView::MeasureGeom StaffView::layoutMeasure (int m, float x, bool sysStart)
                 else
                 {
                     const double d = (double) std::max<Tick> (e.duration(), PPQ / 16);
-                    w = space * (1.1f + 2.0f * (float) std::sqrt (d / (double) PPQ)) * scale * stretch;
+                    w = space * (1.1f + 2.0f * (float) std::sqrt (d / (double) PPQ)) * scale * stretch * noteSpacing;
                     // never closer than a head, a flag and a gap, or a dynamic's width
                     float least = headWidth() + space * (e.value <= 4 && ! e.rest ? 1.0f : 0.5f);
                     if (e.dynamic) least = std::max (least, space * (0.9f + 0.85f * (float) std::strlen (dynamicName (*e.dynamic))));
@@ -2519,6 +2525,14 @@ void StaffView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     if (e.mods.isCommandDown())
     {
         setStaffSpace (space * (w.deltaY > 0 ? 1.1f : 0.9f));
+        return;
+    }
+    if (e.mods.isAltDown())
+    {
+        // Option + wheel: the note spacing, everything closer together or further apart
+        const float dy = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : w.deltaX;
+        setNoteSpacing (noteSpacing * (dy > 0 ? 1.06f : 1.0f / 1.06f));
+        if (onNoteSpacingChanged) onNoteSpacingChanged (noteSpacing);
         return;
     }
     followCursor = false;

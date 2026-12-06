@@ -178,6 +178,7 @@ void StaffPaperProcessor::cacheState()
     xml.setAttribute ("overflow", overflow);
     xml.setAttribute ("delete", deleteMode);
     xml.setAttribute ("zoom", zoom);
+    xml.setAttribute ("spacing", noteSpacing);
     xml.setAttribute ("tempo", ownTempo.load());
     xml.setAttribute ("uid", juce::String::toHexString ((juce::int64) scoreUid));
     xml.setAttribute ("rank", juce::String (scoreRank));
@@ -263,6 +264,7 @@ void StaffPaperProcessor::applyState (const juce::String& text)
     overflow = juce::jlimit (0, 4, xml->getIntAttribute ("overflow", 0));
     deleteMode = juce::jlimit (0, 3, xml->getIntAttribute ("delete", 0));
     zoom = (float) xml->getDoubleAttribute ("zoom", 9.0);
+    noteSpacing = juce::jlimit (0.3f, 3.0f, (float) xml->getDoubleAttribute ("spacing", 1.0));
     ownTempo.store (xml->getDoubleAttribute ("tempo", 120.0));
     if (xml->hasAttribute ("uid"))
     {

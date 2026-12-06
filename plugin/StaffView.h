@@ -32,6 +32,12 @@ public:
     void setPlayheadTick (double tick); // < 0 hides the playhead
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
+    // How far apart the notes are, as a factor of the normal spacing (kMinSpacing tight ... kMaxSpacing wide).
+    // Option + mouse wheel changes it too; onNoteSpacingChanged reports that.
+    static constexpr float kMinSpacing = 0.3f, kMaxSpacing = 3.0f;
+    void setNoteSpacing (float factor);
+    float getNoteSpacing() const { return noteSpacing; }
+    std::function<void (float)> onNoteSpacingChanged;
 
     enum class Tool
     {
@@ -142,6 +148,7 @@ private:
     const staffpaper::KeyMap* keyMap = nullptr;
     Theme theme = Theme::light (juce::Colour (0xffccff66));
     float space = 9.0f;
+    float noteSpacing = 1.0f;
     // horizontal spreading to fill the view: music spreads a little, empty measures take the rest
     float stretch = 1.0f, springs = 0, stretchEmpty = 1.0f, springsEmpty = 0;
     float scrollX = 0, scrollY = 0;

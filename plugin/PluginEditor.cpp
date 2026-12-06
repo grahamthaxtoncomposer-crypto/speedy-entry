@@ -197,7 +197,7 @@ struct KeysPanel : public Panel
         out << "  Click a slur, tie, dynamic, articulation, octave line, clef change, key or time signature to select it; Delete removes it.\n";
         out << "  Velocity lane: drag a dot up or down (all selected notes move together); double-click resets it.\n";
         out << "  Right-click a measure (or " << friendlyKey ({ 'm', ModAlt }) << ") for time and key signatures, clefs, barlines, repeats, endings, dynamics.\n";
-        out << "  Cmd + mouse wheel zooms. Space goes to Bitwig (play / stop).\n";
+        out << "  Cmd + mouse wheel zooms. Option + mouse wheel spaces the notes closer or further apart. Space goes to Bitwig (play / stop).\n";
         text.setText (out, false);
     }
 
@@ -227,7 +227,9 @@ struct SettingsPanel : public Panel
     juce::Label offsetLabel;
     juce::Slider offset;
     juce::TextButton classical { "Classical defaults" };
-    juce::Label overflowLabel, deleteLabel;
+    juce::Label overflowLabel, deleteLabel, spacingLabel;
+    juce::Slider spacing;
+    std::function<void (float)> setNoteSpacing;
     juce::ComboBox overflowBox, deleteBox;
     std::function<void (int)> setOverflow, setDeleteMode;
     StaffPaperProcessor& proc;
@@ -292,6 +294,18 @@ struct SettingsPanel : public Panel
         deleteBox.onChange = [this] { if (setDeleteMode) setDeleteMode (deleteBox.getSelectedId() - 1); };
         addAndMakeVisible (deleteLabel);
         addAndMakeVisible (deleteBox);
+
+        spacingLabel.setText ("Note spacing (%): tight ... spread out (Option + mouse wheel too)", juce::dontSendNotification);
+        spacingLabel.setColour (juce::Label::textColourId, f);
+        spacing.setSliderStyle (juce::Slider::LinearHorizontal);
+        spacing.setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 22);
+        spacing.setRange (30, 300, 1);
+        spacing.setSkewFactorFromMidPoint (100);
+        spacing.setDoubleClickReturnValue (true, 100);
+        spacing.setValue (proc.noteSpacing * 100, juce::dontSendNotification);
+        spacing.onValueChange = [this] { if (setNoteSpacing) setNoteSpacing ((float) spacing.getValue() / 100.0f); };
+        addAndMakeVisible (spacingLabel);
+        addAndMakeVisible (spacing);
 
         classical.onClick = [this] {
             const PlaybackSettings d;
@@ -362,6 +376,9 @@ struct SettingsPanel : public Panel
         r.removeFromTop (12);
         deleteLabel.setBounds (r.removeFromTop (24));
         deleteBox.setBounds (r.removeFromTop (30).removeFromLeft (260));
+        r.removeFromTop (12);
+        spacingLabel.setBounds (r.removeFromTop (24));
+        spacing.setBounds (r.removeFromTop (28).removeFromLeft (300));
     }
 };
 // The window that asks what to do with a note that doesn't fit in the measure.
@@ -686,7 +703,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     commandsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showCommandsWindow(); };
     settingsButton.setTooltip ("Playback settings");
     settingsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showSettings(); };
-    zoomIn.setTooltip ("Zoom in (Cmd + mouse wheel)");
+    zoomIn.setTooltip ("Zoom in (Cmd + mouse wheel; Option + mouse wheel spaces the notes closer or further apart)");
+    staff.onNoteSpacingChanged = [this] (float f) { proc.noteSpacing = f; };
     zoomOut.setTooltip ("Zoom out");
     zoomIn.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() * 1.15f); proc.zoom = staff.getStaffSpace(); };
     zoomOut.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() / 1.15f); proc.zoom = staff.getStaffSpace(); };
@@ -852,6 +870,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         bindEditor();
         applyTheme();
         staff.setStaffSpace (proc.zoom);
+        staff.setNoteSpacing (proc.noteSpacing);
         tempoSlider.setValue (proc.ownTempo.load(), juce::dontSendNotification);
         refreshToolbar();
         repaint();
@@ -1519,6 +1538,10 @@ void StaffPaperEditor::showSettings()
     panel->setOverflow = [this] (int o) {
         proc.overflow = o;
         if (editor) editor->overflowPolicy = (Editor::Overflow) o;
+    };
+    panel->setNoteSpacing = [this] (float f) {
+        proc.noteSpacing = f;
+        staff.setNoteSpacing (f);
     };
     panel->setDeleteMode = [this] (int d) {
         proc.deleteMode = d;

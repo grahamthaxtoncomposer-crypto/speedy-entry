@@ -48,6 +48,7 @@ public:
     juce::String keyMapProblems;
     bool darkMode = true;
     float zoom = 9.0f;
+    float noteSpacing = 1.0f; // the staff view's note spacing factor
     int tool = 0;      // 0 Entry, 1 Select, 2 Staff (always in range)
     int grid = 0;      // selection grid, see StaffView::setGrid
     int overflow = 0;  // staffpaper::Editor::Overflow: what to do when a note doesn't fit (0 = ask)
