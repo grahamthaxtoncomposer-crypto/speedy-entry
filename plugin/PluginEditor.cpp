@@ -1571,7 +1571,7 @@ void StaffPaperEditor::buildPalettes()
               pic (C::Copy, 0, I::Copy, "Copy"),
               pic (C::Cut, 0, I::Cut, "Cut (rests take its place)"),
               pic (C::Paste, 0, I::Paste, "Paste at the insertion bar"),
-              [&] { auto it = pic (C::MoveLayers, 0, I::Swap, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)")); it.text = u ("1\xe2\x86\x922"); return it; }(),
+              [&] { auto it = pic (C::MoveLayers, 0, I::Swap, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)")); it.text = u ("1\xe2\x86\x92" "2"); return it; }(),
               pic (C::ClearToRest, 0, I::Erase, "Turn into rests of the same length (nothing moves)"),
               pic (C::DeleteMusic, 0, I::Trash, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")) },
           selectT },
