@@ -12,6 +12,7 @@ enum class Icon
     // notation pictures
     Tie, SlurStart, SlurEnd, Beam, BeamBreak, BeamFlat, StemFlip, Hide, SelectBox, SelectAll, SelectMeasure,
     Metronome, GrandStaff, Frame, Clip, Transpose, Move, Tuplet, LineTool, CurveTool,
+    Enharmonic, // a sharp and a flat with a two-headed arrow between them
     // small corner badges (drawn on top of a picture)
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure
 };

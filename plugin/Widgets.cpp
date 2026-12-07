@@ -416,6 +416,7 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             p.addEllipse (P (12, 1.5f).x, P (12, 1.5f).y, 3 * s, 3 * s);
             fillIt();
             return;
+        case Icon::Enharmonic: return; // drawn by IconButton (it needs the music font)
         case Icon::CurveTool:
             p.startNewSubPath (P (2.5f, 13));
             p.quadraticTo (P (12, 13), P (13.5f, 3));
@@ -476,7 +477,8 @@ void IconButton::setGlyph (const juce::String& g, float size, float yOffset)
 int IconButton::idealWidth() const
 {
     int w = 14;
-    if (staffLine >= 0 || icon == Icon::Tuplet) w += 28;
+    if (icon == Icon::Enharmonic) w += 42;
+    else if (staffLine >= 0 || icon == Icon::Tuplet) w += 28;
     else if (icon != Icon::None || glyph.isNotEmpty()) w += 16;
     if (badge != Icon::None) w += 6;
     if (getButtonText().isNotEmpty() && icon != Icon::Tuplet)
@@ -543,7 +545,7 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     const auto font = HouseLook::uiFont (12.5f);
     const float textW = text.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (font, text);
     const bool hasPicture = icon != Icon::None || glyph.isNotEmpty();
-    const float picW = staffLine >= 0 || icon == Icon::Tuplet ? 28.0f : 16.0f;
+    const float picW = icon == Icon::Enharmonic ? 42.0f : staffLine >= 0 || icon == Icon::Tuplet ? 28.0f : 16.0f;
     const float swatchW = swatch.isTransparent() ? 0.0f : 14.0f;
     const float total = (hasPicture ? picW : 0.0f) + (hasPicture && textW > 0 ? 6.0f : 0.0f) + textW + swatchW;
     float x = r.getCentreX() - total * 0.5f;
@@ -560,7 +562,21 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
             fillGlyphs (g, glyph, glyphSize, pic);
         else
         {
-            if (icon == Icon::Tuplet) // a tuplet bracket with the ratio in its gap
+            if (icon == Icon::Enharmonic) // sharp <-> flat: switch back and forth
+            {
+                // the same size as the single accidental buttons, the arrow level with their middles
+                const auto b = pic.withSizeKeepingCentre (picW, std::min (pic.getHeight(), 24.0f));
+                fillGlyphs (g, juce::String::charToString (Glyph::sharp), 22.0f, b.withWidth (12.0f));
+                fillGlyphs (g, juce::String::charToString (Glyph::flat), 22.0f, b.withTrimmedLeft (b.getWidth() - 12.0f).translated (0, -2.0f));
+                const float y = b.getCentreY(), x1 = b.getX() + 15.0f, x2 = b.getRight() - 15.0f;
+                juce::Path a;
+                a.startNewSubPath (x1, y);
+                a.lineTo (x2, y);
+                a.startNewSubPath (x1 + 3.0f, y - 3.0f); a.lineTo (x1, y); a.lineTo (x1 + 3.0f, y + 3.0f);
+                a.startNewSubPath (x2 - 3.0f, y - 3.0f); a.lineTo (x2, y); a.lineTo (x2 - 3.0f, y + 3.0f);
+                g.strokePath (a, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            else if (icon == Icon::Tuplet) // a tuplet bracket with the ratio in its gap
             {
                 const auto f = HouseLook::uiFont (11.0f);
                 const float tw = juce::GlyphArrangement::getStringWidth (f, getButtonText()) + 6.0f;

@@ -1550,7 +1550,7 @@ void StaffPaperEditor::buildPalettes()
               pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)") }),
           entryT },
         { "Accidentals", tabSym (sharp, 22), {
-              sym (C::Enharmonic, 0, sharp + flat, 22, u ("Enharmonic spelling (C\xe2\x99\xaf becomes D\xe2\x99\xad)")),
+              pic (C::Enharmonic, 0, I::Enharmonic, u ("Enharmonic spelling (cycles C\xe2\x99\xaf, D\xe2\x99\xad, B\xf0\x9d\x84\xaa)")),
               sym (C::SetAccidental, 4, sharp, 22, "Sharp (again: back to the key)"),
               sym (C::SetAccidental, 2, flat, 22, "Flat (again: back to the key)"),
               sym (C::SetAccidental, 5, str ({ Glyph::doubleSharp }), 22, "Double sharp (again: back to the key)"),
