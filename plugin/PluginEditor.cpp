@@ -139,88 +139,357 @@ struct Panel : public juce::Component
     void resized() override { close.setBounds (getWidth() - 96, 10, 80, 26); }
 };
 
+// The commands and their shortcuts, editable like a notation program's key commands page:
+// click + to add keys to a command, the x on a key to remove it, a search box filters by name or key.
+// Keys already used elsewhere ask first (the old command loses them). Clear all / Reset to defaults ask first too.
 struct KeysPanel : public Panel
 {
-    juce::TextEditor text;
-    juce::TextButton openFile { "Edit key map file" }, reload { "Reload key map" };
-
-    KeysPanel (StaffPaperProcessor& p, juce::Colour b, juce::Colour f) : Panel ("Commands", b, f)
+    struct Row
     {
-        text.setMultiLine (true);
-        text.setReadOnly (true);
-        text.setCaretVisible (false);
-        text.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 14.0f, juce::Font::plain));
-        text.setColour (juce::TextEditor::backgroundColourId, b);
-        text.setColour (juce::TextEditor::textColourId, f);
-        text.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-        addAndMakeVisible (text);
-        addAndMakeVisible (openFile);
-        addAndMakeVisible (reload);
-        fill (p);
-        openFile.onClick = [&p] {
-            auto f = p.keyMapFile();
-            if (! f.existsAsFile())
-            {
-                f.getParentDirectory().createDirectory();
-                f.replaceWithText (KeyMap::defaultText());
-            }
-            f.startAsProcess();
+        enum Kind { Header, Command, Text } kind = Text;
+        juce::String title;
+        staffpaper::Command cmd = staffpaper::Command::None;
+        int arg = 0;
+    };
+
+    struct List : public juce::Component
+    {
+        KeysPanel& owner;
+        explicit List (KeysPanel& o) : owner (o) {}
+        // hit areas worked out while painting
+        struct Hit { juce::Rectangle<float> r; int row; int key; }; // key -1 = the + chip
+        std::vector<Hit> hits;
+        void paint (juce::Graphics& g) override { owner.paintList (g, *this); }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            for (const auto& h : hits)
+                if (h.r.contains (e.position)) { owner.clicked (h.row, h.key); return; }
+        }
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            bool over = false;
+            for (const auto& h : hits) over = over || h.r.contains (e.position);
+            setMouseCursor (over ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        }
+    };
+
+    StaffPaperProcessor& proc;
+    juce::TextEditor search;
+    juce::TextButton clearAll { "Clear all" }, resetAll { "Reset to defaults" }, yes { "Replace" }, no { "Cancel" };
+    juce::Viewport view;
+    List list { *this };
+    std::vector<Row> rows, shown;
+    int capturing = -1;          // the row (in shown) waiting for keys
+    juce::String question;       // the confirm bar's question, empty when none
+    std::function<void()> onYes; // what the confirm bar's Replace / OK does
+    std::function<void()> onKeysChanged;
+    static constexpr int kRowH = 28, kHeaderH = 34;
+
+    KeysPanel (StaffPaperProcessor& p, juce::Colour b, juce::Colour f) : Panel ("Commands and shortcuts", b, f), proc (p)
+    {
+        search.setTextToShowWhenEmpty ("Search commands or keys", f.withAlpha (0.45f));
+        search.setColour (juce::TextEditor::backgroundColourId, f.withAlpha (0.06f));
+        search.setColour (juce::TextEditor::textColourId, f);
+        search.setColour (juce::TextEditor::outlineColourId, f.withAlpha (0.2f));
+        search.setFont (HouseLook::uiFont (14.0f, false));
+        search.onTextChange = [this] { capturing = -1; filter(); };
+        search.onEscapeKey = [this] { if (search.isEmpty()) { if (onClose) onClose(); } else search.clear(); filter(); };
+        addAndMakeVisible (search);
+        for (auto* btn : { &clearAll, &resetAll, &yes, &no })
+        {
+            btn->setWantsKeyboardFocus (false);
+            addChildComponent (*btn);
+        }
+        clearAll.setVisible (true);
+        resetAll.setVisible (true);
+        clearAll.onClick = [this] {
+            ask ("Remove every shortcut, to start from scratch? (Reset to defaults brings them back.)", "Clear all", [this] {
+                proc.keyMap.clear();
+                saveKeys();
+            });
         };
-        reload.onClick = [this, &p] {
-            p.reloadKeyMap();
-            fill (p);
+        resetAll.onClick = [this] {
+            ask ("Put every shortcut back to the factory defaults? Your own changes are lost.", "Reset", [this] {
+                proc.keyMapFile().deleteFile();
+                proc.reloadKeyMap();
+                changed();
+            });
         };
+        yes.onClick = [this] { auto f = onYes; endQuestion(); if (f) f(); };
+        no.onClick = [this] { endQuestion(); };
+        view.setViewedComponent (&list, false);
+        view.setScrollBarsShown (true, false);
+        addAndMakeVisible (view);
+        setWantsKeyboardFocus (true);
+        build();
     }
 
-    void fill (StaffPaperProcessor& p)
+    void build()
     {
-        // gather keys per (command, arg)
-        std::map<std::pair<int, int>, juce::StringArray> keys;
-        const auto saved = p.keyMap.save();
-        for (const auto& line : juce::StringArray::fromLines (juce::String (saved)))
+        rows.clear();
+        if (proc.keyMapProblems.isNotEmpty())
         {
-            const int eq = line.indexOf (" = ");
-            if (eq < 0) continue;
-            KeyStroke k;
-            if (! parseKey (line.substring (0, eq).toStdString(), k)) continue;
-            const auto b = p.keyMap.lookup (k);
-            keys[{ (int) b.command, b.arg }].add (friendlyKey (k));
+            rows.push_back ({ Row::Header, "Problems in your key map file", {}, 0 });
+            for (const auto& l : juce::StringArray::fromLines (proc.keyMapProblems))
+                if (l.isNotEmpty()) rows.push_back ({ Row::Text, l, {}, 0 });
         }
-        juce::String out;
-        if (p.keyMapProblems.isNotEmpty()) out << "Problems in your key map file:\n" << p.keyMapProblems << "\n";
+        // a command with an argument shows one row per argument that has (or had) a key
+        auto defaults = KeyMap::defaults();
+        auto argsOf = [&] (Command c) {
+            std::set<int> args;
+            for (const auto* km : { &defaults, &proc.keyMap })
+                for (const auto& [k, bnd] : km->bindings())
+                    if (bnd.command == c) args.insert (bnd.arg);
+            return args;
+        };
+        std::set<std::pair<int, int>> seen;
         for (auto& grp : kGroups)
         {
-            out << grp[0] << "\n";
-            const auto names = juce::StringArray::fromTokens (grp[1], " ", "");
-            for (const auto& name : names)
+            rows.push_back ({ Row::Header, grp[0], {}, 0 });
+            for (const auto& name : juce::StringArray::fromTokens (grp[1], " ", ""))
             {
                 const auto cmd = commandFromName (name.toStdString());
-                for (auto& [key, list] : keys)
-                    if (key.first == (int) cmd)
-                        out << "  " << list.joinIntoString (" or ").paddedRight (' ', 22) << describeCommand (cmd, key.second) << "\n";
+                if (cmd == Command::None) continue;
+                auto args = argsOf (cmd);
+                if (args.empty()) args.insert (0);
+                for (int a : args)
+                    if (seen.insert ({ (int) cmd, a }).second)
+                        rows.push_back ({ Row::Command, describeCommand (cmd, a), cmd, a });
             }
-            out << "\n";
         }
-        out << "Mouse\n";
-        out << "  Entry tool: click a measure to put the insertion bar there and open the entry frame.\n";
-        out << "  Select tool: drag over music to select it (snaps to the Grid), click a note, Shift-click to add, double-click a measure.\n";
-        out << "  Select tool: Delete or Backspace asks how to delete (turn into rests, close the gap in the measure or the whole clip).\n";
-        out << "  Click a slur, tie, dynamic, articulation, octave line, clef change, key or time signature to select it; Delete removes it.\n";
-        out << "  Velocity lane: drag a dot up or down (all selected notes move together); double-click resets it.\n";
-        out << "  Right-click a measure (or " << friendlyKey ({ 'm', ModAlt }) << ") for time and key signatures, clefs, barlines, repeats, endings, dynamics.\n";
-        out << "  Cmd + mouse wheel zooms. Option + mouse wheel spaces the notes closer or further apart. Space goes to Bitwig (play / stop).\n";
-        text.setText (out, false);
+        rows.push_back ({ Row::Header, "Mouse", {}, 0 });
+        for (const char* t : { "Entry tool: click a measure to put the insertion bar there and open the entry frame.",
+                               "Select tool: drag over music to select it (snaps to the grid), click a note, Shift-click to add.",
+                               "Select tool: Delete or Backspace asks how to delete.",
+                               "Click a slur, tie, dynamic, articulation, octave line, clef, key or time signature to select it; Delete removes it.",
+                               "Velocity lane: drag a dot up or down; double-click resets it.",
+                               "Cmd + mouse wheel zooms. Option + mouse wheel spaces the notes. Space goes to Bitwig (play / stop)." })
+            rows.push_back ({ Row::Text, t, {}, 0 });
+        filter();
     }
+
+    void filter()
+    {
+        const auto q = search.getText().trim().toLowerCase();
+        shown.clear();
+        size_t header = SIZE_MAX;
+        bool headerShown = false;
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            const auto& r = rows[i];
+            if (r.kind == Row::Header) { header = i; headerShown = false; if (q.isEmpty()) shown.push_back (r); continue; }
+            bool match = q.isEmpty();
+            if (! match)
+            {
+                match = r.title.toLowerCase().contains (q);
+                if (! match && r.kind == Row::Command)
+                    for (const auto& k : proc.keyMap.keysFor (r.cmd, r.arg))
+                        match = match || friendlyKey (k).toLowerCase().contains (q) || juce::String (describeKey (k)).contains (q);
+            }
+            if (! match) continue;
+            if (! q.isEmpty() && ! headerShown && header != SIZE_MAX) { shown.push_back (rows[header]); headerShown = true; }
+            shown.push_back (r);
+        }
+        layoutList();
+    }
+
+    void layoutList()
+    {
+        int h = 4;
+        for (const auto& r : shown) h += r.kind == Row::Header ? kHeaderH : kRowH;
+        list.setSize (std::max (100, view.getWidth() - view.getScrollBarThickness()), h + 8);
+        list.repaint();
+    }
+
+    void paintList (juce::Graphics& g, List& l)
+    {
+        l.hits.clear();
+        float y = 4.0f;
+        const float w = (float) l.getWidth();
+        const float keysX = w * 0.55f;
+        for (int i = 0; i < (int) shown.size(); ++i)
+        {
+            const auto& r = shown[(size_t) i];
+            if (r.kind == Row::Header)
+            {
+                g.setColour (fg);
+                g.setFont (HouseLook::uiFont (13.0f));
+                g.drawText (r.title, juce::Rectangle<float> (4, y + 8, w - 8, kHeaderH - 8.0f), juce::Justification::centredLeft);
+                g.setColour (fg.withAlpha (0.15f));
+                g.fillRect (4.0f, y + kHeaderH - 2.0f, w - 8, 1.0f);
+                y += kHeaderH;
+                continue;
+            }
+            const auto row = juce::Rectangle<float> (0, y, w, (float) kRowH);
+            if (i == capturing)
+            {
+                g.setColour (fg.withAlpha (0.08f));
+                g.fillRoundedRectangle (row.reduced (2, 1), 6.0f);
+            }
+            g.setColour (r.kind == Row::Text ? fg.withAlpha (0.7f) : fg);
+            g.setFont (HouseLook::uiFont (13.0f, false));
+            g.drawText (r.title, row.withTrimmedLeft (10).withRight (r.kind == Row::Text ? w - 8 : keysX - 8), juce::Justification::centredLeft, true);
+            if (r.kind == Row::Command)
+            {
+                float x = keysX;
+                const auto font = HouseLook::uiFont (12.5f, false);
+                g.setFont (font);
+                const auto keys = proc.keyMap.keysFor (r.cmd, r.arg);
+                for (int k = 0; k < (int) keys.size(); ++k)
+                {
+                    const auto t = friendlyKey (keys[(size_t) k]);
+                    const float tw = juce::GlyphArrangement::getStringWidth (font, t);
+                    const auto chip = juce::Rectangle<float> (x, y + 4, tw + 30, kRowH - 8.0f);
+                    if (chip.getRight() > w - 40) break;
+                    g.setColour (fg.withAlpha (0.1f));
+                    g.fillRoundedRectangle (chip, 5.0f);
+                    g.setColour (fg);
+                    g.drawText (t, chip.withTrimmedLeft (8).withWidth (tw + 2), juce::Justification::centredLeft, false);
+                    // the x that removes this key
+                    const auto xr = juce::Rectangle<float> (chip.getRight() - 18, chip.getY(), 16, chip.getHeight());
+                    g.setColour (fg.withAlpha (0.5f));
+                    const auto c = xr.getCentre();
+                    g.drawLine (c.x - 3, c.y - 3, c.x + 3, c.y + 3, 1.2f);
+                    g.drawLine (c.x + 3, c.y - 3, c.x - 3, c.y + 3, 1.2f);
+                    l.hits.push_back ({ xr, i, k });
+                    x = chip.getRight() + 6;
+                }
+                const auto plus = juce::Rectangle<float> (x, y + 4, i == capturing ? 190.0f : 26.0f, kRowH - 8.0f);
+                g.setColour (i == capturing ? fg.withAlpha (0.18f) : fg.withAlpha (0.06f));
+                g.fillRoundedRectangle (plus, 5.0f);
+                g.setColour (fg.withAlpha (i == capturing ? 1.0f : 0.7f));
+                g.drawText (i == capturing ? juce::String (juce::CharPointer_UTF8 ("Press the keys\xe2\x80\xa6 (Esc cancels)")) : juce::String ("+"),
+                            plus, juce::Justification::centred, false);
+                l.hits.push_back ({ plus, i, -1 });
+            }
+            y += kRowH;
+        }
+    }
+
+    void clicked (int row, int key)
+    {
+        if (question.isNotEmpty()) return;
+        const auto r = shown[(size_t) row];
+        if (key >= 0)
+        {
+            const auto keys = proc.keyMap.keysFor (r.cmd, r.arg);
+            if (key < (int) keys.size()) proc.keyMap.unbind (keys[(size_t) key]);
+            capturing = -1;
+            saveKeys();
+            return;
+        }
+        capturing = capturing == row ? -1 : row;
+        list.repaint();
+        grabKeyboardFocus();
+    }
+
+    bool keyPressed (const juce::KeyPress& kp) override
+    {
+        if (question.isNotEmpty())
+        {
+            if (kp == juce::KeyPress::escapeKey) { endQuestion(); return true; }
+            if (kp == juce::KeyPress::returnKey) { yes.triggerClick(); return true; }
+            return true;
+        }
+        if (capturing < 0)
+        {
+            if (kp == juce::KeyPress::escapeKey) { if (onClose) onClose(); return true; }
+            return false;
+        }
+        if (kp == juce::KeyPress::escapeKey && ! kp.getModifiers().isAnyModifierKeyDown()) { capturing = -1; list.repaint(); return true; }
+        const auto candidates = StaffView::keyCandidates (kp);
+        if (candidates.empty()) return true;
+        const auto k = candidates.front();
+        const auto r = shown[(size_t) capturing];
+        const auto old = proc.keyMap.lookup (k);
+        auto assign = [this, k, r] {
+            proc.keyMap.bind (k, { r.cmd, r.arg });
+            capturing = -1;
+            saveKeys();
+        };
+        if (old.command == Command::None || (old.command == r.cmd && old.arg == r.arg)) { assign(); return true; }
+        ask (friendlyKey (k) + " is used by \"" + describeCommand (old.command, old.arg) + "\". Using it here removes it from \""
+                 + describeCommand (old.command, old.arg) + "\".",
+             "Replace", assign);
+        return true;
+    }
+
+    void ask (const juce::String& q, const juce::String& okText, std::function<void()> f)
+    {
+        question = q;
+        onYes = std::move (f);
+        yes.setButtonText (okText);
+        yes.setVisible (true);
+        no.setVisible (true);
+        resized();
+        repaint();
+        grabKeyboardFocus();
+    }
+
+    void endQuestion()
+    {
+        question.clear();
+        onYes = nullptr;
+        yes.setVisible (false);
+        no.setVisible (false);
+        resized();
+        repaint();
+    }
+
+    // the user's map, written whole so that removed defaults stay removed
+    void saveKeys()
+    {
+        auto f = proc.keyMapFile();
+        f.getParentDirectory().createDirectory();
+        f.replaceWithText (proc.keyMap.saveComplete());
+        proc.keyMapProblems.clear();
+        changed();
+    }
+
+    void changed()
+    {
+        build();
+        if (onKeysChanged) onKeysChanged();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        Panel::paint (g);
+        if (question.isNotEmpty())
+        {
+            auto bar = questionArea().toFloat();
+            g.setColour (fg.withAlpha (0.08f));
+            g.fillRoundedRectangle (bar, 8.0f);
+            g.setColour (fg);
+            g.setFont (HouseLook::uiFont (13.0f, false));
+            g.drawFittedText (question, bar.reduced (12, 4).withTrimmedRight (200).toNearestInt(), juce::Justification::centredLeft, 2);
+        }
+    }
+
+    juce::Rectangle<int> questionArea() const { return content().removeFromTop (34 + 8 + 44).withTrimmedTop (42); }
 
     void resized() override
     {
         Panel::resized();
         auto r = content();
-        auto buttons = r.removeFromBottom (32);
-        openFile.setBounds (buttons.removeFromLeft (170).reduced (0, 2));
-        buttons.removeFromLeft (8);
-        reload.setBounds (buttons.removeFromLeft (150).reduced (0, 2));
-        text.setBounds (r.withTrimmedBottom (8));
+        auto top = r.removeFromTop (34);
+        resetAll.setBounds (top.removeFromRight (150).reduced (0, 2));
+        top.removeFromRight (8);
+        clearAll.setBounds (top.removeFromRight (100).reduced (0, 2));
+        top.removeFromRight (16);
+        search.setBounds (top.reduced (0, 1));
+        r.removeFromTop (8);
+        if (question.isNotEmpty())
+        {
+            auto bar = r.removeFromTop (44);
+            r.removeFromTop (8);
+            auto btns = bar.reduced (8, 8);
+            no.setBounds (btns.removeFromRight (80));
+            btns.removeFromRight (8);
+            yes.setBounds (btns.removeFromRight (100));
+        }
+        view.setBounds (r);
+        layoutList();
     }
 };
 
@@ -1878,9 +2147,12 @@ void StaffPaperEditor::showCommandsWindow()
     const auto& p = look.palette();
     auto panel = std::make_unique<KeysPanel> (proc, p.panel, p.ink);
     panel->onClose = [this] { overlay.reset(); staff.grabKeyboardFocus(); };
+    panel->onKeysChanged = [this] { showPalette (openPalette); refreshToolbar(); };
+    auto* searchBox = &panel->search;
     overlay = std::move (panel);
     addAndMakeVisible (*overlay);
     resized();
+    searchBox->grabKeyboardFocus();
 }
 
 void StaffPaperEditor::showSettings()

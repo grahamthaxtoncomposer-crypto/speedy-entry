@@ -399,6 +399,7 @@ std::vector<std::string> KeyMap::load (const std::string& text)
         ++lineNo;
         auto t = trim (line);
         if (t.empty() || t[0] == '#') continue;
+        if (t == "clear") { map.clear(); continue; } // the file is the whole map, not changes to the defaults
         // split on the LAST " = " so that keys like "=" can't confuse us
         const auto eq = t.find (" = ");
         if (eq == std::string::npos)
@@ -436,6 +437,14 @@ std::string KeyMap::save() const
         if (b.arg != 0) out += " " + std::to_string (b.arg);
         out += "\n";
     }
+    return out;
+}
+
+std::vector<KeyStroke> KeyMap::keysFor (Command c, int arg) const
+{
+    std::vector<KeyStroke> out;
+    for (const auto& [k, b] : map)
+        if (b.command == c && b.arg == arg) out.push_back (k);
     return out;
 }
 

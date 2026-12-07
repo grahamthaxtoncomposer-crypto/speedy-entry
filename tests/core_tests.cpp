@@ -1210,6 +1210,25 @@ static void testTypedMeters()
     }
 }
 
+static void testKeyMapEditing()
+{
+    auto km = KeyMap::defaults();
+    const auto undoKeys = km.keysFor (Command::Undo, 0);
+    CHECK (! undoKeys.empty());
+    km.unbind (undoKeys.front());
+    KeyStroke k;
+    CHECK (parseKey ("ctrl+alt+u", k));
+    km.bind (k, { Command::Undo, 0 });
+    // saved whole, it replaces the defaults when read back
+    auto back = KeyMap::defaults();
+    CHECK (back.load (km.saveComplete()).empty());
+    CHECK (back.lookup (undoKeys.front()).command == Command::None && back.lookup (k).command == Command::Undo);
+    km.clear();
+    auto none = KeyMap::defaults();
+    none.load (km.saveComplete());
+    CHECK (none.bindings().empty());
+}
+
 static void testPasteVelocities()
 {
     Score s = Score::makeEmpty (2);
@@ -1245,6 +1264,7 @@ int main()
     testFlipStemsAndMoveLayers();
     testTypedMeters();
     testPasteVelocities();
+    testKeyMapEditing();
     testPitch();
     testKeyMap();
     testEntryAndFill();

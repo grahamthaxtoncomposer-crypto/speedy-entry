@@ -184,6 +184,13 @@ public:
 
     Binding lookup (const KeyStroke& k) const;
     void bind (const KeyStroke& k, Binding b) { map[k] = b; }
+    void unbind (const KeyStroke& k) { map.erase (k); }
+    void clear() { map.clear(); }
+    // Every key bound to this command (and arg), in key order.
+    std::vector<KeyStroke> keysFor (Command c, int arg) const;
+    const std::map<KeyStroke, Binding>& bindings() const { return map; }
+    // The whole map as a file that replaces the defaults (starts with "clear").
+    std::string saveComplete() const { return "clear\n" + save(); }
 
 private:
     std::map<KeyStroke, Binding> map;
