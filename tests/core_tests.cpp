@@ -4,6 +4,7 @@
 #include "staffpaper/Layout.h"
 #include "staffpaper/MidiImport.h"
 #include "staffpaper/MusicXml.h"
+#include "staffpaper/MusicXmlImport.h"
 #include "staffpaper/Playback.h"
 #include "staffpaper/Project.h"
 
@@ -1299,8 +1300,162 @@ static void testPasteVelocities()
     CHECK (ed.perform (Command::Undo) && L[1].velocity == 40);
 }
 
+static bool sameMusic (const Score& a, const Score& b)
+{
+    if (a.staves.size() != b.staves.size() || a.numMeasures() != b.numMeasures()) return false;
+    for (size_t st = 0; st < a.staves.size(); ++st)
+    {
+        if (a.staves[st].clef != b.staves[st].clef) return false;
+        for (int m = 0; m < a.numMeasures(); ++m)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                const auto& x = a.staves[st].measures[(size_t) m].layers[(size_t) l];
+                const auto& y = b.staves[st].measures[(size_t) m].layers[(size_t) l];
+                if (x.size() != y.size()) { std::printf ("  staff %d m %d layer %d: %d vs %d entries\n", (int) st, m, l, (int) x.size(), (int) y.size()); return false; }
+                for (size_t i = 0; i < x.size(); ++i)
+                {
+                    const auto& e = x[i]; const auto& f = y[i];
+                    if (e.rest != f.rest || e.value != f.value || e.dots != f.dots || e.duration() != f.duration() || e.grace != f.grace
+                        || e.notes.size() != f.notes.size() || e.dynamic != f.dynamic || e.staccato != f.staccato || e.accent != f.accent
+                        || e.tenuto != f.tenuto || e.slurStart != f.slurStart || e.slurEnd != f.slurEnd || e.tuplet.actual != f.tuplet.actual
+                        || e.velocity != f.velocity || e.clefBefore != f.clefBefore)
+                    { std::printf ("  staff %d m %d layer %d entry %d differs\n", (int) st, m, l, (int) i); return false; }
+                    for (size_t k = 0; k < e.notes.size(); ++k)
+                        if (e.notes[k].pitch != f.notes[k].pitch || e.notes[k].tieToNext != f.notes[k].tieToNext)
+                        { std::printf ("  staff %d m %d layer %d entry %d note %d differs\n", (int) st, m, l, (int) i, (int) k); return false; }
+                }
+            }
+    }
+    for (int m = 0; m < a.numMeasures(); ++m)
+        if (a.timeSigAt (m) != b.timeSigAt (m) || a.keyAt (m) != b.keyAt (m) || a.measures[(size_t) m].barline != b.measures[(size_t) m].barline
+            || a.measures[(size_t) m].repeatEnd != b.measures[(size_t) m].repeatEnd || a.measures[(size_t) m].repeatStart != b.measures[(size_t) m].repeatStart)
+        { std::printf ("  measure %d attributes differ\n", m); return false; }
+    return true;
+}
+
+static void testMusicXmlImport()
+{
+    // export → import gives back the same music
+    Score s = Score::makeEmpty (3, true);
+    s.keyFifths = -2;
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::StartTuplet, 3);
+    for (int i = 0; i < 3; ++i) ed.perform (Command::EnterValue, 4);
+    ed.perform (Command::SetDynamic, 6);
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::SetLayer, 2);
+    ed.perform (Command::EnterValue, 7);
+    ed.setCursor ({ 0, 1, 0, 33 });
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::TieNext);
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::EnterValue, 4);
+    ed.perform (Command::EnterValue, 4);
+    ed.setCursor ({ 1, 1, 0, 21 });
+    ed.perform (Command::EnterValue, 7);
+    s.measures[1].repeatEnd = true;
+    s.measures[2].timeSig = TimeSig { 3, 4 };
+    s.measures[2].barline = Barline::Final;
+    s.staves[0].measures[1].layers[0][0].staccato = true;
+    s.staves[0].measures[1].layers[0][3].accent = true;
+    s.staves[0].measures[0].layers[0][1].velocity = 99;
+    const auto xml = toMusicXml (s, "Round trip", "test");
+    const auto f = fromMusicXml (xml);
+    CHECK (f.error.empty());
+    CHECK (f.parts.size() == 1 && f.title == "Round trip");
+    if (! f.parts.empty()) CHECK (sameMusic (s, f.parts[0].score));
+
+    // additive meter and a typed one survive
+    {
+        Score t = Score::makeEmpty (1);
+        std::string err;
+        CHECK (parseMeter ("(2+3)/8", t.timeSig, err));
+        const auto g = fromMusicXml (toMusicXml (t, "t", "x"));
+        CHECK (! g.parts.empty() && g.parts[0].score.timeSig.parts.size() == 2 && g.parts[0].score.timeSig.num == 5);
+    }
+
+    // a file as another program writes it: two parts, divisions 2, a chord, a pickup,
+    // a Bb clarinet (written a step higher), a clef change, lyrics to skip, octave line, tempo
+    const char* other = R"(<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+  <work><work-title>Two &amp; parts</work-title></work>
+  <part-list>
+    <score-part id="P1"><part-name>Flute</part-name></score-part>
+    <score-part id="P2"><part-name>Clarinet in B&#x266d;</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="0" implicit="yes">
+      <attributes><divisions>2</divisions><key><fifths>1</fifths><mode>major</mode></key><time><beats>3</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>96</per-minute></metronome></direction-type><sound tempo="96"/></direction>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>quarter</type><lyric><text>la</text></lyric></note>
+    </measure>
+    <measure number="1">
+      <direction><direction-type><dynamics><p/></dynamics></direction-type></direction>
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><notations><articulations><staccato/></articulations></notations></note>
+      <note><chord/><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+      <note><rest/><duration>1</duration><voice>1</voice><type>eighth</type></note>
+      <direction><direction-type><octave-shift type="down" size="8"/></direction-type></direction>
+      <note><pitch><step>F</step><alter>1</alter><octave>6</octave></pitch><duration>4</duration><voice>1</voice><type>half</type><notations><slur type="start"/></notations></note>
+      <direction><direction-type><octave-shift type="stop" size="8"/></direction-type></direction>
+      <barline location="right"><bar-style>light-heavy</bar-style></barline>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="0" implicit="yes">
+      <attributes><divisions>2</divisions><key><fifths>3</fifths></key><time><beats>3</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef><transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose></attributes>
+      <note><rest/><duration>2</duration><voice>1</voice><type>quarter</type></note>
+    </measure>
+    <measure number="1">
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>quarter</type><dot/></note>
+      <attributes><clef><sign>F</sign><line>4</line></clef></attributes>
+      <note><pitch><step>E</step><octave>3</octave></pitch><duration>3</duration><voice>1</voice></note>
+    </measure>
+  </part>
+</score-partwise>
+)";
+    const auto o = fromMusicXml (other);
+    CHECK (o.error.empty() && o.parts.size() == 2);
+    CHECK (o.title == "Two & parts");
+    CHECK (std::abs (o.tempo - 96) < 0.01);
+    if (o.parts.size() == 2)
+    {
+        const auto& fl = o.parts[0].score;
+        CHECK (o.parts[0].name == "Flute");
+        CHECK (fl.numMeasures() == 2 && fl.measures[0].pickupLength == PPQ && fl.keyFifths == 1 && fl.keyName >= 0);
+        CHECK (fl.timeSig.num == 3 && fl.timeSig.den == 4);
+        const auto& m1 = fl.staves[0].measures[1].layers[0];
+        CHECK (m1.size() == 3);
+        if (m1.size() == 3)
+        {
+            CHECK (m1[0].notes.size() == 2 && m1[0].staccato && m1[0].dynamic == Dynamic::p && m1[0].value == 4);
+            CHECK (m1[1].rest && m1[1].value == 4);
+            CHECK (m1[2].value == 6 && m1[2].octaveStart == 1 && m1[2].octaveEnd && m1[2].slurStart);
+            CHECK (m1[2].notes[0].pitch.midi() == 90); // F#6 sounds where it is written
+        }
+        CHECK (fl.measures[1].barline == Barline::Final);
+        const auto& cl = o.parts[1].score;
+        CHECK (cl.keyFifths == 1); // three sharps written = G major sounding
+        const auto& c1 = cl.staves[0].measures[1].layers[0];
+        // a length with no written value is written out to show the beat: eighth tied to a quarter
+        CHECK (c1.size() == 3);
+        if (c1.size() == 3)
+        {
+            CHECK (c1[0].notes[0].pitch == (Pitch { 4 * 7 + 1, 0 })); // written E4 sounds D4
+            CHECK (c1[0].dots == 1 && c1[1].value == 4 && c1[1].notes[0].tieToNext && c1[2].value == 5);
+            CHECK (c1[1].clefBefore == Clef::Bass && c1[1].notes[0].pitch == (Pitch { 3 * 7 + 1, 0 }));
+        }
+        CHECK (cl.staves[0].measures[0].layers[0].size() == 1);
+    }
+    CHECK (! fromMusicXml ("<notxml").error.empty());
+    CHECK (musicXmlRootFile (musicXmlContainer ("score.musicxml")) == "score.musicxml");
+}
+
 int main()
 {
+    testMusicXmlImport();
     testFlipStemsAndMoveLayers();
     testTypedMeters();
     testPasteVelocities();

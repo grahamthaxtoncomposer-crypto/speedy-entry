@@ -193,6 +193,12 @@ private:
     juce::String tipFor (const juce::String& what, staffpaper::Command, int arg = 0) const;
     void runCommand (staffpaper::Command, int arg = 0);
     void exportMusicXml();
+    bool exportAsMxl = false;
+    void exportMidi();
+    void showFileMenu();
+    void chooseImport();
+    int importMusicXmlFile (const juce::File&); // clips added
+    void reportImport (int added, int failed, const juce::String& extra = {});
     void startMidiDrag (int clipIndex);
     juce::File writeMidiFile (int clipIndex);
     void timerCallback() override;

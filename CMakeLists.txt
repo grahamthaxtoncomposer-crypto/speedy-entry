@@ -24,7 +24,8 @@ add_library(staffpaper_core STATIC
     core/src/Playback.cpp
     core/src/Project.cpp
     core/src/MusicXml.cpp
-    core/src/MidiImport.cpp)
+    core/src/MidiImport.cpp
+    core/src/MusicXmlImport.cpp)
 target_include_directories(staffpaper_core PUBLIC core/include)
 if(MSVC)
     target_compile_options(staffpaper_core PRIVATE /W4 /utf-8)

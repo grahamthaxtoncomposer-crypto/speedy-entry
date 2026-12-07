@@ -117,15 +117,20 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             p.addRectangle (P (5, 10.3f).x, P (5, 10.3f).y, 6 * s, 1.1f * s);
             fillIt();
             return;
-        case Icon::Export:
-            p.startNewSubPath (P (5, 6.5f));
-            p.lineTo (P (3, 6.5f));
-            p.lineTo (P (3, 13.5f));
-            p.lineTo (P (13, 13.5f));
-            p.lineTo (P (13, 6.5f));
-            p.lineTo (P (11, 6.5f));
-            line (8, 10, 8, 1.8f);
-            arrowHead (8, 1.8f, 0, -1);
+        case Icon::Export: // import / export: a page with an arrow in and an arrow out
+            p.startNewSubPath (P (3, 1.5f));
+            p.lineTo (P (10, 1.5f));
+            p.lineTo (P (13, 4.5f));
+            p.lineTo (P (13, 14.5f));
+            p.lineTo (P (3, 14.5f));
+            p.closeSubPath();
+            p.startNewSubPath (P (10, 1.5f));
+            p.lineTo (P (10, 4.5f));
+            p.lineTo (P (13, 4.5f));
+            line (6.2f, 12.5f, 6.2f, 6.2f);
+            arrowHead (6.2f, 6.2f, 0, -1);
+            line (9.8f, 6.2f, 9.8f, 12.5f);
+            arrowHead (9.8f, 12.5f, 0, 1);
             strokeIt();
             return;
         case Icon::Drag:

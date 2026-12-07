@@ -6,6 +6,7 @@
 #include "staffpaper/Layout.h"
 #include "staffpaper/MidiImport.h"
 #include "staffpaper/MusicXml.h"
+#include "staffpaper/MusicXmlImport.h"
 
 #include <set>
 
@@ -1223,8 +1224,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearMoveButton.onClick = [this] { proc.project.auditionMove = hearMoveButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
     hearButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     hearMoveButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    exportButton.setTooltip ("MusicXML: export this clip (.musicxml or compressed .mxl) for Dorico, Sibelius, MuseScore and other notation apps");
-    exportButton.onClick = [this] { exportMusicXml(); };
+    exportButton.setTooltip ("Import or export: MusicXML and MIDI, for Dorico, Sibelius, MuseScore and other apps");
+    exportButton.onClick = [this] { showFileMenu(); };
     dragButton.setTooltip ("MIDI: drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
     dragButton.onStateChange = [this] {
         if (dragButton.isDown() && juce::Desktop::getInstance().getMainMouseSource().isDragging())
@@ -3202,8 +3203,8 @@ void StaffPaperEditor::exportMusicXml()
     const auto& clip = proc.project.current();
     auto name = juce::File::createLegalFileName (juce::String (clip.name));
     if (name.isEmpty()) name = "Clip";
-    const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (name + ".musicxml");
-    chooser = std::make_unique<juce::FileChooser> ("Export MusicXML", start, "*.musicxml;*.mxl;*.xml");
+    const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (name + (exportAsMxl ? ".mxl" : ".musicxml"));
+    chooser = std::make_unique<juce::FileChooser> ("Export MusicXML", start, exportAsMxl ? "*.mxl" : "*.musicxml;*.xml");
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -3247,8 +3248,21 @@ juce::File StaffPaperEditor::writeMidiFile (int clipIndex)
     const auto seq = buildSequence (clip.score);
     juce::MidiMessageSequence track;
     const auto ts = clip.score.timeSig;
+    track.addEvent (juce::MidiMessage::textMetaEvent (3, juce::String (clip.name)), 0);
     track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (ts.num, ts.den), 0);
+    track.addEvent (juce::MidiMessage::keySignatureMetaEvent (clip.score.keyFifths, false), 0);
     track.addEvent (juce::MidiMessage::tempoMetaEvent ((int) (60000000.0 / std::max (1.0, proc.hostTempo.load()))), 0);
+    // later meter and key changes (where the written order is the played order)
+    bool repeats = false;
+    for (const auto& mi : clip.score.measures) repeats = repeats || mi.repeatEnd || mi.endingMask != 0;
+    if (! repeats)
+        for (int m = 1; m < clip.score.numMeasures(); ++m)
+        {
+            const auto& mi = clip.score.measures[(size_t) m];
+            const double at = (double) clip.score.measureStart (m);
+            if (mi.timeSig) track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (mi.timeSig->num, mi.timeSig->den), at);
+            if (mi.keyFifths) track.addEvent (juce::MidiMessage::keySignatureMetaEvent (*mi.keyFifths, false), at);
+        }
     for (const auto& e : seq.events)
     {
         track.addEvent (juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.velocity), (double) e.start);
@@ -3284,10 +3298,15 @@ static bool isMidiFileName (const juce::String& path)
     return path.endsWithIgnoreCase (".mid") || path.endsWithIgnoreCase (".midi") || path.endsWithIgnoreCase (".smf");
 }
 
+static bool isMusicXmlFileName (const juce::String& path)
+{
+    return path.endsWithIgnoreCase (".musicxml") || path.endsWithIgnoreCase (".mxl") || path.endsWithIgnoreCase (".xml");
+}
+
 bool StaffPaperEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& f : files)
-        if (isMidiFileName (f)) return true;
+        if (isMidiFileName (f) || isMusicXmlFileName (f)) return true;
     return false;
 }
 
@@ -3313,7 +3332,7 @@ void StaffPaperEditor::paintOverChildren (juce::Graphics& g)
     g.setColour (p.accentMark());
     g.drawRoundedRectangle (r, 10.0f, 2.0f);
     g.setFont (HouseLook::uiFont (20.0f, true));
-    g.drawText ("Drop MIDI to add it as new clips", r, juce::Justification::centred);
+    g.drawText ("Drop MIDI or MusicXML to add it as new clips", r, juce::Justification::centred);
 }
 
 int StaffPaperEditor::importMidiFile (const juce::File& file)
@@ -3396,17 +3415,132 @@ void StaffPaperEditor::filesDropped (const juce::StringArray& files, int, int)
     dropHover = false;
     int added = 0, failed = 0;
     for (const auto& path : files)
-        if (isMidiFileName (path))
-        {
-            const int n = importMidiFile (juce::File (path));
-            added += n;
-            if (n == 0) ++failed;
-        }
+    {
+        int n = -1;
+        if (isMidiFileName (path)) n = importMidiFile (juce::File (path));
+        else if (isMusicXmlFileName (path)) n = importMusicXmlFile (juce::File (path));
+        if (n < 0) continue;
+        added += n;
+        if (n == 0) ++failed;
+    }
+    reportImport (added, failed);
+}
+
+void StaffPaperEditor::reportImport (int added, int failed, const juce::String& extra)
+{
     lastKey.clear();
     lastCommand.clear();
     notice.clear();
-    if (added > 0) notice << "Added " << added << (added == 1 ? " clip" : " clips") << " from MIDI";
-    if (failed > 0) notice << (notice.isEmpty() ? "" : "    ") << "Couldn't read " << failed << (failed == 1 ? " file" : " files") << " (no notes?)";
+    if (added > 0) notice << "Added " << added << (added == 1 ? " clip" : " clips");
+    if (failed > 0) notice << (notice.isEmpty() ? "" : "    ") << "Couldn't read " << failed << (failed == 1 ? " file" : " files");
+    if (extra.isNotEmpty()) notice << (notice.isEmpty() ? "" : "    ") << extra;
     edited();
     repaint();
+}
+
+// ---------------------------------------------------------------- import / export menu
+
+void StaffPaperEditor::showFileMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Import");
+    m.addItem (1, "Import MusicXML or MIDI...");
+    m.addSectionHeader ("Export this clip");
+    m.addItem (2, "MusicXML (.musicxml)...");
+    m.addItem (3, "Compressed MusicXML (.mxl)...");
+    m.addItem (4, "MIDI file (.mid)...");
+    juce::Component::SafePointer<StaffPaperEditor> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&exportButton), [safe] (int r) {
+        if (! safe) return;
+        if (r == 1) safe->chooseImport();
+        else if (r == 2 || r == 3) { safe->exportAsMxl = r == 3; safe->exportMusicXml(); }
+        else if (r == 4) safe->exportMidi();
+    });
+}
+
+void StaffPaperEditor::chooseImport()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Import MusicXML or MIDI", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
+                                                   "*.musicxml;*.mxl;*.xml;*.mid;*.midi");
+    juce::Component::SafePointer<StaffPaperEditor> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc) {
+        if (! safe) return;
+        const auto f = fc.getResult();
+        if (f == juce::File()) return;
+        const juce::String path = f.getFullPathName();
+        const int n = isMidiFileName (path) ? safe->importMidiFile (f) : safe->importMusicXmlFile (f);
+        safe->reportImport (n, n == 0 ? 1 : 0);
+    });
+}
+
+int StaffPaperEditor::importMusicXmlFile (const juce::File& file)
+{
+    std::string text;
+    if (file.hasFileExtension ("mxl"))
+    {
+        // compressed MusicXML: a zip whose container file names the score
+        juce::ZipFile zip (file);
+        auto readEntry = [&zip] (const juce::String& name) -> std::string {
+            const int i = zip.getIndexOfFileName (name);
+            if (i < 0) return {};
+            std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (i));
+            if (! in) return {};
+            juce::MemoryBlock mb;
+            in->readIntoMemoryBlock (mb);
+            return std::string ((const char*) mb.getData(), mb.getSize());
+        };
+        auto root = musicXmlRootFile (readEntry ("META-INF/container.xml"));
+        if (root.empty())
+            for (int i = 0; i < zip.getNumEntries(); ++i)
+                if (const auto* e = zip.getEntry (i); e && ! e->filename.startsWith ("META-INF") && isMusicXmlFileName (e->filename))
+                    { root = e->filename.toStdString(); break; }
+        text = readEntry (root);
+    }
+    else
+    {
+        juce::MemoryBlock mb;
+        if (file.loadFileAsData (mb)) text.assign ((const char*) mb.getData(), mb.getSize());
+    }
+    const auto xf = fromMusicXml (text);
+    if (! xf.error.empty() || xf.parts.empty()) return 0;
+
+    auto& prj = proc.project;
+    const auto playback = prj.clips.empty() ? PlaybackSettings {} : prj.current().score.playback;
+    const int first = (int) prj.clips.size();
+    const auto baseName = xf.title.empty() ? file.getFileNameWithoutExtension().toStdString() : xf.title;
+    for (const auto& part : xf.parts)
+    {
+        Clip c;
+        c.name = xf.parts.size() > 1 && ! part.name.empty() ? part.name : baseName;
+        c.score = part.score;
+        c.score.playback = playback;
+        c.score.title = c.name;
+        prj.clips.push_back (std::move (c));
+    }
+    if (xf.tempo > 0 && ! prj.followHostTempo) proc.ownTempo = juce::jlimit (20.0, 400.0, xf.tempo);
+    selectClip (first);
+    proc.projectChanged();
+    clips.repaint();
+    return (int) xf.parts.size();
+}
+
+void StaffPaperEditor::exportMidi()
+{
+    const auto& clip = proc.project.current();
+    auto name = juce::File::createLegalFileName (juce::String (clip.name));
+    if (name.isEmpty()) name = "Clip";
+    const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (name + ".mid");
+    chooser = std::make_unique<juce::FileChooser> ("Export MIDI", start, "*.mid");
+    juce::Component::SafePointer<StaffPaperEditor> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safe] (const juce::FileChooser& fc) {
+                              if (! safe) return;
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              if (! f.hasFileExtension ("mid;midi")) f = f.withFileExtension ("mid");
+                              const auto tmp = safe->writeMidiFile (safe->proc.project.selectedClip);
+                              const bool ok = tmp.existsAsFile() && tmp.copyFileTo (f);
+                              safe->reportImport (0, 0, ok ? "Saved " + f.getFileName() : "Could not write " + f.getFileName());
+                          });
 }
