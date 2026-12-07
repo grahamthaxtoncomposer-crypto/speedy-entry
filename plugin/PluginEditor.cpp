@@ -3586,7 +3586,9 @@ int StaffPaperEditor::addImportedClips (std::vector<Clip> incoming)
     if (count == 0) return 0;
     // several parts: the first stays here, each other one goes to a new Bitwig track at the end of the
     // track list (through the companion extension); without the extension they all become clips here
-    if (count > 1)
+    // (only Bitwig has the extension; in other DAWs the parts simply become clips here)
+    const bool bitwig = juce::PluginHostType().isBitwigStudio() || juce::JUCEApplicationBase::isStandaloneApp();
+    if (count > 1 && bitwig)
     {
         std::vector<PartHandoff::Part> others;
         for (size_t i = 1; i < incoming.size(); ++i)
@@ -3605,6 +3607,8 @@ int StaffPaperEditor::addImportedClips (std::vector<Clip> incoming)
         else
             importNote = "each part is a clip here (add the Bitwig extension to give each part its own track)";
     }
+    else if (count > 1)
+        importNote = "each part is a clip here";
     const int first = (int) prj.clips.size();
     for (auto& c : incoming) prj.clips.push_back (std::move (c));
     selectClip (first);
