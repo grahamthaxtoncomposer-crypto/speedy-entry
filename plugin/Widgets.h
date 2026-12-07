@@ -31,14 +31,14 @@ void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float> box, float stroke =
 // The grid size as a picture: a small grid and, beside it, what it snaps to
 // (0 = free: a freehand line, 1..9 = 128th ... double whole note, 10 = a measure).
 // grid < 0 draws the grid alone with an x in it ("one grid step").
-void drawGridPicture (juce::Graphics&, juce::Rectangle<float> box, int grid, juce::Colour ink);
+void drawGridPicture (juce::Graphics&, juce::Rectangle<float> box, int grid, juce::Colour ink, bool withGrid = true);
 float gridPictureWidth (int grid, float height);
 
 // A pop-up menu row that is just the grid picture (11 = the clip: when the playing clip ends), with a dot when it is the current one.
 struct GridMenuItem : juce::PopupMenu::CustomComponent
 {
     GridMenuItem (int g, bool on) : grid (g), current (on) {}
-    void getIdealSize (int& w, int& h) override { w = 64; h = 30; }
+    void getIdealSize (int& w, int& h) override { w = 84; h = 30; }
     void paint (juce::Graphics&) override;
     int grid;
     bool current;

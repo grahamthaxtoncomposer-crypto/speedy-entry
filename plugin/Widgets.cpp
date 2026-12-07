@@ -565,7 +565,7 @@ int IconButton::idealWidth() const
     int w = 14;
     if (icon == Icon::Enharmonic) w += 42;
     else if (icon == Icon::Lengthen || icon == Icon::Shorten || icon == Icon::MoveEarlier || icon == Icon::MoveLater) w += 40;
-    else if (icon == Icon::GridValue) w += 34;
+    else if (icon == Icon::GridValue) w += gridValue == 10 ? 76 : gridValue == 0 || gridValue >= 11 ? 50 : 34;
     else if (staffLine >= 0 || icon == Icon::Tuplet) w += 28;
     else if (icon != Icon::None || glyph.isNotEmpty()) w += 16;
     if (badge != Icon::None) w += 6;
@@ -623,17 +623,20 @@ float gridPictureWidth (int grid, float height)
     return grid < 0 ? height : height * 1.6f;
 }
 
-void drawGridPicture (juce::Graphics& g, juce::Rectangle<float> box, int grid, juce::Colour ink)
+void drawGridPicture (juce::Graphics& g, juce::Rectangle<float> box, int grid, juce::Colour ink, bool withGrid)
 {
     const float gs = std::min (box.getHeight(), 16.0f);
     const auto sq = juce::Rectangle<float> (box.getX(), box.getCentreY() - gs * 0.5f, gs, gs);
-    // the grid: a square of 3 x 3 cells
-    g.setColour (ink.withMultipliedAlpha (grid < 0 ? 0.45f : 0.7f));
-    for (int k = 0; k <= 3; ++k)
+    if (withGrid)
     {
-        const float f = (float) k / 3.0f;
-        g.fillRect (juce::Rectangle<float> (sq.getX() + f * (gs - 1.0f), sq.getY(), 1.0f, gs));
-        g.fillRect (juce::Rectangle<float> (sq.getX(), sq.getY() + f * (gs - 1.0f), gs, 1.0f));
+        // the grid: two lines each way, no border (a big #)
+        g.setColour (ink.withMultipliedAlpha (grid < 0 ? 0.55f : 0.8f));
+        for (int k = 1; k <= 2; ++k)
+        {
+            const float f = (float) k / 3.0f;
+            g.fillRect (juce::Rectangle<float> (sq.getX() + f * gs - 0.6f, sq.getY(), 1.2f, gs));
+            g.fillRect (juce::Rectangle<float> (sq.getX(), sq.getY() + f * gs - 0.6f, gs, 1.2f));
+        }
     }
     g.setColour (ink);
     if (grid < 0) // "x": one grid step, whatever it is set to
@@ -642,26 +645,14 @@ void drawGridPicture (juce::Graphics& g, juce::Rectangle<float> box, int grid, j
         g.drawText ("x", sq.translated (0, -1.0f), juce::Justification::centred, false);
         return;
     }
-    const auto rest = box.withTrimmedLeft (gs + 3.0f);
-    if (grid == 0) // free: a freehand line, no snapping
-    {
-        juce::Path p;
-        const float x0 = rest.getX(), w = std::max (8.0f, rest.getWidth()), y = rest.getCentreY();
-        p.startNewSubPath (x0, y + 3.0f);
-        p.cubicTo (x0 + w * 0.3f, y - 7.0f, x0 + w * 0.55f, y + 8.0f, x0 + w, y - 4.0f);
-        g.strokePath (p, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        return;
-    }
-    if (grid >= 11) // the clip: when the playing clip ends
-    {
-        drawIcon (g, Icon::Clip, rest.withSizeKeepingCentre (std::min (rest.getWidth(), 16.0f), 16.0f));
-        return;
-    }
-    if (grid >= 10) // a measure
-    {
-        drawIcon (g, Icon::StaffMeasure, rest.withSizeKeepingCentre (std::min (rest.getWidth(), 16.0f), 16.0f));
-        return;
-    }
+    const auto rest = withGrid ? box.withTrimmedLeft (gs + 3.0f) : box;
+    auto word = [&] (const char* w) {
+        g.setFont (HouseLook::uiFont (12.5f, true));
+        g.drawText (w, rest, juce::Justification::centred, false);
+    };
+    if (grid == 0) { word ("free"); return; }
+    if (grid == 10) { word ("measure"); return; }
+    if (grid >= 11) { word ("clip"); return; }
     // 1..9 = 128th ... double whole
     static const juce::juce_wchar notes[] = { 0, 0xE1DF, 0xE1DD, 0xE1DB, 0xE1D9, 0xE1D7, 0xE1D5, 0xE1D3, 0xE1D2, 0xE1D0 };
     fillGlyphs (g, juce::String::charToString (notes[grid]), 22.0f, rest.withSizeKeepingCentre (rest.getWidth(), box.getHeight()));
@@ -678,7 +669,7 @@ void GridMenuItem::paint (juce::Graphics& g)
     const auto ink = lf.findColour (isItemHighlighted() ? juce::PopupMenu::highlightedTextColourId : juce::PopupMenu::textColourId);
     g.setColour (ink);
     if (current) g.fillEllipse (6.0f, (float) getHeight() * 0.5f - 2.5f, 5.0f, 5.0f);
-    drawGridPicture (g, juce::Rectangle<float> (18.0f, 4.0f, 36.0f, (float) getHeight() - 8.0f), grid, ink);
+    drawGridPicture (g, juce::Rectangle<float> (18.0f, 4.0f, (float) getWidth() - 24.0f, (float) getHeight() - 8.0f), grid, ink, false);
 }
 
 void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
@@ -698,7 +689,7 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     const bool hasPicture = icon != Icon::None || glyph.isNotEmpty();
     const float picW = icon == Icon::Enharmonic ? 42.0f
                      : icon == Icon::Lengthen || icon == Icon::Shorten || icon == Icon::MoveEarlier || icon == Icon::MoveLater ? 40.0f
-                     : icon == Icon::GridValue ? 34.0f
+                     : icon == Icon::GridValue ? (gridValue == 10 ? 76.0f : gridValue == 0 || gridValue >= 11 ? 50.0f : 34.0f)
                      : staffLine >= 0 ? std::min (28.0f, (float) getWidth() - 10.0f)
                      : icon == Icon::Tuplet ? 28.0f : 16.0f;
     const float swatchW = swatch.isTransparent() ? 0.0f : 14.0f;

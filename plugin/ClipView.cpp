@@ -89,14 +89,14 @@ void ClipView::resized()
     const int y = 7;
     stopAll.setBounds (8, y, 30, h);
     song.setBounds (42, y, 54, h);
-    quantize.setBounds (getWidth() - rightReserve - 76, y + (h - 28) / 2, 68, 28);
+    quantize.setBounds (getWidth() - rightReserve - 112, y + (h - 28) / 2, 104, 28);
     nameEditor.setVisible (false);
     renaming = -1;
 }
 
 juce::Rectangle<int> ClipView::slotsArea() const
 {
-    return { 106, 0, juce::jmax (0, getWidth() - 106 - 88 - rightReserve), getHeight() };
+    return { 106, 0, juce::jmax (0, getWidth() - 106 - 120 - rightReserve), getHeight() };
 }
 
 juce::Rectangle<int> ClipView::slotArea (int i) const
