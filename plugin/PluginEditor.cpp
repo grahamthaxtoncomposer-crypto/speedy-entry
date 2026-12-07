@@ -2472,16 +2472,25 @@ void StaffPaperEditor::resized()
         auto b = row (r.removeFromTop (kToolbarH));
         std::vector<std::vector<Item>> groups;
         // the grid size first, on its own: it serves every tool
-        groups.push_back ({ { &gridButton, gridButton.idealWidth(), 0 } });
-        groups.push_back ({ { &entryTool, fit (entryTool), 0 }, { &selectTool, fit (selectTool), 0 }, { &staffTool, fit (staffTool), 0 } });
-        std::vector<Item> layers;
-        layers.push_back ({ &layerCaption, 44, 6 });
-        for (int l = 0; l < kLayers; ++l) layers.push_back ({ &layerButtons[l], 34, 0 });
-        groups.push_back (layers);
-        groups.push_back ({ { &scoreButton, fit (scoreButton), 0 } });
+        // Graham's layout: the grid, then the tools right next to it on the left; the layers centred in
+        // the row; the score button on the right. No dividers.
+        juce::ignoreUnused (groups);
         staffUpButton.setVisible (false); // these two live in the Transpose palette
         staffDownButton.setVisible (false);
-        layoutRow (b, groups, separators, false);
+        auto left = b;
+        placeL (left, gridButton, gridButton.idealWidth(), 12);
+        placeL (left, entryTool, fit (entryTool), 0);
+        placeL (left, selectTool, fit (selectTool), 0);
+        placeL (left, staffTool, fit (staffTool), 0);
+        const int toolsRight = staffTool.getRight();
+        auto right = b;
+        placeR (right, scoreButton, fit (scoreButton), 0);
+        const int layersW = 44 + 6 + kLayers * 34;
+        int lx = b.getCentreX() - layersW / 2;
+        lx = juce::jlimit (toolsRight + 20, std::max (toolsRight + 20, scoreButton.getX() - 20 - layersW), lx);
+        auto lay = juce::Rectangle<int> (lx, b.getY(), layersW, b.getHeight());
+        placeL (lay, layerCaption, 44, 6);
+        for (int l = 0; l < kLayers; ++l) placeL (lay, layerButtons[l], 34, 0);
     }
 
     // palette row: tabs, then the open palette's buttons, widened to fill the row
@@ -2529,6 +2538,7 @@ void StaffPaperEditor::resized()
         for (auto& pb : paletteButtons) buttons.push_back ({ pb.get(), std::max (30, std::max (38, pb->idealWidth()) + extra), gapButtons });
         if (lead.empty()) layoutRow (b, { tabs, buttons }, separators, true);
         else layoutRow (b, { lead, tabs, buttons }, separators, true);
+        separators.clear(); // no divider lines (Graham: they look like mistakes)
     }
 
     r.removeFromBottom (kStatusH);
