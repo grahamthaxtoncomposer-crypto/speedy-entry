@@ -101,7 +101,7 @@ void StaffPaperProcessor::timerCallback()
     if (double t; bus.takeSeek (t) && ! synced) seekTo (t);
 
     ClipBus::Status st;
-    st.trackName = trackName.isNotEmpty() ? trackName : juce::String ("Track");
+    st.trackName = trackName; // empty: each window names it "Track n" by track order
     st.colour = NumberedColours::colour (project.colourNumber).getARGB();
     const double tick = playheadTick.load();
     st.playClip = tick >= 0 || (! project.followHostTempo && playheadTickStopped.load() >= 0) ? playheadClip.load() : -1;
@@ -216,6 +216,9 @@ void StaffPaperProcessor::cacheState()
     juce::StringArray hidden;
     for (auto h : hiddenStaves) hidden.add (juce::String::toHexString ((juce::int64) h));
     xml.setAttribute ("hidden", hidden.joinIntoString (","));
+    juce::StringArray order;
+    for (auto k : staffOrder) order.add (juce::String::toHexString ((juce::int64) k));
+    xml.setAttribute ("order", order.joinIntoString (","));
     xml.createNewChildElement ("project")->addTextElement (juce::String (project.toText()));
     const juce::ScopedLock sl (stateLock);
     cachedState = xml.toString();
@@ -312,6 +315,9 @@ void StaffPaperProcessor::applyState (const juce::String& text)
     hiddenStaves.clear();
     for (auto& h : juce::StringArray::fromTokens (xml->getStringAttribute ("hidden"), ",", ""))
         if (h.isNotEmpty()) hiddenStaves.insert ((uint64_t) h.getHexValue64());
+    staffOrder.clear();
+    for (auto& h : juce::StringArray::fromTokens (xml->getStringAttribute ("order"), ",", ""))
+        if (h.isNotEmpty()) staffOrder.push_back ((uint64_t) h.getHexValue64());
     project = std::move (p);
     projectChanged();
     if (onProjectReplaced) onProjectReplaced();

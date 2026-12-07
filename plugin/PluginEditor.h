@@ -140,6 +140,7 @@ private:
     } remote;
     juce::String othersSignature;
     void updateClipStrip();
+    bool panelsDark = true;
     uint64_t stripUid = 0;
     uint32_t stripGen = 0;
     int stripClip = -1;
@@ -157,8 +158,12 @@ private:
     void showStaffMenu (uint64_t key, juce::Rectangle<int> area);
     void showTracksMenu();
     struct Row { uint64_t key; juce::String label; int64_t rank; };
-    std::vector<Row> scoreRows() const; // shown tracks, top to bottom
+    std::vector<Row> scoreRows() const; // every track, top to bottom in this window's order
+    // Track order = the order the tracks were added (oldest first); this window may have its own order.
+    int64_t displayRank (uint64_t key, int64_t rank) const;
+    juce::String trackLabel (uint64_t key, const juce::String& name) const; // the DAW's name, else "Track n"
     void moveStaff (uint64_t key, int dir);
+    void resetStaffOrder();
 
     void bindEditor();
     void selectClip (int index);
@@ -172,6 +177,8 @@ private:
     void showClefMenu();
     void showOverflowWindow();
     void showMoveLayersWindow();
+    void moveNotesToNextTrack (bool up);
+    std::optional<uint64_t> neighbourTrack (bool up) const;
     void showDeleteWindow();
     void showKeyMenu();
     void setTool (int tool);         // 0 Entry, 1 Select, 2 Staff

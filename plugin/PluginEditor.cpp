@@ -979,6 +979,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::KeyMenu) showKeyMenu();
         if (c == Command::MoveLayers) showMoveLayersWindow();
         if (c == Command::StaffUp || c == Command::StaffDown) moveToNextTrack (c == Command::StaffUp);
+        if (c == Command::MoveToStaffAbove || c == Command::MoveToStaffBelow) moveNotesToNextTrack (c == Command::MoveToStaffAbove);
     };
 
     clips.onLaunch = [this] (int i) { proc.launchClip (i); };
@@ -1130,6 +1131,26 @@ void StaffPaperEditor::applyTheme()
     const bool dark = proc.darkMode;
     const auto accent = accentColour();
     look.setPalette (dark ? HouseLook::Palette::dark (accent) : HouseLook::Palette::light (accent));
+    if (dark != panelsDark)
+    {
+        // an open settings or commands panel takes the new light / dark colours at once
+        panelsDark = dark;
+        const bool settingsOpen = dynamic_cast<SettingsPanel*> (overlay.get()) != nullptr;
+        const bool keysOpen = dynamic_cast<KeysPanel*> (overlay.get()) != nullptr;
+        if (overlay && ! settingsOpen && ! keysOpen)
+        {
+            // the boxes (delete, too-full measure, move layers) draw from the palette: a redraw is enough
+            overlay->sendLookAndFeelChange();
+            overlay->repaint();
+        }
+        if (settingsOpen || keysOpen)
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StaffPaperEditor> (this), settingsOpen] {
+                if (! safe) return;
+                safe->overlay.reset();
+                if (settingsOpen) safe->showSettings();
+                else safe->showCommandsWindow();
+            });
+    }
     {
         auto th = dark ? StaffView::Theme::dark (accent) : StaffView::Theme::light (accent);
         // the selection: its own number, else the "opposite" of the track colour (green to red: 12 steps on)
@@ -1550,12 +1571,12 @@ void StaffPaperEditor::buildPalettes()
               pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)") }),
           entryT },
         { "Accidentals", tabSym (sharp, 22), {
-              pic (C::Enharmonic, 0, I::Enharmonic, u ("Enharmonic spelling (cycles C\xe2\x99\xaf, D\xe2\x99\xad, B\xf0\x9d\x84\xaa)")),
-              sym (C::SetAccidental, 4, sharp, 22, "Sharp (again: back to the key)"),
-              sym (C::SetAccidental, 2, flat, 22, "Flat (again: back to the key)"),
               sym (C::SetAccidental, 5, str ({ Glyph::doubleSharp }), 22, "Double sharp (again: back to the key)"),
+              sym (C::SetAccidental, 4, sharp, 22, "Sharp (again: back to the key)"),
+              sym (C::SetAccidental, 3, str ({ Glyph::natural }), 22, "Natural (again: back to the key)"),
+              sym (C::SetAccidental, 2, flat, 22, "Flat (again: back to the key)"),
               sym (C::SetAccidental, 1, str ({ Glyph::doubleFlat }), 22, "Double flat (again: back to the key)"),
-              sym (C::SetAccidental, 3, str ({ Glyph::natural }), 22, "Natural (again: back to the key)") },
+              pic (C::Enharmonic, 0, I::Enharmonic, u ("Enharmonic spelling (cycles C\xe2\x99\xaf, D\xe2\x99\xad, B\xf0\x9d\x84\xaa)")) },
           bothT },
         { "Ties", tabPic (I::Tie), {
               pic (C::TieNext, 0, I::Tie, "Tie to the next note", I::ArrowRight),
@@ -1567,7 +1588,7 @@ void StaffPaperEditor::buildPalettes()
               pic (C::SelectMeasure, 0, I::SelectMeasure, "Select the measure"),
               pic (C::SelectAll, 0, I::SelectAll, "Select all") },
           selectT },
-        { "Edit", tabPic (I::Cut), {
+        { "Edit", [&] { auto t = tabPic (I::None); t.text = "edit"; return t; }(), {
               pic (C::Copy, 0, I::Copy, "Copy"),
               pic (C::Cut, 0, I::Cut, "Cut (rests take its place)"),
               pic (C::Paste, 0, I::Paste, "Paste at the insertion bar"),
@@ -1576,10 +1597,10 @@ void StaffPaperEditor::buildPalettes()
               pic (C::DeleteMusic, 0, I::Trash, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")) },
           selectT },
         { "Transpose", tabPic (I::Transpose), {
-              sym (C::Transpose, 1, str ({ head }), 22, "Up a step (in the key)", I::ArrowUp),
-              sym (C::Transpose, 2, str ({ head }), 22, "Down a step (in the key)", I::ArrowDown),
-              sym (C::Transpose, 3, sharp, 22, "Up a half step", I::ArrowUp),
-              sym (C::Transpose, 4, flat, 22, "Down a half step", I::ArrowDown),
+              pic (C::Transpose, 1, I::WholeStep, "Up a step (in the key)", I::ArrowUp),
+              pic (C::Transpose, 2, I::WholeStep, "Down a step (in the key)", I::ArrowDown),
+              pic (C::Transpose, 3, I::HalfStep, "Up a half step", I::ArrowUp),
+              pic (C::Transpose, 4, I::HalfStep, "Down a half step", I::ArrowDown),
               sym (C::Transpose, 5, str ({ ottava }), 18, "Up an octave", I::ArrowUp),
               sym (C::Transpose, 6, str ({ ottava }), 18, "Down an octave", I::ArrowDown),
               pic (C::MoveToStaffAbove, 0, I::StaffUp, "Move to the staff above (grand staff)"),
@@ -1631,13 +1652,13 @@ void StaffPaperEditor::buildPalettes()
               pic (C::MeasureMenu, 0, I::Bars, u ("Measure\xe2\x80\xa6 (barlines, repeats, endings and every measure setting)")) },
           staffT },
         { "Move", tabPic (I::Move), {
-              pic (C::ToggleFrame, 0, I::Frame, "Leave the entry frame, or go back into the last measure"),
+              [&] { auto it = pic (C::ToggleFrame, 0, I::None, "Leave the entry frame, or go back into the last measure"); it.text = "esc"; return it; }(),
               sym (C::OctaveUp, 0, str ({ ottava }), 18, "Insertion bar up an octave", I::ArrowUp),
               sym (C::OctaveDown, 0, str ({ ottava }), 18, "Insertion bar down an octave", I::ArrowDown),
               sym (C::PrevEntry, 0, str ({ quarter }), 22, "Previous note", I::ArrowLeft),
               sym (C::NextEntry, 0, str ({ quarter }), 22, "Next note", I::ArrowRight),
-              pic (C::PrevMeasure, 0, I::Measure, "Previous measure", I::ArrowLeft),
-              pic (C::NextMeasure, 0, I::Measure, "Next measure", I::ArrowRight),
+              pic (C::PrevMeasure, 0, I::StaffMeasure, "Previous measure", I::ArrowLeft),
+              pic (C::NextMeasure, 0, I::StaffMeasure, "Next measure", I::ArrowRight),
               pic (C::PrevClip, 0, I::Clip, "Previous clip", I::ArrowLeft),
               pic (C::NextClip, 0, I::Clip, "Next clip", I::ArrowRight) },
           allT },
@@ -2225,7 +2246,7 @@ Score& StaffPaperEditor::shownScore()
 
 juce::String StaffPaperEditor::ownLabel() const
 {
-    return proc.trackName.isNotEmpty() ? proc.trackName : juce::String ("This track");
+    return trackLabel (proc.scoreUid, proc.trackName);
 }
 
 int StaffPaperEditor::shownClipOf (const Project& p, const ClipBus::Status& st)
@@ -2326,14 +2347,14 @@ void StaffPaperEditor::refreshOthers (bool force)
     // song clips line up by where they sit in Bitwig's timeline
     const Project* targetPrj = &proc.project;
     int targetClip = proc.project.selectedClip;
-    int64_t targetRank = proc.scoreRank;
+    int64_t targetRank = displayRank (proc.scoreUid, proc.scoreRank);
     if (remote.active)
     {
         const auto it = peerProjects.find (remote.uid);
         targetPrj = it != peerProjects.end() && it->second.ok ? &it->second.project : nullptr;
         targetClip = remote.clip;
         for (const auto& p : peerList)
-            if (p.uid == remote.uid) targetRank = p.rank;
+            if (p.uid == remote.uid) targetRank = displayRank (p.uid, p.rank);
     }
     const bool targetIsSong = targetPrj != nullptr && targetPrj->songClip == targetClip;
     const double targetOffset = targetPrj != nullptr ? targetPrj->offsetBars : 0.0;
@@ -2350,7 +2371,7 @@ void StaffPaperEditor::refreshOthers (bool force)
     };
     std::vector<Source> sources;
     if (remote.active && ! proc.project.clips.empty())
-        sources.push_back ({ proc.scoreUid, ownLabel(), proc.scoreRank, &proc.project, proc.project.selectedClip,
+        sources.push_back ({ proc.scoreUid, ownLabel(), displayRank (proc.scoreUid, proc.scoreRank), &proc.project, proc.project.selectedClip,
                              juce::String (scoreToText (proc.project.current().score)).hashCode64(), accentColour().getARGB() });
     for (const auto& p : peerList)
     {
@@ -2358,7 +2379,7 @@ void StaffPaperEditor::refreshOthers (bool force)
         if (proc.hiddenStaves.count (p.uid)) continue;
         const auto it = peerProjects.find (p.uid);
         if (it == peerProjects.end() || ! it->second.ok || it->second.project.clips.empty()) continue;
-        sources.push_back ({ p.uid, p.status.trackName, p.rank, &it->second.project, shownClipOf (it->second.project, p.status),
+        sources.push_back ({ p.uid, trackLabel (p.uid, p.status.trackName), displayRank (p.uid, p.rank), &it->second.project, shownClipOf (it->second.project, p.status),
                              (juce::int64) it->second.gen, p.status.colour });
     }
 
@@ -2430,7 +2451,7 @@ void StaffPaperEditor::editTrack (uint64_t uid, int clip)
     remote.clipName = juce::String (prj.clips[(size_t) clip].name);
     remote.label = "Track";
     for (const auto& p : peerList)
-        if (p.uid == uid && p.status.trackName.isNotEmpty()) remote.label = p.status.trackName;
+        if (p.uid == uid) remote.label = trackLabel (p.uid, p.status.trackName);
     bindEditor();
     refreshToolbar();
     staff.grabKeyboardFocus();
@@ -2452,13 +2473,13 @@ void StaffPaperEditor::moveToNextTrack (bool up)
     if (! editor) return;
     // the tracks in score order (top first), hidden ones left out
     struct T { uint64_t uid; int64_t rank; };
-    std::vector<T> order { { proc.scoreUid, proc.scoreRank } };
+    std::vector<T> order { { proc.scoreUid, displayRank (proc.scoreUid, proc.scoreRank) } };
     for (const auto& p : peerList)
     {
         if (proc.hiddenStaves.count (p.uid)) continue;
         const auto it = peerProjects.find (p.uid);
         if (it == peerProjects.end() || ! it->second.ok || it->second.project.clips.empty()) continue;
-        order.push_back ({ p.uid, p.rank });
+        order.push_back ({ p.uid, displayRank (p.uid, p.rank) });
     }
     std::stable_sort (order.begin(), order.end(), [] (const T& a, const T& b) { return a.rank < b.rank; });
     const uint64_t now = remote.active ? remote.uid : proc.scoreUid;
@@ -2487,6 +2508,88 @@ void StaffPaperEditor::moveToNextTrack (bool up)
     editor->setCursor (c);
     staff.repaint();
     refreshToolbar();
+}
+
+std::optional<uint64_t> StaffPaperEditor::neighbourTrack (bool up) const
+{
+    // the next visible track in score order (top first), past this one's top or bottom staff
+    struct T { uint64_t uid; int64_t rank; };
+    std::vector<T> order { { proc.scoreUid, displayRank (proc.scoreUid, proc.scoreRank) } };
+    for (const auto& p : peerList)
+    {
+        if (proc.hiddenStaves.count (p.uid)) continue;
+        const auto it = peerProjects.find (p.uid);
+        if (it == peerProjects.end() || ! it->second.ok || it->second.project.clips.empty()) continue;
+        order.push_back ({ p.uid, displayRank (p.uid, p.rank) });
+    }
+    std::stable_sort (order.begin(), order.end(), [] (const T& a, const T& b) { return a.rank < b.rank; });
+    const uint64_t now = remote.active ? remote.uid : proc.scoreUid;
+    for (int i = 0; i < (int) order.size(); ++i)
+        if (order[(size_t) i].uid == now)
+        {
+            const int to = i + (up ? -1 : 1);
+            if (to < 0 || to >= (int) order.size()) return std::nullopt;
+            return order[(size_t) to].uid;
+        }
+    return std::nullopt;
+}
+
+void StaffPaperEditor::moveNotesToNextTrack (bool up)
+{
+    // "move to the staff above / below" past this track's own staves: the notes go into the next track's clip
+    if (! editor) return;
+    const auto& view = shownScore();
+    const int last = (int) view.staves.size() - 1;
+    const auto& sel = editor->selection();
+    const bool atEdge = sel.active ? (up ? sel.staffFrom == 0 : sel.staffTo == last)
+                                   : (up ? editor->cursor().staff == 0 : editor->cursor().staff == last);
+    if (! atEdge) return;
+    const auto to = neighbourTrack (up);
+    if (! to) return;
+    const uint64_t uid = *to;
+    const bool own = uid == proc.scoreUid;
+    int clip = own ? proc.project.selectedClip : 0, shift = 0;
+    if (const auto it = shownTracks.find (uid); it != shownTracks.end()) { clip = it->second.clip; shift = it->second.shift; }
+    else if (! own)
+        for (const auto& p : peerList)
+            if (p.uid == uid) clip = shownClipOf (peerProjects[uid].project, p.status);
+
+    Score target;
+    if (own)
+    {
+        if (clip < 0 || clip >= (int) proc.project.clips.size()) return;
+        target = proc.project.clips[(size_t) clip].score;
+    }
+    else
+    {
+        auto& prj = peerProjects[uid].project;
+        if (clip < 0 || clip >= (int) prj.clips.size()) return;
+        target = prj.clips[(size_t) clip].score;
+    }
+
+    auto music = editor->liftNotes();
+    if (music.empty()) return;
+    for (auto& x : music) x.measure = std::max (0, x.measure + shift); // their measure = ours + shift
+    Editor drop (target);
+    drop.dropNotes (up ? (int) target.staves.size() - 1 : 0, music);
+
+    if (own)
+    {
+        proc.project.clips[(size_t) clip].score = target;
+        proc.projectChanged();
+    }
+    else
+    {
+        peerProjects[uid].project.clips[(size_t) clip].score = target; // shown at once; the owner gets it too
+        proc.bus.sendEdit (uid, clip, scoreToText (target));
+    }
+    editor->setMessage (up ? "Moved to the track above" : "Moved to the track below");
+    edited();
+    staff.markSpacingDirty();
+    // carry on in that track, as Shift+Up / Down does
+    editor->clearSelection();
+    moveToNextTrack (up);
+    refreshOthers (true);
 }
 
 void StaffPaperEditor::editOwnTrack()
@@ -2518,29 +2621,56 @@ void StaffPaperEditor::sendRemote()
 std::vector<StaffPaperEditor::Row> StaffPaperEditor::scoreRows() const
 {
     std::vector<Row> rows;
-    rows.push_back ({ proc.scoreUid, ownLabel(), proc.scoreRank });
+    rows.push_back ({ proc.scoreUid, ownLabel(), displayRank (proc.scoreUid, proc.scoreRank) });
     for (const auto& p : peerList)
-        rows.push_back ({ p.uid, p.status.trackName.isNotEmpty() ? p.status.trackName : juce::String ("Track"), p.rank });
+        rows.push_back ({ p.uid, trackLabel (p.uid, p.status.trackName), displayRank (p.uid, p.rank) });
     std::stable_sort (rows.begin(), rows.end(), [] (const Row& a, const Row& b) { return a.rank < b.rank; });
     return rows;
 }
 
+int64_t StaffPaperEditor::displayRank (uint64_t key, int64_t rank) const
+{
+    // this window's own order first; tracks it hasn't placed yet follow in track order
+    const auto& order = proc.staffOrder;
+    for (size_t i = 0; i < order.size(); ++i)
+        if (order[i] == key) return (int64_t) i;
+    return order.empty() ? rank : ((int64_t) 1 << 40) + rank;
+}
+
+juce::String StaffPaperEditor::trackLabel (uint64_t key, const juce::String& name) const
+{
+    if (name.trim().isNotEmpty()) return name.trim();
+    // no name from the DAW: "Track n" by track order (the order the tracks were added)
+    std::vector<std::pair<int64_t, uint64_t>> all { { proc.scoreRank, proc.scoreUid } };
+    for (const auto& p : peerList) all.push_back ({ p.rank, p.uid });
+    std::stable_sort (all.begin(), all.end());
+    for (size_t i = 0; i < all.size(); ++i)
+        if (all[i].second == key) return "Track " + juce::String ((int) i + 1);
+    return "Track";
+}
+
 void StaffPaperEditor::moveStaff (uint64_t key, int dir)
 {
-    std::vector<Row> shown;
-    for (const auto& r : scoreRows())
-        if (! proc.hiddenStaves.count (r.key)) shown.push_back (r);
+    // this window's order only; the other windows keep theirs
+    const auto rows = scoreRows();
+    std::vector<uint64_t> order;
+    for (const auto& r : rows) order.push_back (r.key);
+    // step over hidden staves, so a move is always visible
     int i = -1;
-    for (int k = 0; k < (int) shown.size(); ++k)
-        if (shown[(size_t) k].key == key) i = k;
-    const int j = i + dir;
-    if (i < 0 || j < 0 || j >= (int) shown.size()) return;
-    // swap places with the neighbour (every window sees the new order)
-    int64_t a = shown[(size_t) i].rank, b = shown[(size_t) j].rank;
-    if (a == b) b = a + dir;
-    proc.moveStaff (shown[(size_t) i].key, b);
-    proc.moveStaff (shown[(size_t) j].key, a);
-    refreshPeers();
+    for (int k = 0; k < (int) order.size(); ++k)
+        if (order[(size_t) k] == key) i = k;
+    if (i < 0) return;
+    int j = i + dir;
+    while (j >= 0 && j < (int) order.size() && proc.hiddenStaves.count (order[(size_t) j])) j += dir;
+    if (j < 0 || j >= (int) order.size()) return;
+    std::swap (order[(size_t) i], order[(size_t) j]);
+    proc.setStaffOrder (order);
+    refreshOthers (true);
+}
+
+void StaffPaperEditor::resetStaffOrder()
+{
+    proc.setStaffOrder ({});
     refreshOthers (true);
 }
 
@@ -2573,18 +2703,22 @@ void StaffPaperEditor::showStaffMenu (uint64_t key, juce::Rectangle<int> area)
 
 void StaffPaperEditor::showTracksMenu()
 {
+    // every track with this plug-in: show or hide it here, move it up or down here
     refreshPeers();
     juce::PopupMenu m;
-    m.addSectionHeader ("Staves in this window");
+    m.addSectionHeader ("Staves in this window (top to bottom)");
     const auto rows = scoreRows();
-    std::vector<uint64_t> keys;
-    for (const auto& r : rows)
+    for (int i = 0; i < (int) rows.size(); ++i)
     {
+        const auto& r = rows[(size_t) i];
         const bool own = r.key == proc.scoreUid;
         const bool editing = remote.active && r.key == remote.uid;
-        keys.push_back (r.key);
-        m.addItem ((int) keys.size(), r.label + (own ? "  (this track)" : editing ? "  (editing)" : ""), ! own && ! editing,
-                   own || editing || ! proc.hiddenStaves.count (r.key));
+        const bool shown = own || editing || ! proc.hiddenStaves.count (r.key);
+        juce::PopupMenu sub;
+        sub.addItem (100 + i, shown ? "Hide here" : "Show here", ! own && ! editing);
+        sub.addItem (200 + i, "Move up", i > 0);
+        sub.addItem (300 + i, "Move down", i + 1 < (int) rows.size());
+        m.addSubMenu (r.label + (own ? "  (this track)" : editing ? "  (editing)" : "") + (shown ? "" : "  (hidden)"), sub, true, nullptr, shown);
     }
     if (rows.size() <= 1)
         m.addItem (-1, "No other track has this plug-in yet", false, false);
@@ -2592,18 +2726,25 @@ void StaffPaperEditor::showTracksMenu()
     {
         m.addSeparator();
         m.addItem (1000, "Show all", ! proc.hiddenStaves.empty());
+        m.addItem (1001, "Back to track order", ! proc.staffOrder.empty());
     }
+    std::vector<uint64_t> keys;
+    for (const auto& r : rows) keys.push_back (r.key);
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scoreButton), [safe, keys] (int r) {
         if (! safe) return;
         auto& p = safe->proc;
-        if (r >= 1 && r <= (int) keys.size())
+        const int n = (int) keys.size();
+        if (r >= 100 && r < 100 + n)
         {
-            const auto k = keys[(size_t) r - 1];
+            const auto k = keys[(size_t) (r - 100)];
             p.setStaffHidden (k, ! p.hiddenStaves.count (k));
         }
+        if (r >= 200 && r < 200 + n) safe->moveStaff (keys[(size_t) (r - 200)], -1);
+        if (r >= 300 && r < 300 + n) safe->moveStaff (keys[(size_t) (r - 300)], 1);
         if (r == 1000)
             for (auto k : std::set<uint64_t> (p.hiddenStaves)) p.setStaffHidden (k, false);
+        if (r == 1001) safe->resetStaffOrder();
         safe->refreshOthers (true);
         safe->staff.grabKeyboardFocus();
     });

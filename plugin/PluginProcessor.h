@@ -101,6 +101,8 @@ public:
     uint64_t scoreUid = 0;   // this instance on the clip board (kept in the state)
     int64_t scoreRank = 0;   // its place in the score: lower is higher up
     std::set<uint64_t> hiddenStaves; // other tracks this window doesn't show
+    std::vector<uint64_t> staffOrder; // this window's own order of the staves (empty = track order)
+    void setStaffOrder (std::vector<uint64_t> order) { staffOrder = std::move (order); cacheState(); }
     void moveStaff (uint64_t uid, int64_t rank);
     void setStaffHidden (uint64_t uid, bool hidden);
     std::function<void (int clip)> onRemoteEdit; // another window changed one of our clips

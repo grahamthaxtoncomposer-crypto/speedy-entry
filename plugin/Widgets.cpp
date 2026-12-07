@@ -262,13 +262,15 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             return;
 
         // ---- notation pictures ----
-        case Icon::Tie:
-            head (3.8f, 11);
-            head (12.2f, 11);
+        case Icon::Tie: // two quarter notes, stems up, tied underneath
+            head (3.6f, 10.5f);
+            head (11.4f, 10.5f);
             fillIt();
             p.clear();
-            p.startNewSubPath (P (3.5f, 8));
-            p.quadraticTo (P (8, 3.5f), P (12.5f, 8));
+            line (5.7f, 10, 5.7f, 1.5f);
+            line (13.5f, 10, 13.5f, 1.5f);
+            p.startNewSubPath (P (3.8f, 13.4f));
+            p.quadraticTo (P (7.5f, 16.2f), P (11.2f, 13.4f));
             strokeIt();
             return;
         case Icon::SlurStart:
@@ -276,11 +278,13 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
         {
             const bool start = icon == Icon::SlurStart;
             auto X = [&] (float x) { return start ? x : 16 - x; };
-            head (X (3.8f), 12);
+            // a quarter note (stem up) with the slur leaving it, or arriving at it, underneath
+            head (X (3.8f), 9);
             fillIt();
             p.clear();
-            p.startNewSubPath (P (X (3.5f), 9));
-            p.cubicTo (P (X (5), 3), P (X (11), 2), P (X (15), 4));
+            line (X (3.8f) + 2.1f, 8.5f, X (3.8f) + 2.1f, 1.0f);
+            p.startNewSubPath (P (X (3.6f), 11.8f));
+            p.cubicTo (P (X (5.5f), 15.6f), P (X (11), 15.6f), P (X (15), 12.5f));
             strokeIt();
             return;
         }
@@ -391,15 +395,19 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             arrowHead (11, 13.5f, 0, 1);
             strokeIt();
             return;
-        case Icon::Move:
-            line (8, 1.5f, 8, 14.5f);
-            line (1.5f, 8, 14.5f, 8);
-            arrowHead (8, 1.5f, 0, -1);
-            arrowHead (8, 14.5f, 0, 1);
-            arrowHead (1.5f, 8, -1, 0);
-            arrowHead (14.5f, 8, 1, 0);
+        case Icon::Move: // the usual four-way move arrow, solid heads
+        {
+            line (8, 4, 8, 12);
+            line (4, 8, 12, 8);
             strokeIt();
+            p.clear();
+            p.addTriangle (P (8, 0.8f), P (5, 4.4f), P (11, 4.4f));
+            p.addTriangle (P (8, 15.2f), P (5, 11.6f), P (11, 11.6f));
+            p.addTriangle (P (0.8f, 8), P (4.4f, 5), P (4.4f, 11));
+            p.addTriangle (P (15.2f, 8), P (11.6f, 5), P (11.6f, 11));
+            fillIt();
             return;
+        }
         case Icon::Tuplet: // the bracket alone (IconButton writes its ratio inside)
             line (1.5f, 10, 1.5f, 6);
             p.lineTo (P (5, 6));
@@ -415,6 +423,31 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             p.addEllipse (P (1, 11.5f).x, P (1, 11.5f).y, 3 * s, 3 * s);
             p.addEllipse (P (12, 1.5f).x, P (12, 1.5f).y, 3 * s, 3 * s);
             fillIt();
+            return;
+        case Icon::WholeStep:
+        case Icon::HalfStep:
+        {
+            // digits fill the height of the 16 grid: a 1, or 1 over 2 with a bar
+            const float top = oy + 1.0f * s, h = 14.0f * s;
+            const auto col = juce::Rectangle<float> (ox + 3.0f * s, top, 10.0f * s, h);
+            if (icon == Icon::WholeStep)
+            {
+                g.setFont (HouseLook::uiFont (h * 1.25f));
+                g.drawText ("1", col, juce::Justification::centred, false);
+                return;
+            }
+            const float half = h * 0.5f;
+            g.setFont (HouseLook::uiFont (half * 1.2f));
+            g.drawText ("1", col.withHeight (half - 0.5f * s), juce::Justification::centred, false);
+            g.drawText ("2", col.withTrimmedTop (half + 0.5f * s), juce::Justification::centred, false);
+            g.fillRect (juce::Rectangle<float> (ox + 4.5f * s, top + half - 0.5f, 7.0f * s, std::max (1.0f, 0.9f * s)));
+            return;
+        }
+        case Icon::StaffMeasure:
+            for (int k = 0; k < 5; ++k) line (1.5f, 3.5f + 2.25f * (float) k, 14.5f, 3.5f + 2.25f * (float) k);
+            line (1.5f, 3.5f, 1.5f, 12.5f);
+            line (14.5f, 3.5f, 14.5f, 12.5f);
+            g.strokePath (p, juce::PathStrokeType (std::max (1.0f, stroke * 0.7f)));
             return;
         case Icon::Enharmonic: return; // drawn by IconButton (it needs the music font)
         case Icon::CurveTool:

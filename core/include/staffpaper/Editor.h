@@ -129,6 +129,18 @@ public:
     // the staff above (dir -1) or below (+1). It keeps its rhythm: it joins a chord
     // there when the rhythm matches, else it goes into the first layer with room.
     bool moveToStaff (int dir);
+    // Moving notes into another track (past this score's top or bottom staff):
+    // liftNotes takes what moveToStaff would move out of this score (leaving rests, one undo step);
+    // dropNotes puts them on a staff of this score, each at its measure and offset there.
+    struct Lifted
+    {
+        int staff = 0, layer = 0, measure = 0;
+        Tick offset = 0; // from the start of its measure
+        Entry rhythm;
+        std::vector<Note> notes;
+    };
+    std::vector<Lifted> liftNotes();
+    void dropNotes (int staff, const std::vector<Lifted>& music);
     // Single staff -> grand staff splits the music at middle C (C4 and up stay on
     // top). Grand staff -> single staff brings the lower staff's notes back up.
     bool setGrandStaff (bool on);

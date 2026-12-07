@@ -1121,6 +1121,28 @@ static void testFlipStemsAndMoveLayers()
     CHECK (e3.perform (Command::SetAccidental, 4) && p.alter == 0);
     e3.setCursor ({ 0, 0, 0, p.dia });
     CHECK (e3.perform (Command::SetAccidental, 4) && p.alter == 1);
+
+    // into another track: lift from one score, drop on another at the same place
+    Score from = Score::makeEmpty (2), into = Score::makeEmpty (2);
+    Editor ef (from);
+    ef.setCursor ({ 0, 1, 0, 30 });
+    for (int i = 0; i < 2; ++i) ef.perform (Command::EnterValue, 5);
+    ef.setCursor ({ 0, 1, 1, 30 });
+    auto lifted = ef.liftNotes();
+    CHECK (lifted.size() == 1 && lifted[0].measure == 1 && lifted[0].offset == PPQ);
+    CHECK (from.staves[0].measures[1].layers[0][1].rest);
+    Editor ei (into);
+    ei.dropNotes (0, lifted);
+    Tick at = 0;
+    bool found = false;
+    for (const auto& e : into.staves[0].measures[1].layers[0])
+    {
+        if (at == PPQ && ! e.rest && e.notes[0].pitch.dia == 30) found = true;
+        at += e.duration();
+    }
+    CHECK (found);
+    ef.perform (Command::Undo);
+    CHECK (! from.staves[0].measures[1].layers[0][1].rest); // one undo puts it back here
 }
 
 int main()

@@ -1699,90 +1699,100 @@ void Editor::placeNotes (int staff, int preferredLayer, Tick at, const Entry& rh
     insertAt (staff, preferredLayer, at, std::move (v));
 }
 
-bool Editor::moveToStaff (int dir)
+std::vector<Editor::Lifted> Editor::liftNotes()
 {
-    struct Move
-    {
-        int from, layer;
-        Tick at;
-        Entry rhythm;
-        std::vector<Note> notes;
-    };
-    std::vector<Move> moves;
-    const int nStaves = (int) score.staves.size();
-
-    auto clearLayerIfEmpty = [this] (int st, int m, int l) {
-        auto& es = score.staves[st].measures[m].layers[l];
-        if (l > 0 && std::all_of (es.begin(), es.end(), [] (const Entry& e) { return e.rest; })) es.clear();
-    };
-
-    if (sel.active)
-    {
-        if (sel.staffFrom + dir < 0 || sel.staffTo + dir >= nStaves)
+    std::vector<Lifted> out;
+    auto lift = [&] (int st, int m, int l, Tick at, Entry& e, std::vector<Note> notes, bool whole) {
+        Lifted x;
+        x.staff = st;
+        x.layer = l;
+        x.measure = m;
+        x.offset = at - score.measureStart (m);
+        x.rhythm = e;
+        x.notes = std::move (notes);
+        out.push_back (std::move (x));
+        if (whole)
         {
-            message = nStaves < 2 ? "Only one staff: turn on the grand staff first" : "There is no staff there";
-            if (onChange) onChange();
-            return false;
-        }
-        checkpoint();
-        for (int st = sel.staffFrom; st <= sel.staffTo; ++st)
-            for (int m = score.measureAtTick (sel.start); m < score.numMeasures() && score.measureStart (m) < sel.end; ++m)
-                for (int l = 0; l < kLayers; ++l)
-                {
-                    auto& es = score.staves[st].measures[m].layers[l];
-                    Tick t = score.measureStart (m);
-                    for (auto& e : es)
-                    {
-                        if (! e.grace && ! e.rest && t >= sel.start && t < sel.end)
-                        {
-                            moves.push_back ({ st, l, t, e, e.notes });
-                            const auto dyn = e.dynamic;
-                            makeRest (e);
-                            e.dynamic = dyn;
-                        }
-                        t += e.duration();
-                    }
-                }
-        sel.staffFrom += dir;
-        sel.staffTo += dir;
-    }
-    else
-    {
-        Ref r;
-        if (! targetRef (r)) return false;
-        if (r.staff + dir < 0 || r.staff + dir >= nStaves)
-        {
-            message = nStaves < 2 ? "Only one staff: turn on the grand staff first" : "There is no staff there";
-            if (onChange) onChange();
-            return false;
-        }
-        auto& e = entriesAt (r)[(size_t) r.entry];
-        if (e.rest || e.grace) return false;
-        checkpoint();
-        const Tick at = score.measureStart (r.measure) + score.onsetOf (r.staff, r.measure, r.layer, r.entry);
-        const Entry rhythm = e;
-        std::vector<Note> notes;
-        const int k = e.notes.size() > 1 ? e.findNote (cur.dia) : -1;
-        if (k >= 0 && r.staff == cur.staff)
-        {
-            notes.push_back (e.notes[(size_t) k]);
-            e.notes.erase (e.notes.begin() + k);
-        }
-        else
-        {
-            notes = e.notes;
             const auto dyn = e.dynamic;
             makeRest (e);
             e.dynamic = dyn;
         }
-        moves.push_back ({ r.staff, r.layer, at, rhythm, notes });
-    }
-
-    for (auto& mv : moves)
+    };
+    if (sel.active)
     {
-        placeNotes (mv.from + dir, mv.layer, mv.at, mv.rhythm, mv.notes);
-        clearLayerIfEmpty (mv.from, score.measureAtTick (mv.at), mv.layer);
+        bool any = false;
+        forSelected ([&] (Entry& e, int, int, int, int) { any = any || (! e.rest && ! e.grace); });
+        if (! any) return out;
+        checkpoint();
+        for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
+            for (int m = score.measureAtTick (sel.start); m < score.numMeasures() && score.measureStart (m) < sel.end; ++m)
+                for (int l = 0; l < kLayers; ++l)
+                {
+                    Tick t = score.measureStart (m);
+                    for (auto& e : score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l])
+                    {
+                        if (! e.grace && ! e.rest && t >= sel.start && t < sel.end) lift (st, m, l, t, e, e.notes, true);
+                        t += e.duration();
+                    }
+                }
     }
+    else
+    {
+        Ref r;
+        if (! targetRef (r)) return out;
+        auto& e = entriesAt (r)[(size_t) r.entry];
+        if (e.rest || e.grace) return out;
+        checkpoint();
+        const Tick at = score.measureStart (r.measure) + score.onsetOf (r.staff, r.measure, r.layer, r.entry);
+        const int k = e.notes.size() > 1 ? e.findNote (cur.dia) : -1;
+        if (k >= 0 && r.staff == cur.staff)
+        {
+            const Entry rhythm = e;
+            lift (r.staff, r.measure, r.layer, at, e, { e.notes[(size_t) k] }, false);
+            out.back().rhythm = rhythm;
+            e.notes.erase (e.notes.begin() + k);
+        }
+        else
+            lift (r.staff, r.measure, r.layer, at, e, e.notes, true);
+    }
+    for (const auto& x : out)
+    {
+        auto& es = score.staves[(size_t) x.staff].measures[(size_t) x.measure].layers[(size_t) x.layer];
+        if (x.layer > 0 && std::all_of (es.begin(), es.end(), [] (const Entry& e) { return e.rest; })) es.clear();
+    }
+    last.valid = false;
+    return out;
+}
+
+void Editor::dropNotes (int staff, const std::vector<Lifted>& music)
+{
+    if (staff < 0 || staff >= (int) score.staves.size()) return;
+    for (const auto& x : music)
+    {
+        while (score.numMeasures() <= x.measure) score.appendMeasure();
+        placeNotes (staff, x.layer, score.measureStart (x.measure) + x.offset, x.rhythm, x.notes);
+    }
+    last.valid = false;
+    changed();
+}
+
+bool Editor::moveToStaff (int dir)
+{
+    const int nStaves = (int) score.staves.size();
+    Ref r;
+    const bool edge = sel.active ? (sel.staffFrom + dir < 0 || sel.staffTo + dir >= nStaves)
+                                 : (targetRef (r) && (r.staff + dir < 0 || r.staff + dir >= nStaves));
+    if (edge)
+    {
+        message = nStaves < 2 ? "Only one staff: turn on the grand staff first" : "There is no staff there";
+        if (onChange) onChange();
+        return false;
+    }
+    const auto moved = liftNotes();
+    if (moved.empty()) return false;
+    if (sel.active) { sel.staffFrom += dir; sel.staffTo += dir; }
+    for (const auto& x : moved)
+        placeNotes (x.staff + dir, x.layer, score.measureStart (x.measure) + x.offset, x.rhythm, x.notes);
     last.valid = false;
     message = dir < 0 ? "Moved to the staff above" : "Moved to the staff below";
     changed();

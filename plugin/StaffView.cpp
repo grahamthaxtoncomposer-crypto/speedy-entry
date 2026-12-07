@@ -2203,6 +2203,7 @@ bool StaffView::runCommand (Command cmd, int arg)
     const bool done = editor->perform (cmd, arg);
     // past this track's top or bottom staff: on into the next track's staff in the full score
     if (! done && (cmd == Command::StaffUp || cmd == Command::StaffDown) && onWindowCommand) onWindowCommand (cmd);
+    if (! done && (cmd == Command::MoveToStaffAbove || cmd == Command::MoveToStaffBelow) && onWindowCommand) onWindowCommand (cmd);
     repaint();
     return done;
 }
