@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "PartHandoff.h"
 #include "NumberedColours.h"
 #include <limits>
 
@@ -47,6 +48,23 @@ void StaffPaperProcessor::timerCallback()
         buf.clear();
         juce::MidiBuffer m;
         processBlock (buf, m);
+    }
+    // a new instance (put on a new track by the Bitwig extension) takes the next part waiting from an import
+    if (! stateRestored && startTicks < 1000 && ++startTicks == 20)
+    {
+        bool empty = project.clips.size() == 1;
+        for (const auto& st : project.clips.front().score.staves)
+            for (const auto& sm : st.measures)
+                for (const auto& es : sm.layers) empty = empty && es.empty();
+        if (empty)
+            if (auto p = PartHandoff::claimPendingPart())
+            {
+                p->colourNumber = project.colourNumber;
+                p->selectNumber = project.selectNumber;
+                project = std::move (*p);
+                projectChanged();
+                if (onProjectReplaced) onProjectReplaced();
+            }
     }
     // someone may have moved our staff in the score
     const auto shared = bus.sharedRank();
@@ -288,6 +306,7 @@ void StaffPaperProcessor::applyState (const juce::String& text)
 {
     auto xml = juce::parseXML (text);
     if (! xml || ! xml->hasTagName ("StaffPaper")) return;
+    stateRestored = true;
     Project p;
     std::string err;
     if (auto* pe = xml->getChildByName ("project"))

@@ -7,6 +7,7 @@
 #include "staffpaper/MidiImport.h"
 #include "staffpaper/MusicXml.h"
 #include "staffpaper/MusicXmlImport.h"
+#include "PartHandoff.h"
 
 #include <set>
 
@@ -3407,7 +3408,7 @@ int StaffPaperEditor::importMidiFile (const juce::File& file)
 
     auto& prj = proc.project;
     const auto& like = prj.clips.empty() ? Score {} : prj.current().score;
-    const int first = (int) prj.clips.size();
+    std::vector<Clip> incoming;
     for (auto& tn : tracks)
     {
         Clip c;
@@ -3416,12 +3417,9 @@ int StaffPaperEditor::importMidiFile (const juce::File& file)
         c.score.playback = like.playback;
         for (auto& st : c.score.staves)
             st.midiChannel = like.staves.empty() ? 1 : like.staves.front().midiChannel;
-        prj.clips.push_back (std::move (c));
+        incoming.push_back (std::move (c));
     }
-    selectClip (first);
-    proc.projectChanged();
-    clips.repaint();
-    return (int) tracks.size();
+    return addImportedClips (std::move (incoming));
 }
 
 void StaffPaperEditor::filesDropped (const juce::StringArray& files, int, int)
@@ -3448,6 +3446,8 @@ void StaffPaperEditor::reportImport (int added, int failed, const juce::String& 
     if (added > 0) notice << "Added " << added << (added == 1 ? " clip" : " clips");
     if (failed > 0) notice << (notice.isEmpty() ? "" : "    ") << "Couldn't read " << failed << (failed == 1 ? " file" : " files");
     if (extra.isNotEmpty()) notice << (notice.isEmpty() ? "" : "    ") << extra;
+    if (importNote.isNotEmpty()) notice << (notice.isEmpty() ? "" : ": ") << importNote;
+    importNote.clear();
     edited();
     repaint();
 }
@@ -3564,7 +3564,7 @@ int StaffPaperEditor::importMusicXmlFile (const juce::File& file)
 
     auto& prj = proc.project;
     const auto playback = prj.clips.empty() ? PlaybackSettings {} : prj.current().score.playback;
-    const int first = (int) prj.clips.size();
+    std::vector<Clip> incoming;
     const auto baseName = xf.title.empty() ? file.getFileNameWithoutExtension().toStdString() : xf.title;
     for (const auto& part : xf.parts)
     {
@@ -3573,13 +3573,44 @@ int StaffPaperEditor::importMusicXmlFile (const juce::File& file)
         c.score = part.score;
         c.score.playback = playback;
         c.score.title = c.name;
-        prj.clips.push_back (std::move (c));
+        incoming.push_back (std::move (c));
     }
     if (xf.tempo > 0 && ! prj.followHostTempo) proc.ownTempo = juce::jlimit (20.0, 400.0, xf.tempo);
+    return addImportedClips (std::move (incoming));
+}
+
+int StaffPaperEditor::addImportedClips (std::vector<Clip> incoming)
+{
+    auto& prj = proc.project;
+    const int count = (int) incoming.size();
+    if (count == 0) return 0;
+    // several parts: the first stays here, each other one goes to a new Bitwig track at the end of the
+    // track list (through the companion extension); without the extension they all become clips here
+    if (count > 1)
+    {
+        std::vector<PartHandoff::Part> others;
+        for (size_t i = 1; i < incoming.size(); ++i)
+        {
+            Project one = prj;
+            one.clips = { incoming[i] };
+            one.selectedClip = 0;
+            one.songClip = 0;
+            others.push_back ({ incoming[i].name, std::move (one) });
+        }
+        if (PartHandoff::sendToNewTracks (others))
+        {
+            incoming.resize (1);
+            importNote = "sent " + juce::String (count - 1) + (count == 2 ? " part" : " parts") + " to new tracks at the end";
+        }
+        else
+            importNote = "each part is a clip here (add the Bitwig extension to give each part its own track)";
+    }
+    const int first = (int) prj.clips.size();
+    for (auto& c : incoming) prj.clips.push_back (std::move (c));
     selectClip (first);
     proc.projectChanged();
     clips.repaint();
-    return (int) xf.parts.size();
+    return (int) incoming.size();
 }
 
 void StaffPaperEditor::exportMidi()

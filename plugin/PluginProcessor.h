@@ -56,6 +56,8 @@ public:
     int deleteMode = 0; // staffpaper::Editor::DeleteMode: what deleting music does (0 = ask)
 
     void projectChanged();     // rebuild playback after an edit
+    bool stateRestored = false; // a saved instance; a new one may take a part waiting from an import
+    int startTicks = 0;
     void reloadKeyMap();
     juce::File keyMapFile() const;
 

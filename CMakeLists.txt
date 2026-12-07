@@ -78,6 +78,7 @@ if(STAFFPAPER_BUILD_PLUGIN)
     target_sources(StaffPaper PRIVATE
         plugin/PluginProcessor.cpp
         plugin/PluginEditor.cpp
+        plugin/PartHandoff.cpp
         plugin/StaffView.cpp
         plugin/ClipView.cpp
         plugin/HouseLook.cpp

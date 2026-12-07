@@ -200,6 +200,8 @@ private:
     void splitCurrentClip (bool atMeasure);
     void chooseImport();
     int importMusicXmlFile (const juce::File&); // clips added
+    int addImportedClips (std::vector<staffpaper::Clip>); // clips added here
+    juce::String importNote;
     void reportImport (int added, int failed, const juce::String& extra = {});
     void startMidiDrag (int clipIndex);
     juce::File writeMidiFile (int clipIndex);
