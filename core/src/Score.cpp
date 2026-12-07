@@ -1,6 +1,7 @@
 #include "staffpaper/Score.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 
 namespace staffpaper
@@ -418,6 +419,204 @@ std::optional<int> Score::displayedAccidental (int staff, int measure, int entry
     if (contextAlter (staff, measure, entryIndex, n.pitch.dia, layer) != n.pitch.alter)
         return n.pitch.alter;
     return std::nullopt;
+}
+
+// ---------------------------------------------------------------- typed meters
+
+namespace
+{
+struct Ratio
+{
+    long long p = 0, q = 1;
+};
+
+long long gcdOf (long long a, long long b)
+{
+    a = a < 0 ? -a : a;
+    b = b < 0 ? -b : b;
+    while (b != 0) { const long long t = a % b; a = b; b = t; }
+    return a == 0 ? 1 : a;
+}
+
+Ratio norm (Ratio r)
+{
+    if (r.q < 0) { r.p = -r.p; r.q = -r.q; }
+    const long long g = gcdOf (r.p, r.q);
+    return { r.p / g, r.q / g };
+}
+
+struct MeterParser
+{
+    const std::string& s;
+    size_t i = 0;
+    std::string error;
+    std::vector<long long> bottoms; // numbers right after a fraction bar: the meter's bottom number candidates
+    static constexpr long long kLimit = 1000000;
+
+    char peek() const { return i < s.size() ? s[i] : '\0'; }
+    bool fail (const std::string& e) { if (error.empty()) error = e; return false; }
+    bool big (const Ratio& r) { return r.p > kLimit || r.p < -kLimit || r.q > kLimit; }
+
+    bool expr (Ratio& out)
+    {
+        if (! term (out)) return false;
+        while (peek() == '+' || peek() == '-')
+        {
+            const char op = s[i++];
+            Ratio b;
+            if (! term (b)) return false;
+            out = norm ({ op == '+' ? out.p * b.q + b.p * out.q : out.p * b.q - b.p * out.q, out.q * b.q });
+            if (big (out)) return fail ("Those numbers are too big");
+        }
+        return true;
+    }
+    bool term (Ratio& out)
+    {
+        if (! factor (out)) return false;
+        while (peek() == '*' || peek() == ':' || peek() == '/')
+        {
+            const char op = s[i++];
+            const bool literalBottom = op == '/' && std::isdigit ((unsigned char) peek());
+            const size_t at = i;
+            Ratio b;
+            if (! factor (b)) return false;
+            if (literalBottom && i - at == std::to_string (b.p).size() && b.q == 1) bottoms.push_back (b.p);
+            if (op == '*') out = norm ({ out.p * b.p, out.q * b.q });
+            else
+            {
+                if (b.p == 0) return fail ("Can't divide by zero");
+                out = norm ({ out.p * b.q, out.q * b.p });
+            }
+            if (big (out)) return fail ("Those numbers are too big");
+        }
+        return true;
+    }
+    bool factor (Ratio& out)
+    {
+        if (peek() == '(')
+        {
+            ++i;
+            if (! expr (out)) return false;
+            if (peek() != ')') return fail ("A bracket isn't closed");
+            ++i;
+            return true;
+        }
+        if (! std::isdigit ((unsigned char) peek()))
+            return fail (peek() == '\0' ? "Something is missing at the end" : std::string ("Unexpected \"") + peek() + "\"");
+        long long v = 0;
+        while (std::isdigit ((unsigned char) peek()))
+        {
+            v = v * 10 + (s[i++] - '0');
+            if (v > kLimit) return fail ("Those numbers are too big");
+        }
+        out = { v, 1 };
+        return true;
+    }
+};
+
+// "2/8+3/8" or "(2+3)/8": the additive parts; empty when it is anything else
+std::vector<std::pair<int, int>> additiveParts (const std::string& t)
+{
+    std::vector<std::pair<int, int>> parts;
+    std::vector<std::string> terms;
+    int depth = 0;
+    size_t start = 0;
+    for (size_t k = 0; k < t.size(); ++k)
+    {
+        const char c = t[k];
+        if (c == '(') ++depth;
+        else if (c == ')') --depth;
+        else if (depth == 0 && (c == '-' || c == '*' || c == ':')) return {};
+        else if (depth == 0 && c == '+') { terms.push_back (t.substr (start, k - start)); start = k + 1; }
+    }
+    terms.push_back (t.substr (start));
+    auto allDigits = [] (const std::string& x) {
+        return ! x.empty() && std::all_of (x.begin(), x.end(), [] (char c) { return std::isdigit ((unsigned char) c) != 0; });
+    };
+    for (auto term : terms)
+    {
+        // (n/d) in brackets counts as n/d
+        while (term.size() > 2 && term.front() == '(' && term.back() == ')' && term.find (')') == term.size() - 1)
+            term = term.substr (1, term.size() - 2);
+        const auto bar = term.rfind ('/');
+        if (bar == std::string::npos) return {};
+        const auto top = term.substr (0, bar), bottom = term.substr (bar + 1);
+        if (! allDigits (bottom)) return {};
+        const int d = std::atoi (bottom.c_str());
+        if (allDigits (top)) { parts.push_back ({ std::atoi (top.c_str()), d }); continue; }
+        if (top.size() < 3 || top.front() != '(' || top.back() != ')') return {};
+        size_t a = 1;
+        const auto inner = top.substr (1, top.size() - 2);
+        for (size_t k = 0; k <= inner.size(); ++k)
+            if (k == inner.size() || inner[k] == '+')
+            {
+                const auto n = inner.substr (a - 1, k - (a - 1));
+                if (! allDigits (n)) return {};
+                parts.push_back ({ std::atoi (n.c_str()), d });
+                a = k + 2;
+            }
+    }
+    if (parts.size() < 2) return {};
+    for (const auto& pr : parts)
+        if (pr.first <= 0 || pr.second <= 0 || pr.second > 64 || (pr.second & (pr.second - 1)) != 0) return {};
+    return parts;
+}
+} // namespace
+
+bool parseMeter (const std::string& typed, TimeSig& out, std::string& error)
+{
+    // the signs as they may be typed: × x X * for times, ÷ : for divided by, − for minus
+    std::string t;
+    for (size_t k = 0; k < typed.size(); ++k)
+    {
+        const unsigned char c = (unsigned char) typed[k];
+        if (std::isspace (c)) continue;
+        if (c == 0xC3 && k + 1 < typed.size() && (unsigned char) typed[k + 1] == 0x97) { t += '*'; ++k; continue; }
+        if (c == 0xC3 && k + 1 < typed.size() && (unsigned char) typed[k + 1] == 0xB7) { t += ':'; ++k; continue; }
+        if (c == 0xE2 && k + 2 < typed.size() && (unsigned char) typed[k + 1] == 0x88 && (unsigned char) typed[k + 2] == 0x92) { t += '-'; k += 2; continue; }
+        if (c == 'x' || c == 'X') { t += '*'; continue; }
+        if (c == '[' || c == '{') { t += '('; continue; }
+        if (c == ']' || c == '}') { t += ')'; continue; }
+        t += (char) c;
+    }
+    if (t.empty()) { error = "Type a time signature, like 7/8 or (2+3)/8"; return false; }
+    MeterParser p { t, 0, {}, {} };
+    Ratio r;
+    if (! p.expr (r)) { error = p.error; return false; }
+    if (p.i != t.size()) { error = p.peek() == ')' ? "There's a closing bracket too many" : std::string ("Unexpected \"") + p.peek() + "\""; return false; }
+    if (p.bottoms.empty()) { error = "Add a bottom number, like 5/8"; return false; }
+    if (r.p <= 0) { error = "The time signature must come out above zero"; return false; }
+    long long den = *std::max_element (p.bottoms.begin(), p.bottoms.end());
+    if (den > 64 || (den & (den - 1)) != 0) { error = "Bottom numbers can be 1, 2, 4, 8, 16, 32 or 64"; return false; }
+    // over the largest bottom number typed, or a finer one if the total needs it (3/4*1/2 = 3/8)
+    while ((r.p * den) % r.q != 0 && den < 64) den *= 2;
+    if ((r.p * den) % r.q != 0) { error = "That doesn't come out in whole 64ths"; return false; }
+    const long long num = r.p * den / r.q;
+    if (num > 256) { error = "That measure would be too long"; return false; }
+    out = TimeSig {};
+    out.num = (int) num;
+    out.den = (int) den;
+    // a plain n/d is kept as numbers alone
+    const auto bar = t.find ('/');
+    const bool plain = bar != std::string::npos && t.find_first_not_of ("0123456789") == bar
+                       && t.find_first_not_of ("0123456789", bar + 1) == std::string::npos;
+    if (! plain || std::to_string (num) + "/" + std::to_string (den) != t) out.text = t;
+    out.parts = additiveParts (t);
+    return true;
+}
+
+std::string meterLabel (const TimeSig& ts)
+{
+    if (ts.text.empty()) return std::to_string (ts.num) + "/" + std::to_string (ts.den);
+    std::string out;
+    for (char c : ts.text)
+    {
+        if (c == '*') out += "\xc3\x97";
+        else if (c == ':') out += "\xc3\xb7";
+        else if (c == '-') out += "\xe2\x88\x92";
+        else out += c;
+    }
+    return out;
 }
 
 } // namespace staffpaper

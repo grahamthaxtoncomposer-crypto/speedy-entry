@@ -20,7 +20,6 @@ ClipView::ClipView (Project& p) : ownProject (p), prj (&p)
     stopAll.setTooltip ("Stop the launched clips");
     song.setTooltip ("Back to the song clip, which follows Bitwig's timeline");
     song.toggleLook = true;
-    quantize.setTooltip ("Launch quantize: when a launched clip starts");
     stopAll.onClick = [this] { if (onStop) onStop(); };
     song.onClick = [this] { if (onSong) onSong(); };
     quantize.onClick = [this] { showQuantizeMenu(); };
@@ -90,14 +89,14 @@ void ClipView::resized()
     const int y = 7;
     stopAll.setBounds (8, y, 30, h);
     song.setBounds (42, y, 54, h);
-    quantize.setBounds (getWidth() - rightReserve - 62, y + (h - 28) / 2, 54, 28);
+    quantize.setBounds (getWidth() - rightReserve - 76, y + (h - 28) / 2, 68, 28);
     nameEditor.setVisible (false);
     renaming = -1;
 }
 
 juce::Rectangle<int> ClipView::slotsArea() const
 {
-    return { 106, 0, juce::jmax (0, getWidth() - 106 - 74 - rightReserve), getHeight() };
+    return { 106, 0, juce::jmax (0, getWidth() - 106 - 88 - rightReserve), getHeight() };
 }
 
 juce::Rectangle<int> ClipView::slotArea (int i) const
@@ -150,7 +149,8 @@ void ClipView::paint (juce::Graphics& g)
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
     song.setToggleState (playing == -1 && prj->songClip >= 0, juce::dontSendNotification);
-    quantize.setButtonText (juce::String ("Q  ") + launchQuantizeName (prj->quantize));
+    quantize.setGrid ((int) prj->quantize);
+    quantize.setTooltip (juce::String ("Launch quantize: ") + launchQuantizeName (prj->quantize));
 
     // the launcher lane: a recessed strip the slots sit in
     const auto lane = slotsArea().toFloat().reduced (0, 3);
@@ -339,13 +339,20 @@ void ClipView::showQuantizeMenu()
 {
     if (foreign) return; // another track's clips change in its own window
     juce::PopupMenu m;
-    m.addSectionHeader ("Launch quantize");
+    // the grid's pictures, and the clip (when the playing clip ends)
     for (int q = 0; q < (int) LaunchQuantize::Count; ++q)
-        m.addItem (launchQuantizeName ((LaunchQuantize) q), true, prj->quantize == (LaunchQuantize) q, [this, q] {
+    {
+        juce::PopupMenu::Item it;
+        it.itemID = q + 1;
+        it.text = launchQuantizeName ((LaunchQuantize) q);
+        it.customComponent = new GridMenuItem (q, prj->quantize == (LaunchQuantize) q);
+        it.action = [this, q] {
             prj->quantize = (LaunchQuantize) q;
             if (onProjectEdited) onProjectEdited();
             repaint();
-        });
+        };
+        m.addItem (std::move (it));
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&quantize).withParentComponent (getTopLevelComponent()));
 }
 

@@ -11,11 +11,18 @@ const char* launchQuantizeName (LaunchQuantize q)
 {
     switch (q)
     {
-        case LaunchQuantize::None: return "Off";
-        case LaunchQuantize::Beat: return "1 beat";
-        case LaunchQuantize::Bar: return "1 bar";
-        case LaunchQuantize::TwoBars: return "2 bars";
-        case LaunchQuantize::FourBars: return "4 bars";
+        case LaunchQuantize::Free: return "Free (at once)";
+        case LaunchQuantize::N128: return "128th";
+        case LaunchQuantize::N64: return "64th";
+        case LaunchQuantize::N32: return "32nd";
+        case LaunchQuantize::N16: return "16th";
+        case LaunchQuantize::N8: return "8th";
+        case LaunchQuantize::Quarter: return "Quarter";
+        case LaunchQuantize::Half: return "Half";
+        case LaunchQuantize::Whole: return "Whole";
+        case LaunchQuantize::DoubleWhole: return "Double whole";
+        case LaunchQuantize::Measure: return "Measure";
+        case LaunchQuantize::Clip: return "Clip (when the playing clip ends)";
         default: return "?";
     }
 }
@@ -130,11 +137,22 @@ namespace
         return (E) v;
     }
 
+    // a typed meter's text as one token ("-" for a plain one); it never holds spaces
+    std::string meterToken (const TimeSig& t) { return t.text.empty() ? "-" : t.text; }
+    void readMeterToken (Reader& r, TimeSig& t)
+    {
+        const auto text = r.tok();
+        if (text == "-") return;
+        TimeSig parsed;
+        std::string error;
+        if (parseMeter (text, parsed, error) && parsed.num == t.num && parsed.den == t.den) t = parsed;
+    }
+
     void writeScore (Writer& w, const Score& s)
     {
-        w.tok ("score").num (6).nl();
+        w.tok ("score").num (7).nl();
         w.tok ("title").str (s.title).nl();
-        w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok ("key").num (s.keyFifths).num (s.keyName).nl();
+        w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok (meterToken (s.timeSig)).tok ("key").num (s.keyFifths).num (s.keyName).nl();
         w.tok ("spread").num (s.velocitySpread).nl();
         const auto& pb = s.playback;
         w.tok ("playback").real (pb.normalLength).real (pb.staccatoLength).num (pb.staccatoVelocity)
@@ -147,7 +165,8 @@ namespace
         for (const auto& m : s.measures)
         {
             w.tok ("m");
-            if (m.timeSig) w.num (m.timeSig->num).num (m.timeSig->den); else w.num (0).num (0);
+            if (m.timeSig) w.num (m.timeSig->num).num (m.timeSig->den).tok (meterToken (*m.timeSig));
+            else w.num (0).num (0).tok ("-");
             if (m.keyFifths) w.num (m.keyName >= 0 ? 2 + m.keyName : 1).num (*m.keyFifths); else w.num (0).num (0);
             w.num ((int) m.barline).num (m.repeatStart).num (m.repeatEnd).num (m.repeatTimes)
                 .num (m.endingMask).num (m.pickupLength).nl();
@@ -189,12 +208,13 @@ namespace
         s = Score {};
         r.expect ("score");
         const auto version = r.num();
-        if (version < 1 || version > 6) r.fail ("unsupported score version");
+        if (version < 1 || version > 7) r.fail ("unsupported score version");
         r.expect ("title");
         s.title = r.str();
         r.expect ("meter");
         s.timeSig.num = (int) std::max (1LL, r.num());
         s.timeSig.den = (int) std::max (1LL, r.num());
+        if (version >= 7) readMeterToken (r, s.timeSig);
         r.expect ("key");
         s.keyFifths = (int) r.num();
         if (version >= 5) s.keyName = std::max (-1, (int) r.num());
@@ -228,7 +248,19 @@ namespace
             r.expect ("m");
             MeasureInfo m;
             const int tn = (int) r.num(), td = (int) r.num();
-            if (tn > 0 && td > 0) m.timeSig = TimeSig { tn, td };
+            if (tn > 0 && td > 0)
+            {
+                TimeSig t;
+                t.num = tn;
+                t.den = td;
+                m.timeSig = t;
+            }
+            if (version >= 7)
+            {
+                TimeSig t = m.timeSig.value_or (TimeSig {});
+                readMeterToken (r, t);
+                if (m.timeSig) m.timeSig = t;
+            }
             const auto keyFlag = r.num();
             const int k = (int) r.num();
             if (keyFlag != 0) m.keyFifths = k;
@@ -335,7 +367,7 @@ bool scoreFromText (const std::string& text, Score& out, std::string* error)
 std::string Project::toText() const
 {
     Writer w;
-    w.tok ("staffpaper-project").num (5).nl();
+    w.tok ("staffpaper-project").num (6).nl();
     w.tok ("settings").num (selectedClip).num (songClip).num ((int) quantize).num (followHostTempo)
         .num (followHostMeter).real (offsetBars).num (midiThru).nl();
     w.tok ("settings2").num (audition).nl();
@@ -355,11 +387,16 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     Project p;
     r.expect ("staffpaper-project");
     const auto pv = r.num();
-    if (pv < 1 || pv > 5) r.fail ("unsupported project version");
+    if (pv < 1 || pv > 6) r.fail ("unsupported project version");
     r.expect ("settings");
     p.selectedClip = (int) r.num();
     p.songClip = (int) r.num();
-    p.quantize = clampEnum (r.num(), LaunchQuantize::Count);
+    {
+        const auto q = r.num();
+        // before version 6: off, 1 beat, 1, 2 or 4 bars
+        if (pv < 6) p.quantize = q == 0 ? LaunchQuantize::Free : q == 1 ? LaunchQuantize::Quarter : LaunchQuantize::Measure;
+        else p.quantize = clampEnum (q, LaunchQuantize::Count);
+    }
     p.followHostTempo = r.num() != 0;
     p.followHostMeter = r.num() != 0;
     p.offsetBars = r.real();

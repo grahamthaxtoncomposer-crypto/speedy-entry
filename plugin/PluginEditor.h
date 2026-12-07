@@ -54,7 +54,7 @@ private:
     IconButton hearButton { Icon::Speaker };
     IconButton exportButton { Icon::Export }, dragButton { Icon::Drag };
     IconButton commandsButton { Icon::Keyboard }, settingsButton { Icon::Sliders };
-    IconButton zoomOut { Icon::Minus }, zoomIn { Icon::Plus }, themeButton { Icon::Sun }, colourButton { Icon::None, "1" };
+    IconButton zoomOut { Icon::ZoomOut }, zoomIn { Icon::ZoomIn }, themeButton { Icon::Sun }, colourButton { Icon::None, "1" };
 
     // launcher row (right side): sync and transport
     IconButton tempoSync { Icon::Metronome }, meterSync;
@@ -70,7 +70,10 @@ private:
     IconButton keySync { Icon::Lock };
     IconButton scoreButton { Icon::Bars };
     IconButton staffUpButton { Icon::StaffUp }, staffDownButton { Icon::StaffDown };
-    juce::ComboBox gridBox;
+    IconButton gridButton { Icon::GridValue }; // the grid size, for every tool: snapping and Lengthen/Shorten
+    void showGridMenu();
+    void setGridSize (int g);
+    IconButton tonicButton; // shows the tonic; its menu sets tonicBox
     juce::ComboBox tonicBox, scaleBox; // the key from a measure: tonic and scale (major, minor, church modes)
     int keyMeasure() const;            // the picked key change, else the measure at the insertion bar or selection
     void applyKeyFromBoxes();
@@ -177,6 +180,7 @@ private:
     void showClefMenu();
     void showOverflowWindow();
     void showMoveLayersWindow();
+    void showMeterWindow();
     void moveNotesToNextTrack (bool up);
     std::optional<uint64_t> neighbourTrack (bool up) const;
     void showDeleteWindow();

@@ -78,12 +78,24 @@ struct TimeSig
 {
     int num = 4;
     int den = 4;
+    // A typed meter, e.g. "(2+3)/8", "2/8+3/8" or "3/4*2" (ASCII: + - * for times, : for divided by, / for
+    // the fraction bar). num/den above are its total. Empty for a plain num/den.
+    std::string text;
+    // Its additive parts (num, den) when it is a sum such as (2+3)/8 or 2/8+3/8: notes beam by these parts.
+    std::vector<std::pair<int, int>> parts;
 
     Tick measureLength() const { return (Tick) num * (4 * PPQ / den); }
-    bool isCompound() const { return den >= 8 && num % 3 == 0 && num > 3; }
-    bool operator== (const TimeSig& o) const { return num == o.num && den == o.den; }
+    bool isCompound() const { return parts.empty() && den >= 8 && num % 3 == 0 && num > 3; }
+    bool operator== (const TimeSig& o) const { return num == o.num && den == o.den && text == o.text; }
     bool operator!= (const TimeSig& o) const { return ! (*this == o); }
 };
+
+// Reads a typed meter: whole numbers, + - * x × : ÷ /, and parentheses, e.g. "(2+3)/8", "2/8+3/8+3/8",
+// "3/4*2", "(3/4)+(5/16)". The total must come out positive and over a bottom number up to 64.
+// On success fills `out` (num/den, text, parts) and returns true; else returns false with `error` set.
+bool parseMeter (const std::string& typed, TimeSig& out, std::string& error);
+// The meter as it reads, e.g. "(2+3)/8", or "6/8" for a plain one (× and ÷ as typed signs).
+std::string meterLabel (const TimeSig&);
 
 enum class Barline
 {

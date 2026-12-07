@@ -199,7 +199,23 @@ std::string toMusicXml (const Score& s, const std::string& title, const std::str
             if (first || info.timeSig)
             {
                 const auto t = s.timeSigAt (m);
-                o << "        <time><beats>" << t.num << "</beats><beat-type>" << t.den << "</beat-type></time>\n";
+            {
+                // additive meters as MusicXML writes them: 2+3 over 8, or 2/8 + 3/8 as pairs; others as the total
+                bool oneBottom = ! t.parts.empty();
+                for (const auto& pr : t.parts) oneBottom = oneBottom && pr.second == t.parts.front().second;
+                o << "        <time>";
+                if (oneBottom)
+                {
+                    o << "<beats>";
+                    for (size_t k = 0; k < t.parts.size(); ++k) o << (k ? "+" : "") << t.parts[k].first;
+                    o << "</beats><beat-type>" << t.parts.front().second << "</beat-type>";
+                }
+                else if (! t.parts.empty())
+                    for (const auto& pr : t.parts) o << "<beats>" << pr.first << "</beats><beat-type>" << pr.second << "</beat-type>";
+                else
+                    o << "<beats>" << t.num << "</beats><beat-type>" << t.den << "</beat-type>";
+                o << "</time>\n";
+            }
             }
             if (first && nStaves > 1) o << "        <staves>" << nStaves << "</staves>\n";
             for (int st = 0; st < nStaves; ++st)

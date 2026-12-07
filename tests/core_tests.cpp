@@ -951,12 +951,34 @@ static void testDeleteMusic()
         CHECK (ed.perform (Command::Transpose, 1) && dia (s, 0, 0) == 29 && dia (s, 0, 1) == 30 && dia (s, 0, 2) == 30);
         CHECK (ed.perform (Command::Transpose, 3) && s.staves[0].measures[0].layers[0][0].notes[0].pitch.midi() == 63);
         CHECK (ed.perform (Command::Transpose, 6) && s.staves[0].measures[0].layers[0][0].notes[0].pitch.midi() == 51);
+        ed.setLengthStep (PPQ); // a quarter-note grid
         CHECK (ed.perform (Command::DoubleDurations));
         // two halves, then the rest moved along: E F | G A B C | 
         CHECK (s.staves[0].measures[0].layers[0][0].value == 6 && s.staves[0].measures[0].layers[0].size() == 2);
         CHECK (dia (s, 1, 0) == 30 && dia (s, 2, 0) == 34);
         CHECK (ed.selection().end == 4 * PPQ);
         CHECK (ed.perform (Command::HalveDurations) && s.staves[0].measures[0].layers[0].size() == 4 && dia (s, 1, 0) == 32);
+        // an eighth-note grid: a quarter becomes a dotted quarter; a 16th more is a dotted quarter tied to a 16th
+        {
+            auto& L = s.staves[0].measures[0].layers[0];
+            ed.setLengthStep (PPQ / 2);
+            ed.setSelection ({ true, 0, 0, 0, PPQ });
+            CHECK (ed.perform (Command::DoubleDurations));
+            CHECK (L[0].value == 5 && L[0].dots == 1);
+            ed.setLengthStep (PPQ / 4);
+            ed.setSelection ({ true, 0, 0, 0, PPQ });
+            CHECK (ed.perform (Command::DoubleDurations));
+            CHECK (L[0].value == 5 && L[0].dots == 1 && L[0].notes[0].tieToNext && L[1].value == 3 && ! L[1].notes[0].tieToNext);
+            // the tied pair is one note: shortening takes a 16th off the whole, back to a dotted quarter
+            ed.setSelection ({ true, 0, 0, 0, PPQ });
+            CHECK (ed.perform (Command::HalveDurations));
+            CHECK (L[0].value == 5 && L[0].dots == 1 && ! L[0].notes[0].tieToNext);
+            ed.setLengthStep (PPQ * 2);
+            CHECK (! ed.perform (Command::HalveDurations)); // can't take a half off a dotted quarter
+            ed.setLengthStep (PPQ / 2);
+            CHECK (ed.perform (Command::HalveDurations) && L[0].value == 5 && L[0].dots == 0);
+            ed.setSelection ({ true, 0, 0, 0, 2 * PPQ });
+        }
         // articulations go on every selected note
         CHECK (ed.perform (Command::Staccato));
         CHECK (s.staves[0].measures[0].layers[0][0].staccato && s.staves[0].measures[0].layers[0][1].staccato
@@ -1145,9 +1167,84 @@ static void testFlipStemsAndMoveLayers()
     CHECK (! from.staves[0].measures[1].layers[0][1].rest); // one undo puts it back here
 }
 
+static void testTypedMeters()
+{
+    TimeSig t;
+    std::string err;
+    CHECK (parseMeter ("(2+3)/8", t, err) && t.num == 5 && t.den == 8 && t.text == "(2+3)/8" && t.parts.size() == 2);
+    CHECK (parseMeter ("2/8 + 3/8", t, err) && t.num == 5 && t.den == 8 && t.parts.size() == 2 && t.parts[1] == std::make_pair (3, 8));
+    CHECK (parseMeter ("3/4+3/8", t, err) && t.num == 9 && t.den == 8 && t.parts.size() == 2 && ! t.isCompound());
+    CHECK (parseMeter ("2/4+2/4", t, err) && t.num == 4 && t.den == 4);
+    CHECK (parseMeter ("6/8", t, err) && t.num == 6 && t.den == 8 && t.text.empty() && t.parts.empty() && t.isCompound());
+    CHECK (parseMeter ("3/4 x 2", t, err) && t.num == 6 && t.den == 4 && t.parts.empty());
+    CHECK (parseMeter ("3/4*1/2", t, err) && t.num == 3 && t.den == 8);
+    CHECK (parseMeter ("7/8-1/8", t, err) && t.num == 6 && t.den == 8 && t.parts.empty());
+    CHECK (parseMeter ("(3/4)\xc3\xb7" "2", t, err) && t.num == 3 && t.den == 8 && meterLabel (t) == "(3/4)\xc3\xb7" "2");
+    CHECK (parseMeter ("(2+2+3)/8", t, err) && t.parts.size() == 3);
+    CHECK (! parseMeter ("3+4", t, err) && ! err.empty());
+    CHECK (! parseMeter ("3/5", t, err));
+    CHECK (! parseMeter ("1/8-1/8", t, err));
+    CHECK (! parseMeter ("(2+3/8", t, err));
+    CHECK (! parseMeter ("2/0", t, err));
+    // beaming by the parts: (2+3)/8 eighths beam 2 + 3
+    {
+        TimeSig m;
+        parseMeter ("(2+3)/8", m, err);
+        const Tick e = PPQ / 2;
+        CHECK (beamGroupOf (m, 0) == beamGroupOf (m, e) && beamGroupOf (m, e) != beamGroupOf (m, 2 * e));
+        CHECK (beamGroupOf (m, 2 * e) == beamGroupOf (m, 4 * e));
+        parseMeter ("(3+2)/8", m, err);
+        CHECK (beamGroupOf (m, 0) == beamGroupOf (m, 2 * e) && beamGroupOf (m, 2 * e) != beamGroupOf (m, 3 * e));
+    }
+    // set from the editor, saved and read back
+    {
+        Score s = Score::makeEmpty (4);
+        Editor ed (s);
+        ed.setCursor ({ 0, 1, 0 });
+        CHECK (! ed.setMeterText ("5+"));
+        CHECK (ed.setMeterText ("2/8+3/8"));
+        Score bs;
+        CHECK (scoreFromText (scoreToText (s), bs));
+        CHECK (bs.timeSigAt (1).text == "2/8+3/8" && bs.timeSigAt (1).parts.size() == 2 && bs.timeSigAt (1).num == 5);
+        CHECK (bs.timeSigAt (0).text.empty());
+    }
+}
+
+static void testPasteVelocities()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    auto& L = s.staves[0].measures[0].layers[0];
+    L.clear();
+    for (int k = 0; k < 4; ++k)
+    {
+        Entry e;
+        e.value = 5;
+        Note n;
+        n.pitch.dia = 30 + k;
+        e.notes.push_back (n);
+        L.push_back (e);
+    }
+    L[0].velocity = 100;
+    L[1].velocity = 40;
+    ed.setSelection ({ true, 0, 0, 0, 2 * PPQ });
+    CHECK (ed.perform (Command::CopyVelocities));
+    ed.setSelection ({ true, 0, 0, 2 * PPQ, 4 * PPQ });
+    CHECK (ed.perform (Command::PasteVelocities));
+    CHECK (L[2].velocity == 100 && L[3].velocity == 40 && L[2].notes[0].pitch.dia == 32);
+    // a longer target repeats the pattern; undo puts it back
+    ed.setSelection ({ true, 0, 0, 0, PPQ });
+    CHECK (ed.perform (Command::CopyVelocities));
+    ed.setSelection ({ true, 0, 0, PPQ, 4 * PPQ });
+    CHECK (ed.perform (Command::PasteVelocities) && L[1].velocity == 100 && L[3].velocity == 100);
+    CHECK (ed.perform (Command::Undo) && L[1].velocity == 40);
+}
+
 int main()
 {
     testFlipStemsAndMoveLayers();
+    testTypedMeters();
+    testPasteVelocities();
     testPitch();
     testKeyMap();
     testEntryAndFill();

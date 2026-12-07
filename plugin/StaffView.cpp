@@ -95,7 +95,7 @@ StaffView::StaffView()
         "Velocity: pick and drag (selected notes move together; double-click goes back to the dynamic)",
         "Velocity: draw freehand across the notes",
         "Velocity: straight line (drag from the first velocity to the last)",
-        "Velocity: curve (drag; Shift bends the other way, the mouse wheel bends more or less)" };
+        "Velocity: curve (drag; hold Option and move up or down to bend it, Shift bends the other way)" };
     for (int k = 0; k < 4; ++k)
     {
         auto& b = laneButtons[(size_t) k];
@@ -108,6 +108,20 @@ StaffView::StaffView()
         addAndMakeVisible (b);
     }
     laneButtons[0].setToggleState (true, juce::dontSendNotification);
+    copyVelButton.setBadge (Icon::Velocity);
+    pasteVelButton.setBadge (Icon::Velocity);
+    copyVelButton.setTooltip (juce::String (juce::CharPointer_UTF8 ("Copy velocities (of the selected notes)\t\xe2\x8c\xa5\xe2\x8c\x98" "C")));
+    pasteVelButton.setTooltip (juce::String (juce::CharPointer_UTF8 ("Paste velocities (onto the selected notes, note by note; the pattern repeats)\t\xe2\x8c\xa5\xe2\x8c\x98" "V")));
+    copyVelButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    pasteVelButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    copyVelButton.onClick = [this] { runCommand (Command::CopyVelocities); };
+    pasteVelButton.onClick = [this] { runCommand (Command::PasteVelocities); };
+    for (auto* b : { &copyVelButton, &pasteVelButton })
+    {
+        b->setWantsKeyboardFocus (false);
+        b->setMouseClickGrabsKeyboardFocus (false);
+        addAndMakeVisible (*b);
+    }
 
     // spread: how far apart the nodes that share a position are drawn (kept with the clip, seen by every track)
     spreadSlider.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -140,6 +154,13 @@ void StaffView::resized()
         b.setVisible (showLane);
         b.setBounds (x, header.getY(), 30, header.getHeight());
         x += 30;
+    }
+    x += 10;
+    for (auto* b : { &copyVelButton, &pasteVelButton })
+    {
+        b->setVisible (showLane);
+        b->setBounds (x, header.getY(), 36, header.getHeight());
+        x += 36;
     }
     spreadSlider.setVisible (showLane);
     spreadSlider.setBounds (header.withLeft (getWidth() - 10 - 150).withWidth (150));
@@ -427,7 +448,7 @@ StaffView::MeasureGeom StaffView::layoutMeasure (int m, float x, bool sysStart)
     const bool keyHere = (sysStart && score->keyAt (m) != 0) || info.keyFifths.has_value();
     if (keyHere) hx += (float) std::abs (score->keyAt (m)) * space * 1.0f + (score->keyAt (m) != 0 ? space * 0.6f : 0.0f);
     const bool timeHere = (m == 0) || info.timeSig.has_value();
-    if (timeHere) hx += space * 2.8f;
+    if (timeHere) hx += timeSigWidth (score->timeSigAt (m));
     if (info.repeatStart) hx += space * 1.4f;
     hx += space * 1.0f;
 
@@ -898,20 +919,147 @@ void StaffView::drawKeySig (juce::Graphics& g, int fifths, Clef c, int staff, fl
     }
 }
 
+// A time signature as pieces drawn side by side: stacked fractions ("2+3" over "8"), and signs or
+// whole terms between them on the middle line ("+", "×", "2"). A plain meter is one fraction.
+namespace
+{
+struct MeterPiece
+{
+    std::string top, bottom; // a fraction
+    std::string middle;      // or this on the middle line
+};
+
+std::vector<MeterPiece> meterPieces (const TimeSig& t)
+{
+    if (t.text.empty()) return { { std::to_string (t.num), std::to_string (t.den), {} } };
+    std::vector<MeterPiece> out;
+    auto strip = [] (std::string x) {
+        while (x.size() > 2 && x.front() == '(' && x.back() == ')')
+        {
+            int depth = 0;
+            bool wraps = true;
+            for (size_t k = 0; k + 1 < x.size(); ++k)
+            {
+                depth += x[k] == '(' ? 1 : x[k] == ')' ? -1 : 0;
+                if (depth == 0) { wraps = false; break; }
+            }
+            if (! wraps) break;
+            x = x.substr (1, x.size() - 2);
+        }
+        return x;
+    };
+    auto addTerm = [&] (const std::string& term) {
+        // one fraction bar outside brackets: a stacked fraction
+        int depth = 0, bars = 0;
+        size_t at = 0;
+        const auto inner = strip (term);
+        for (size_t k = 0; k < inner.size(); ++k)
+        {
+            depth += inner[k] == '(' ? 1 : inner[k] == ')' ? -1 : 0;
+            if (depth == 0 && inner[k] == '/') { ++bars; at = k; }
+        }
+        if (bars == 1) out.push_back ({ strip (inner.substr (0, at)), strip (inner.substr (at + 1)), {} });
+        else out.push_back ({ {}, {}, term });
+    };
+    int depth = 0;
+    size_t start = 0;
+    const auto& x = t.text;
+    for (size_t k = 0; k < x.size(); ++k)
+    {
+        depth += x[k] == '(' ? 1 : x[k] == ')' ? -1 : 0;
+        if (depth == 0 && k > start && (x[k] == '+' || x[k] == '-' || x[k] == '*' || x[k] == ':'))
+        {
+            addTerm (x.substr (start, k - start));
+            out.push_back ({ {}, {}, std::string (1, x[k]) });
+            start = k + 1;
+        }
+    }
+    addTerm (x.substr (start));
+    return out;
+}
+
+juce::String meterGlyphs (const std::string& x)
+{
+    juce::String g;
+    for (char c : x)
+    {
+        juce::juce_wchar w = 0;
+        if (c >= '0' && c <= '9') w = (juce::juce_wchar) (Glyph::timeSig0 + (c - '0'));
+        else if (c == '+') w = 0xE08C;
+        else if (c == '-') w = 0xE090;
+        else if (c == '*') w = 0xE091;
+        else if (c == '/') w = 0xE08E;
+        else if (c == '(') w = 0xE094;
+        else if (c == ')') w = 0xE095;
+        else if (c == ':') w = 0xF7; // ÷ (from the text font, below)
+        if (w) g << juce::String::charToString (w);
+    }
+    return g;
+}
+} // namespace
+
+float StaffView::timeSigWidth (const TimeSig& t) const
+{
+    if (t.text.empty() && t.num < 10 && t.den < 10) return space * 2.8f; // as before for the usual meters
+    const auto font = MusicFont::forStaffSpace (space);
+    float w = 0;
+    for (const auto& p : meterPieces (t))
+    {
+        if (! p.middle.empty())
+            w += juce::GlyphArrangement::getStringWidth (font, meterGlyphs (p.middle)) + space * 0.4f;
+        else
+            w += std::max (juce::GlyphArrangement::getStringWidth (font, meterGlyphs (p.top)),
+                           juce::GlyphArrangement::getStringWidth (font, meterGlyphs (p.bottom))) + space * 0.4f;
+    }
+    return w + space * 0.8f;
+}
+
 void StaffView::drawTimeSig (juce::Graphics& g, const TimeSig& t, int staff, float x)
 {
-    auto digits = [&] (int v, int pos) {
-        const auto str = juce::String (v);
-        const float w = space * 1.8f * (float) str.length();
-        float dx = x + space * 1.1f - w * 0.5f;
-        for (auto ch : str)
+    const auto font = MusicFont::forStaffSpace (space);
+    auto draw = [&] (const juce::String& glyphs, float cx, float y) {
+        // ÷ is not a music glyph: draw that one sign in the text font, the rest in the music font
+        float w = juce::GlyphArrangement::getStringWidth (font, glyphs);
+        float dx = cx - w * 0.5f;
+        for (auto ch : glyphs)
         {
-            glyph (g, (juce::juce_wchar) (Glyph::timeSig0 + (ch - '0')), dx, yForPos (staff, pos));
-            dx += space * 1.8f;
+            const auto one = juce::String::charToString (ch);
+            if (ch == 0xF7)
+            {
+                g.setFont (juce::Font (juce::FontOptions (space * 2.4f)));
+                const float cw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), one);
+                g.drawSingleLineText (one, juce::roundToInt (dx), juce::roundToInt (y + space * 0.8f));
+                dx += cw;
+                continue;
+            }
+            g.setFont (font);
+            g.drawSingleLineText (one, juce::roundToInt (dx), juce::roundToInt (y));
+            dx += juce::GlyphArrangement::getStringWidth (font, one);
         }
     };
-    digits (t.num, 2);
-    digits (t.den, -2);
+    if (t.text.empty() && t.num < 10 && t.den < 10)
+    {
+        draw (meterGlyphs (std::to_string (t.num)), x + space * 1.1f, yForPos (staff, 2));
+        draw (meterGlyphs (std::to_string (t.den)), x + space * 1.1f, yForPos (staff, -2));
+        return;
+    }
+    float px = x + space * 0.2f;
+    for (const auto& p : meterPieces (t))
+    {
+        if (! p.middle.empty())
+        {
+            const auto gl = meterGlyphs (p.middle);
+            const float w = juce::GlyphArrangement::getStringWidth (font, gl) + space * 0.4f;
+            draw (gl, px + w * 0.5f, yForPos (staff, 0));
+            px += w;
+            continue;
+        }
+        const auto top = meterGlyphs (p.top), bottom = meterGlyphs (p.bottom);
+        const float w = std::max (juce::GlyphArrangement::getStringWidth (font, top), juce::GlyphArrangement::getStringWidth (font, bottom)) + space * 0.4f;
+        draw (top, px + w * 0.5f, yForPos (staff, 2));
+        draw (bottom, px + w * 0.5f, yForPos (staff, -2));
+        px += w;
+    }
 }
 
 void StaffView::drawBarline (juce::Graphics& g, int m, float x)
@@ -1014,9 +1162,9 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
         {
             g.setColour (m > 0 && isPicked (7, s, 0, m, -1) ? theme.selection() : staffInk (s));
             drawTimeSig (g, score->timeSigAt (m), s, hx);
-            if (m > 0) headerHit (7, s, staffBox (s, hx, space * 2.2f));
+            if (m > 0) headerHit (7, s, staffBox (s, hx, timeSigWidth (score->timeSigAt (m)) - space * 0.6f));
         }
-        hx += space * 2.8f;
+        hx += timeSigWidth (score->timeSigAt (m));
     }
     g.setColour (theme.ink);
     if (info.repeatStart)
@@ -2188,7 +2336,8 @@ bool StaffView::runCommand (Command cmd, int arg)
         case Command::PrevClip:
         case Command::NextClip:
         case Command::KeyMenu:
-        case Command::MoveLayers: if (onWindowCommand) onWindowCommand (cmd); return true;
+        case Command::MoveLayers:
+        case Command::MeterDialog: if (onWindowCommand) onWindowCommand (cmd); return true;
         case Command::MeasureMenu:
         {
             computeLayout();
@@ -2200,6 +2349,9 @@ bool StaffView::runCommand (Command cmd, int arg)
         default: break;
     }
     if (traitsOf (cmd).changesLayout) spacingDirty = true;
+    // Lengthen/Shorten step by the grid: free counts as a 16th, the measure grid as a whole measure
+    if (cmd == Command::DoubleDurations || cmd == Command::HalveDurations)
+        editor->setLengthStep (grid <= 0 ? PPQ / 4 : grid >= 10 ? 0 : gridTicks (0));
     const bool done = editor->perform (cmd, arg);
     // past this track's top or bottom staff: on into the next track's staff in the full score
     if (! done && (cmd == Command::StaffUp || cmd == Command::StaffDown) && onWindowCommand) onWindowCommand (cmd);
@@ -2383,6 +2535,7 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             collectLaneNotes();
             drag = Drag::VelocityShape;
             lastDraw = e.position;
+            bendingCurve = false;
             if (laneTool == LaneTool::Draw) shapeVelocities (e.position, e.position, true);
             return;
         }
@@ -2473,9 +2626,28 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
             shapeVelocities (lastDraw, e.position, true);
             lastDraw = e.position;
         }
+        else if (laneTool == LaneTool::Curve && e.mods.isAltDown())
+        {
+            // Option: both ends stay put and up/down bends the curve, from steep one way through straight
+            // to steep the other way (the same feel both ways: the bend is exponential in the mouse travel)
+            if (! bendingCurve)
+            {
+                bendingCurve = true;
+                curveEnd = lastDraw;
+                bendAnchorY = e.position.y;
+                bendLogAtAnchor = std::log (curveBend);
+            }
+            const float maxLog = std::log (kMaxCurveBend);
+            curveBend = std::exp (juce::jlimit (-maxLog, maxLog, bendLogAtAnchor + (e.position.y - bendAnchorY) / 45.0f));
+            curveBendBase = e.mods.isShiftDown() ? 1.0f / curveBend : curveBend;
+            dragNow = curveEnd;
+            shapeVelocities (dragStart, curveEnd, false);
+        }
         else
         {
-            curveBend = e.mods.isShiftDown() ? 1.0f / std::abs (curveBendBase) : std::abs (curveBendBase);
+            bendingCurve = false;
+            curveBend = e.mods.isShiftDown() ? 1.0f / curveBendBase : curveBendBase;
+            lastDraw = e.position; // where the end is: Option freezes it here
             shapeVelocities (dragStart, e.position, false);
         }
         return;
@@ -2609,9 +2781,11 @@ void StaffView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 {
     if (drag == Drag::VelocityShape && laneTool == LaneTool::Curve)
     {
-        curveBendBase = juce::jlimit (1.05f, 8.0f, curveBendBase * (w.deltaY > 0 ? 1.15f : 1.0f / 1.15f));
+        curveBendBase = juce::jlimit (1.0f / kMaxCurveBend, kMaxCurveBend, curveBendBase * (w.deltaY > 0 ? 1.15f : 1.0f / 1.15f));
         curveBend = e.mods.isShiftDown() ? 1.0f / curveBendBase : curveBendBase;
-        shapeVelocities (dragStart, e.position, false);
+        const auto end = bendingCurve ? curveEnd : e.position;
+        dragNow = end;
+        shapeVelocities (dragStart, end, false);
         return;
     }
     if (e.mods.isCommandDown())

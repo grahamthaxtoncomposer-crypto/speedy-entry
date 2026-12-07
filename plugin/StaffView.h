@@ -248,6 +248,7 @@ private:
     LaneTool laneTool = LaneTool::Select;
     std::array<IconButton, 4> laneButtons { IconButton { Icon::Arrow }, IconButton { Icon::Pencil },
                                             IconButton { Icon::LineTool }, IconButton { Icon::CurveTool } };
+    IconButton copyVelButton { Icon::Copy }, pasteVelButton { Icon::Paste }; // velocities only, note by note
     static constexpr float kLaneHeaderH = 26.0f;
     juce::Rectangle<float> laneInner() const; // where 0 ... 127 is drawn
     int velocityAt (float y) const;
@@ -259,6 +260,10 @@ private:
     juce::Slider spreadSlider;                  // the editable notes (selected ones only, when there is a selection) into velDrag
     void shapeVelocities (juce::Point<float> from, juce::Point<float> to, bool freehand);
     float curveBendBase = 2.5f, curveBend = 2.5f;
+    static constexpr float kMaxCurveBend = 16.0f;
+    bool bendingCurve = false; // Option held while drawing a curve: the ends stay, up/down bends it
+    juce::Point<float> curveEnd;
+    float bendAnchorY = 0, bendLogAtAnchor = 0;
     juce::Point<float> lastDraw; // the curve tool's shape: > 1 starts slow, < 1 starts fast (Shift flips it)
     staffpaper::Selection selBeforeDrag;
 
@@ -279,6 +284,7 @@ private:
     void drawClef (juce::Graphics&, staffpaper::Clef, int staff, float x, bool small);
     void drawKeySig (juce::Graphics&, int fifths, staffpaper::Clef, int staff, float x);
     void drawTimeSig (juce::Graphics&, const staffpaper::TimeSig&, int staff, float x);
+    float timeSigWidth (const staffpaper::TimeSig&) const;
     void drawBarline (juce::Graphics&, int m, float x);
     void drawEntry (juce::Graphics&, int staff, int m, int layer, int i);
     void drawBeams (juce::Graphics&, int staff, int m, int layer);

@@ -48,6 +48,12 @@ struct Selection
 };
 
 // Copied music: for each staff, every layer as a run of entries starting at the copy start.
+// Velocities copied on their own (Copy velocities): each note's velocity as it plays, in time order,
+struct VelocityClip
+{
+    std::vector<int> velocities;
+};
+
 struct Clipboard
 {
     Tick length = 0;
@@ -86,6 +92,7 @@ public:
 
     // Shared by every editor, so music can be copied from one clip to another.
     static Clipboard& clipboard();
+    static VelocityClip& velocityClipboard();
 
     // Play these MIDI notes once, short (on the given channel 1..16).
     std::function<void (const std::vector<int>& notes, int channel)> onAudition;
@@ -199,14 +206,24 @@ public:
     // Transpose the selection (or the note at the insertion bar): kind 1 up a step,
     // 2 down a step, 3 up a half step, 4 down a half step, 5 up an octave, 6 down an octave.
     bool transpose (int kind);
-    // Double or halve the note values of the selection; the music after it moves along.
-    bool scaleDurations (bool doubleThem);
+    // Lengthen or shorten every selected note and rest by one grid step (lengthStep,
+    // 0 = one measure); lengths that need it are written as tied values, and the
+    // music after the selection moves along or back.
+    bool scaleDurations (bool longer);
+    void setLengthStep (Tick step) { lengthStep = std::max<Tick> (0, step); }
+    Tick getLengthStep() const { return lengthStep; }
 
     // Staff settings: the measure they go on (the selection's first measure, else the insertion bar's),
     // a key from there on (fifths + its root and scale as keyCode, -1 = just the signature), a time signature.
     int targetMeasure() const;
     bool setKeyAt (int measure, int fifths, int code);
     bool setTimeSigAt (int measure, TimeSig ts);
+    // A typed time signature such as "(2+3)/8" or "2/8+3/8" from targetMeasure(); false (and why in the message) if it can't be read.
+    bool setMeterText (const std::string& typed);
+    // Velocities only (a velocity belongs to its note): copy the selection's, paste them note by note
+    // in time order; a longer target repeats the pattern. Pasted velocities count as set by hand.
+    bool copyVelocities();
+    bool pasteVelocities();
 
     // Called after every change; the plugin rebuilds playback from it.
     std::function<void()> onChange;
@@ -218,6 +235,7 @@ private:
     Tuplet tupletPending;
     int tupletRemaining = 0;
     std::string message;
+    Tick lengthStep = PPQ / 4; // one grid step for Lengthen/Shorten, 0 = a measure
     bool frame = true;
     Selection sel;
     Tick selAnchor = -1;

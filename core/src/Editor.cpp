@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "staffpaper/Layout.h"
+#include "staffpaper/Playback.h"
 
 #include <algorithm>
 #include <map>
@@ -89,6 +90,12 @@ void Editor::fillLeftMeasure()
 Clipboard& Editor::clipboard()
 {
     static Clipboard c;
+    return c;
+}
+
+VelocityClip& Editor::velocityClipboard()
+{
+    static VelocityClip c;
     return c;
 }
 
@@ -1066,7 +1073,10 @@ bool Editor::performSelecting (Command cmd, int)
             return true;
         case Command::ClearSelection: return clearSelectionMusic();
         case Command::Paste: return pasteAtCursor();
+        case Command::CopyVelocities: return copyVelocities();
+        case Command::PasteVelocities: return pasteVelocities();
         case Command::MoveLayers: return false; // the window asks which layers go where
+        case Command::MeterDialog: return false; // the window takes the typed time signature (setMeterText)
         default: return false;
     }
 }
@@ -2711,52 +2721,42 @@ bool Editor::transpose (int kind)
     return true;
 }
 
-bool Editor::scaleDurations (bool doubleThem)
+bool Editor::scaleDurations (bool longer)
 {
     if (! sel.active)
     {
         message = "Select the music first";
         return false;
     }
-    // can every selected value change?
-    bool ok = true, any = false;
-    forSelected ([&] (Entry& e, int, int, int, int) {
-        any = true;
-        ok = ok && (doubleThem ? e.value < 8 : e.value > 1);
-    });
-    if (! any || ! ok)
-    {
-        message = doubleThem ? "Can't double past a double whole note" : "Can't halve past a 64th";
-        return false;
-    }
-    checkpoint();
-    const int measuresBefore = score.numMeasures();
+    auto stepAt = [this] (int m) { return lengthStep > 0 ? lengthStep : score.measureCapacity (m); };
+    const Tick smallest = baseTicksForValue (1);
     const int m0 = score.measureAtTick (sel.start);
+    auto samePitches = [] (const Entry& a, const Entry& b) {
+        if (a.rest || b.rest || a.notes.size() != b.notes.size()) return false;
+        for (size_t k = 0; k < a.notes.size(); ++k)
+            if (! a.notes[k].tieToNext || a.notes[k].pitch.midi() != b.notes[k].pitch.midi()) return false;
+        return true;
+    };
+
+    // Work every layer out first (nothing changes if one note can't): each selected note, with the notes
+    // tied on from it, is one length; it gets one grid step longer or shorter, written as tied values.
+    struct Plan { int staff, layer; std::vector<Entry> run; };
+    std::vector<Plan> plans;
+    std::string error;
     Tick newEnd = sel.start;
-    for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size(); ++st)
-        for (int l = 0; l < kLayers; ++l)
+    bool any = false;
+    for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size() && error.empty(); ++st)
+        for (int l = 0; l < kLayers && error.empty(); ++l)
         {
             const auto pos = layerPositions (score, st, l);
+            auto entry = [&] (size_t k) -> const Entry& {
+                return score.staves[(size_t) st].measures[(size_t) pos[k].m].layers[(size_t) l][(size_t) pos[k].i];
+            };
             std::vector<Entry> run;
             bool changedHere = false;
-            Tick t = score.measureStart (m0);
-            for (int m = m0; m < score.numMeasures(); ++m)
-            {
-                Tick had = 0;
-                for (const auto& p : pos)
-                {
-                    if (p.m != m) continue;
-                    auto e = score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l][(size_t) p.i];
-                    had += e.duration();
-                    if (p.t >= sel.start && p.t < sel.end)
-                    {
-                        e.value += doubleThem ? 1 : -1;
-                        changedHere = true;
-                    }
-                    run.push_back (e);
-                    if (p.t < sel.end) newEnd = std::max (newEnd, t + e.duration());
-                    t += e.duration();
-                }
+            Tick t = score.measureStart (m0), had = 0;
+            int curM = m0;
+            auto fill = [&] (int m) { // a measure that came up short keeps its rests
                 const Tick cap = score.measureCapacity (m);
                 if (had < cap)
                     for (const auto& [value, dots] : beatValues (had, cap - had, score.timeSigAt (m)))
@@ -2768,18 +2768,141 @@ bool Editor::scaleDurations (bool doubleThem)
                         run.push_back (r);
                         t += r.duration();
                     }
+                had = 0;
+            };
+            for (size_t k = 0; k < pos.size(); ++k)
+            {
+                if (pos[k].m < m0) continue;
+                while (curM < pos[k].m) fill (curM++);
+                const Entry first = entry (k);
+                had += first.duration();
+                if (! (pos[k].t >= sel.start && pos[k].t < sel.end) || first.grace)
+                {
+                    run.push_back (first);
+                    if (pos[k].t < sel.end) newEnd = std::max (newEnd, t + first.duration());
+                    t += first.duration();
+                    continue;
+                }
+                any = true;
+                if (first.tuplet.active()) { error = "Tuplets can't be lengthened or shortened by the grid"; break; }
+                Tick len = first.duration();
+                Entry lastOf = first;
+                while (k + 1 < pos.size() && samePitches (lastOf, entry (k + 1)) && ! entry (k + 1).tuplet.active() && ! entry (k + 1).grace)
+                {
+                    ++k;
+                    while (curM < pos[k].m) fill (curM++);
+                    lastOf = entry (k);
+                    had += lastOf.duration();
+                    len += lastOf.duration();
+                }
+                const Tick step = stepAt (pos[k].m);
+                if (step % smallest != 0) { error = "Set the grid to a 64th or longer"; break; }
+                if (! longer && len <= step) { error = "A note can't be shortened by its whole length"; break; }
+                changedHere = true;
+                const auto parts = decomposeTicks (len + (longer ? step : -step));
+                for (size_t q = 0; q < parts.size(); ++q)
+                {
+                    Entry piece = first;
+                    piece.value = parts[q].first;
+                    piece.dots = parts[q].second;
+                    const bool lastPiece = q + 1 == parts.size();
+                    if (q > 0)
+                    {
+                        piece.slurStart = false;
+                        piece.staccato = piece.tenuto = piece.accent = false;
+                        piece.dynamic.reset();
+                        piece.clefBefore.reset();
+                        piece.octaveStart = 0;
+                        piece.beam = BeamMode::Auto;
+                    }
+                    piece.slurEnd = lastPiece && lastOf.slurEnd;
+                    piece.octaveEnd = lastPiece && lastOf.octaveEnd;
+                    for (size_t n = 0; n < piece.notes.size(); ++n)
+                        piece.notes[n].tieToNext = lastPiece ? lastOf.notes[n].tieToNext : true;
+                    run.push_back (piece);
+                    t += piece.duration();
+                }
+                newEnd = std::max (newEnd, t);
             }
-            if (changedHere) rebarFrom (st, l, m0, std::move (run));
+            if (! error.empty()) break;
+            while (curM < score.numMeasures()) fill (curM++);
+            if (changedHere) plans.push_back ({ st, l, std::move (run) });
         }
+    if (error.empty() && ! any) error = "Select the music first";
+    if (! error.empty())
+    {
+        message = error;
+        return false;
+    }
+    checkpoint();
+    const int measuresBefore = score.numMeasures();
+    for (auto& p : plans) rebarFrom (p.staff, p.layer, m0, std::move (p.run));
     trimMeasuresTo (measuresBefore);
     sel.end = std::max (sel.start + 1, newEnd);
-    message = doubleThem ? "Doubled the note values" : "Halved the note values";
+    message = longer ? "Lengthened by one grid step" : "Shortened by one grid step";
     last.valid = false;
     clampCursor();
     changed();
     return true;
 }
 
+
+bool Editor::copyVelocities()
+{
+    if (! sel.active) { message = "Select the notes whose velocities to copy"; return false; }
+    // the velocities as they play (dynamics, accents, lane), note by note in time order
+    const auto table = computeVelocities (score);
+    std::vector<std::pair<std::array<Tick, 3>, int>> notes;
+    forSelected ([&] (Entry& e, int st, int m, int l, int i) {
+        if (e.rest) return;
+        notes.push_back ({ { score.measureStart (m) + score.onsetOf (st, m, l, i) - sel.start, st, l },
+                           table[(size_t) st][(size_t) m][(size_t) l][(size_t) i] });
+    });
+    if (notes.empty()) { message = "Select the notes whose velocities to copy"; return false; }
+    std::stable_sort (notes.begin(), notes.end(), [] (const auto& a, const auto& b) { return a.first < b.first; });
+    VelocityClip vc;
+    for (const auto& n : notes) vc.velocities.push_back (n.second);
+    velocityClipboard() = std::move (vc);
+    message = "Copied " + std::to_string (notes.size()) + (notes.size() == 1 ? " velocity" : " velocities");
+    changed();
+    return true;
+}
+
+bool Editor::pasteVelocities()
+{
+    const auto& vel = velocityClipboard().velocities;
+    if (vel.empty()) { message = "Copy velocities first"; return false; }
+    if (! sel.active) { message = "Select the notes to take the velocities"; return false; }
+    std::vector<std::pair<std::array<Tick, 3>, std::array<int, 4>>> notes;
+    forSelected ([&] (Entry& e, int st, int m, int l, int i) {
+        if (e.rest) return;
+        notes.push_back ({ { score.measureStart (m) + score.onsetOf (st, m, l, i) - sel.start, st, l }, { st, m, l, i } });
+    });
+    if (notes.empty()) { message = "Select the notes to take the velocities"; return false; }
+    std::stable_sort (notes.begin(), notes.end(), [] (const auto& a, const auto& b) { return a.first < b.first; });
+    checkpoint();
+    for (size_t k = 0; k < notes.size(); ++k)
+    {
+        const int v = vel[k % vel.size()];
+        const auto& [st, m, l, i] = notes[k].second;
+        score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l][(size_t) i].velocity = std::clamp (v, 1, 127);
+    }
+    message = "Pasted velocities";
+    changed();
+    return true;
+}
+
+bool Editor::setMeterText (const std::string& typed)
+{
+    TimeSig ts;
+    std::string error;
+    if (! parseMeter (typed, ts, error))
+    {
+        message = error;
+        return false;
+    }
+    return setTimeSigAt (targetMeasure(), ts);
+}
 
 int Editor::targetMeasure() const
 {
@@ -2813,7 +2936,7 @@ bool Editor::setTimeSigAt (int m, TimeSig ts)
     checkpoint();
     if (m == 0) score.timeSig = ts;
     else score.measures[(size_t) m].timeSig = ts;
-    message = "Time signature " + std::to_string (ts.num) + "/" + std::to_string (ts.den) + " from measure " + std::to_string (m + 1);
+    message = "Time signature " + meterLabel (ts) + " from measure " + std::to_string (m + 1);
     changed();
     return true;
 }

@@ -76,6 +76,8 @@ namespace
         { Command::Copy, "Copy" },
         { Command::Cut, "Cut" },
         { Command::Paste, "Paste" },
+        { Command::CopyVelocities, "CopyVelocities" },
+        { Command::PasteVelocities, "PasteVelocities" },
         { Command::MoveLayers, "MoveLayers" },
         { Command::ClearSelection, "ClearSelection" },
         { Command::SetDynamic, "SetDynamic" },
@@ -98,6 +100,7 @@ namespace
         { Command::SetKey, "SetKey" },
         { Command::KeyMenu, "KeyMenu" },
         { Command::SetMeter, "SetMeter" },
+        { Command::MeterDialog, "MeterDialog" },
     };
 
     struct KeyName
@@ -359,6 +362,8 @@ ctrl+a = SelectAll
 ctrl+c = Copy
 ctrl+x = Cut
 ctrl+v = Paste
+alt+ctrl+c = CopyVelocities
+alt+ctrl+v = PasteVelocities
 
 # --- general
 ctrl+z = Undo
@@ -478,13 +483,14 @@ const CommandTraits& traitsOf (Command c)
         set ({ Command::SelectNext, Command::SelectPrev, Command::SelectMeasure }, { G::Selecting, A::Frame, keep });
         set ({ Command::SelectAll, Command::Copy, Command::Cut, Command::ClearSelection }, { G::Selecting, A::Always, keep });
         set ({ Command::Paste }, { G::Selecting, A::Always });
+        set ({ Command::CopyVelocities, Command::PasteVelocities }, { G::Selecting, A::Always, keep });
         set ({ Command::MoveLayers }, { G::Selecting, A::Always, keep, false, window });
         // staves, clefs, keys, time signatures, octave lines: from the insertion bar or the selection's first measure
         set ({ Command::GrandStaff }, { G::Staff, A::Always, false, layout });
         set ({ Command::MoveToStaffAbove, Command::MoveToStaffBelow, Command::SetClef, Command::OctaveLine, Command::SetKey,
                Command::SetMeter },
              { G::Staff, A::Always, keep, layout });
-        set ({ Command::KeyMenu }, { G::Staff, A::Always, keep, false, window });
+        set ({ Command::KeyMenu, Command::MeterDialog }, { G::Staff, A::Always, keep, false, window });
         set ({ Command::MeasureMenu }, { G::Staff, A::Frame, false, false, window });
         // history and the window's own commands
         set ({ Command::Undo, Command::Redo }, { G::History, A::Always, keep, layout });

@@ -14,6 +14,8 @@ std::vector<Tick> entryOnsets (const std::vector<Entry>& entries);
 
 // The length of one beaming group in a meter (e.g. a quarter in 4/4, a dotted quarter in 6/8).
 Tick beamGroupLength (const TimeSig& t);
+// Which beam group a note starting at `onset` (from the measure start) is in; additive meters beam by their parts.
+int beamGroupOf (const TimeSig& t, Tick onset);
 
 bool isBeamable (const Entry& e);
 

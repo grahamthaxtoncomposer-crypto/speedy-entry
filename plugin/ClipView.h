@@ -74,7 +74,7 @@ private:
 
     int hover = -1;
     int renaming = -1;
-    IconButton stopAll { Icon::Stop }, song { Icon::None, "SONG" }, quantize { Icon::None, "Q" };
+    IconButton stopAll { Icon::Stop }, song { Icon::None, "SONG" }, quantize { Icon::GridValue, "Q" };
     juce::TextEditor nameEditor;
 
     static constexpr int kSlot = 58, kGap = 4, kPad = 6;

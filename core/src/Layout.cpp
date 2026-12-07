@@ -27,6 +27,26 @@ Tick beamGroupLength (const TimeSig& t)
     return 4 * PPQ / t.den;              // simple meters: one beat
 }
 
+int beamGroupOf (const TimeSig& t, Tick onset)
+{
+    if (t.parts.empty()) return (int) (onset / beamGroupLength (t));
+    // an additive meter beams by its parts: (2+3)/8 as 2 + 3 eighths; a long part by its own beats
+    Tick start = 0;
+    int index = 0;
+    for (const auto& [n, d] : t.parts)
+    {
+        TimeSig part;
+        part.num = n;
+        part.den = d;
+        const Tick len = part.measureLength();
+        const Tick g = (d >= 8 && n <= 4) ? len : beamGroupLength (part);
+        if (onset < start + len) return index + (int) ((onset - start) / g);
+        index += (int) ((len + g - 1) / g);
+        start += len;
+    }
+    return index + (int) ((onset - start) / PPQ) + 1;
+}
+
 bool isBeamable (const Entry& e)
 {
     return ! e.rest && e.value <= 4; // eighth or shorter
@@ -36,7 +56,7 @@ std::vector<bool> beamedToPrevious (const Score& s, int staff, int measure, int 
 {
     const auto& es = s.staves[staff].measures[measure].layers[layer];
     const auto onsets = entryOnsets (es);
-    const Tick g = beamGroupLength (s.timeSigAt (measure));
+    const auto meter = s.timeSigAt (measure);
     std::vector<bool> out (es.size(), false);
     for (size_t i = 1; i < es.size(); ++i)
     {
@@ -48,7 +68,7 @@ std::vector<bool> beamedToPrevious (const Score& s, int staff, int measure, int 
         // tuplet groups beam together
         if (a.tuplet.active() && b.tuplet.active() && ! b.tupletStart) { out[i] = true; continue; }
         if (b.grace) { out[i] = true; continue; }
-        out[i] = (onsets[i - 1] / g) == (onsets[i] / g);
+        out[i] = beamGroupOf (meter, onsets[i - 1]) == beamGroupOf (meter, onsets[i]);
     }
     return out;
 }

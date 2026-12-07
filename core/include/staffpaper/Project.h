@@ -10,13 +10,14 @@
 namespace staffpaper
 {
 
+// When a launched clip starts: the same steps as the selection grid (Free = at once,
+// 128th ... double whole note, a measure), or when the playing clip reaches its end.
 enum class LaunchQuantize
 {
-    None,
-    Beat,
-    Bar,
-    TwoBars,
-    FourBars,
+    Free,
+    N128, N64, N32, N16, N8, Quarter, Half, Whole, DoubleWhole,
+    Measure,
+    Clip,
     Count
 };
 const char* launchQuantizeName (LaunchQuantize);
@@ -34,7 +35,7 @@ struct Project
     std::vector<Clip> clips;
     int selectedClip = 0;    // the clip shown in the staff view
     int songClip = 0;        // the clip that follows Bitwig's timeline when nothing is launched (-1 = none)
-    LaunchQuantize quantize = LaunchQuantize::Bar;
+    LaunchQuantize quantize = LaunchQuantize::Measure;
     bool followHostTempo = true;
     bool followHostMeter = true;
     double offsetBars = 0;   // song clip: where bar 1 of the score sits in Bitwig (in bars)

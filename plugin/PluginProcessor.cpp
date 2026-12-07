@@ -429,18 +429,28 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     if (req != -3)
     {
         double q = 0;
-        switch (project.quantize) // read-only use of a plain enum; edits are rare and benign
-        {
-            case LaunchQuantize::None: q = 0; break;
-            case LaunchQuantize::Beat: q = 1; break;
-            case LaunchQuantize::Bar: q = beatsPerBar; break;
-            case LaunchQuantize::TwoBars: q = 2 * beatsPerBar; break;
-            case LaunchQuantize::FourBars: q = 4 * beatsPerBar; break;
-            default: q = beatsPerBar; break;
-        }
+        const auto lq = project.quantize; // read-only use of a plain enum; edits are rare and benign
+        const int qi = (int) lq;
+        if (lq == LaunchQuantize::Free) q = 0;
+        else if (lq == LaunchQuantize::Measure) q = beatsPerBar;
+        else if (lq == LaunchQuantize::Clip) q = -1;
+        else if (qi >= 1 && qi <= 9) q = std::ldexp (1.0 / 32.0, qi - 1); // 128th = 1/32 of a quarter
+        else q = beatsPerBar;
         pendingClip = req;
-        pendingAt = (q <= 0 || ! playing) ? beat : std::ceil (beat / q - 1e-9) * q;
-        if (! playing && q > 0) pendingAt = std::ceil (beat / q - 1e-9) * q;
+        if (q < 0) // Clip: when the playing clip gets to its end (or its loop's end); with none playing, the next measure
+        {
+            q = beatsPerBar;
+            if (playing && activeClip >= 0 && activeClip < (int) set->lengthBeats.size() && set->lengthBeats[(size_t) activeClip] > 0)
+            {
+                const double len = set->lengthBeats[(size_t) activeClip];
+                const double played = std::max (0.0, beat - clipStartBeat);
+                q = 0;
+                pendingAt = clipStartBeat + std::max (1.0, std::ceil (played / len - 1e-9)) * len;
+            }
+        }
+        if (q > 0) pendingAt = std::ceil (beat / q - 1e-9) * q;
+        else if (q == 0 && lq != LaunchQuantize::Clip) pendingAt = beat;
+        else if (q == 0 && ! (playing && activeClip >= 0)) pendingAt = beat;
         queuedClip.store (req == -2 ? -3 : req);
     }
 

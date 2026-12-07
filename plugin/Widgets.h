@@ -12,15 +12,34 @@ enum class Icon
     // notation pictures
     Tie, SlurStart, SlurEnd, Beam, BeamBreak, BeamFlat, StemFlip, Hide, SelectBox, SelectAll, SelectMeasure,
     Metronome, GrandStaff, Frame, Clip, Transpose, Move, Tuplet, LineTool, CurveTool,
-    WholeStep, HalfStep, // a 1, and a stacked 1 over 2 as tall as that 1
+    WholeStep, HalfStep, OctaveStep, ZoomIn, ZoomOut, // a 1, and a stacked 1 over 2 as tall as that 1
     StaffMeasure, // one measure of a five-line staff
     Enharmonic, // a sharp and a flat with a two-headed arrow between them
+    GridValue,  // the grid size: a small grid and the value it snaps to (IconButton::setGrid)
+    Lengthen, Shorten, // a quarter note, a plus or minus, and a grid marked x
     // small corner badges (drawn on top of a picture)
-    ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure
+    ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure,
+    Velocity // three velocity nodes on stems, as in the lane
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).
 void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float> box, float stroke = 1.5f);
+
+// The grid size as a picture: a small grid and, beside it, what it snaps to
+// (0 = free: a freehand line, 1..9 = 128th ... double whole note, 10 = a measure).
+// grid < 0 draws the grid alone with an x in it ("one grid step").
+void drawGridPicture (juce::Graphics&, juce::Rectangle<float> box, int grid, juce::Colour ink);
+float gridPictureWidth (int grid, float height);
+
+// A pop-up menu row that is just the grid picture (11 = the clip: when the playing clip ends), with a dot when it is the current one.
+struct GridMenuItem : juce::PopupMenu::CustomComponent
+{
+    GridMenuItem (int g, bool on) : grid (g), current (on) {}
+    void getIdealSize (int& w, int& h) override { w = 64; h = 30; }
+    void paint (juce::Graphics&) override;
+    int grid;
+    bool current;
+};
 
 class IconButton : public juce::Button
 {
@@ -38,6 +57,8 @@ public:
     void setStaffLine (int line) { staffLine = line; repaint(); }
     // Draws this swatch dot on the right (used by the colour button).
     void setSwatch (juce::Colour c) { swatch = c; repaint(); }
+    // With Icon::GridValue: the grid size to show (see drawGridPicture).
+    void setGrid (int g) { gridValue = g; repaint(); }
     // Text in the glyph font only (e.g. dynamics), no icon.
     bool toggleLook = false; // muted when off, accent when on, even if it doesn't toggle itself
 
@@ -46,7 +67,7 @@ public:
 
 private:
     Icon icon, badge = Icon::None;
-    int staffLine = -1;
+    int staffLine = -1, gridValue = 0;
     juce::String glyph;
     float glyphSize = 0, glyphY = 0;
     juce::Colour swatch = juce::Colours::transparentBlack;

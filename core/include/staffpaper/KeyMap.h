@@ -76,6 +76,8 @@ enum class Command
     Copy,
     Cut,
     Paste,
+    CopyVelocities,     // keep the selected notes' velocities (as they play) for the two pastes below
+    PasteVelocities,    // copied velocities onto the selected notes note by note, in order (the pattern repeats)
     MoveLayers,         // the Move layers box (handled by the UI, which calls Editor::moveLayers)
     ClearSelection,     // delete the selected music (rests remain in layer 1)
     // dynamics
@@ -103,6 +105,7 @@ enum class Command
     SetKey,             // arg = fifths + 8 (1 = 7 flats ... 8 = C ... 15 = 7 sharps): that major key from the measure
     KeyMenu,            // handled by the UI: every root and scale
     SetMeter,           // arg = num * 100 + den: time signature from the measure
+    MeterDialog,        // the window to type a time signature in, e.g. (2+3)/8 (handled by the UI)
     Count
 };
 
