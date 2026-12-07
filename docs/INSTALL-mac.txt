@@ -15,3 +15,14 @@ Installing on your Mac
    open its window, click on the staff once, and start typing.
 
 The .app is a standalone version for trying the keys without Bitwig.
+
+Bitwig track helper (optional)
+------------------------------
+Puts each extra part of an imported MusicXML or MIDI file on a new track at the end of the track list,
+with the plug-in on it and no instrument.
+
+1. Build it: mvn -f bitwig-extension/pom.xml package (needs a JDK and Maven), or download the
+   "bitwig-extension" artifact from the GitHub Actions run.
+2. Copy FkYouPianoRoll.bwextension to ~/Documents/Bitwig Studio/Extensions/
+3. In Bitwig: Settings > Controllers > Add controller > "F--k you, Piano Roll!" > "Track helper".
+Without it, an import with several parts puts every part in clips of the importing track.
