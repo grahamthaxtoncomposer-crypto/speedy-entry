@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  The companion Bitwig extension for "F--k you, Piano Roll!".
+  The companion Bitwig extension for "F-k you, Piano Roll!" (the plug-in).
 
     mvn package    builds target/FkYouPianoRoll.bwextension
 
   Copy it to ~/Documents/Bitwig Studio/Extensions, then in Bitwig: Settings > Controllers > Add controller >
-  "F--k you, Piano Roll!" > "Track helper". Bitwig's API comes from Bitwig's Maven repository and is
+  "F-k you, Piano Roll!" (the plug-in) > "Track helper". Bitwig's API comes from Bitwig's Maven repository and is
   "provided": Bitwig has it at run time.
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
