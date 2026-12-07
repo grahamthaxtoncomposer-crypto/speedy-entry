@@ -1,0 +1,91 @@
+// The clip board: every instance of the plug-in on this computer finds the
+// others through one small block of shared memory. Each instance has a slot
+// where it posts its track name, colour, playhead and its project (compressed);
+// anyone can read the others' slots, and drop an edited clip into another
+// instance's mailbox for it to take in.
+//
+// Shared memory works when Bitwig runs every plug-in in its own process and
+// between the CLAP and VST3 builds. Only the message thread touches it, a few
+// times a second; the audio thread never does.
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class ClipBus
+{
+public:
+    ClipBus();
+    ~ClipBus();
+
+    // Who this instance is: a lasting id (kept in the plug-in's state) and its
+    // place in the score (lower = higher up; the time the instance was made).
+    void setIdentity (uint64_t uid, int64_t rank);
+    uint64_t uid() const { return myUid; }
+    bool shared() const { return isShared; } // false: only instances in this process see each other
+
+    // Another live instance already uses this id (a duplicated track): pick a new one.
+    bool uidTakenByOther (uint64_t uid) const;
+
+    struct Status
+    {
+        juce::String trackName;
+        uint32_t colour = 0;
+        int playClip = -1;     // the clip that is sounding (or -1)
+        double playTick = -1;  // performance position in it (-1 = not playing)
+        double playTickStopped = -1; // own transport, stopped: where the playhead waits (-1 = none)
+        bool synced = true;    // the tempo follows Bitwig
+        // the own transports of all unsynced instances start and stop together: the newest command wins
+        uint32_t transportGen = 0;
+        bool transportPlaying = false;
+    };
+    void publishStatus (const Status&);          // also the heartbeat; call a few times a second
+    void publishProject (const std::string& text);
+
+    struct Peer
+    {
+        uint64_t uid = 0;
+        int64_t rank = 0;
+        Status status;
+        uint32_t gen = 0; // changes whenever the project text does
+    };
+    std::vector<Peer> peers() const; // the other live instances
+    bool readProject (uint64_t uid, uint32_t& gen, std::string& text) const;
+
+    // The place in the score: anyone may move anyone.
+    void setRank (uint64_t uid, int64_t rank);
+    int64_t sharedRank() const; // this instance's rank as it is on the board now
+
+    // Move another instance's own playhead (a performance tick in the clip it is showing); anyone may.
+    void requestSeek (uint64_t toUid, double tick);
+    bool takeSeek (double& tick); // a request for this instance since the last call
+
+    // Edits for another instance's clip. False when its mailbox is still full.
+    bool sendEdit (uint64_t toUid, int clip, const std::string& scoreText);
+    // An edit someone sent us. Call finishEdit() once it is applied and published.
+    bool peekEdit (int& clip, std::string& scoreText) const;
+    void finishEdit();
+
+    static int64_t nowMs();
+
+private:
+    uint32_t lastSeekGen = 0;
+    struct Board;
+    struct Slot;
+    Board* board = nullptr;
+    bool isShared = false;
+    size_t mappedSize = 0;
+    int slotIndex = -1;
+    uint64_t myUid = 0;
+    int64_t myRank = 0;
+    uint32_t myGen = 0;
+
+    Slot* mine() const;
+    const Slot* find (uint64_t uid) const;
+    void claim();
+
+    JUCE_DECLARE_NON_COPYABLE (ClipBus)
+};
