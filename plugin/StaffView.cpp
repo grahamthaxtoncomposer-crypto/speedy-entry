@@ -774,6 +774,8 @@ void StaffView::ensureCursorVisible()
         scrollX = std::max (0.0f, mg.x - space * 4);
     else if (mg.x + mg.width - scrollX > w - space * 2)
         scrollX = std::max (0.0f, std::min (mg.x - space * 4, mg.x + mg.width - w + space * 6));
+    // never past the end of the music (a shorter clip, e.g. after a split, comes back into view)
+    scrollX = juce::jlimit (0.0f, std::max (0.0f, geo.totalWidth - w), scrollX);
     // keep the cursor staff on screen vertically
     const float visibleH = (float) getHeight() - laneHeight();
     const float y = mid (editor->cursor().staff);
@@ -2337,6 +2339,8 @@ bool StaffView::runCommand (Command cmd, int arg)
         case Command::NextClip:
         case Command::KeyMenu:
         case Command::MoveLayers:
+        case Command::SplitClip:
+        case Command::SplitClipAtMeasure:
         case Command::MeterDialog: if (onWindowCommand) onWindowCommand (cmd); return true;
         case Command::MeasureMenu:
         {

@@ -18,6 +18,7 @@ enum class Icon
     GridValue,  // the grid size: a small grid and the value it snaps to (IconButton::setGrid)
     Lengthen, Shorten, // a quarter note, a plus or minus, and a grid marked x
     MoveEarlier, MoveLater, // a quarter note, an arrow, and a grid marked x
+    SplitClip, // a clip cut in two halves
     // small corner badges (drawn on top of a picture)
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure,
     Velocity, // three velocity nodes on stems, as in the lane

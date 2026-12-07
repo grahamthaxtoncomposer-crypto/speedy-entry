@@ -1453,8 +1453,67 @@ static void testMusicXmlImport()
     CHECK (musicXmlRootFile (musicXmlContainer ("score.musicxml")) == "score.musicxml");
 }
 
+static void testSplitAndDeleteMeasures()
+{
+    // four measures of 4/4 quarters C D E F, a half note across beat 2-3 in measure 2, mf at the start
+    Score s = Score::makeEmpty (4);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 28 });
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::SetDynamic, 6);
+    for (int i = 0; i < 3; ++i) ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::EnterValue, 5);
+    ed.perform (Command::EnterValue, 6);
+    ed.perform (Command::EnterValue, 5);
+    for (int i = 0; i < 8; ++i) ed.perform (Command::EnterValue, 5);
+    s.measures[2].keyFifths = 2;
+    while (s.numMeasures() > 4) s.removeMeasure (4);
+    CHECK (s.staves[0].measures[0].layers[0][0].dynamic == Dynamic::mf);
+
+    // cut in the middle of measure 2, inside the half note (beat 2.5 is not on its start)
+    Score h, t;
+    std::string why;
+    const Tick at = s.measureStart (1) + PPQ * 2;
+    CHECK (splitScore (s, at, h, t, why));
+    CHECK (h.numMeasures() == 2 && t.numMeasures() == 3);
+    CHECK (h.timeSigAt (1).num == 2 && h.timeSigAt (1).den == 4);
+    CHECK (t.timeSig.num == 2 && t.timeSig.den == 4 && t.timeSigAt (1).num == 4);
+    CHECK (h.contentLength (0, 1) == 2 * PPQ && t.contentLength (0, 0) == 2 * PPQ);
+    const auto& hl = h.staves[0].measures[1].layers[0];
+    const auto& tl = t.staves[0].measures[0].layers[0];
+    CHECK (hl.size() == 2 && hl[1].value == 5 && ! hl[1].notes[0].tieToNext); // half note's first quarter, not tied out of the clip
+    CHECK (tl.size() == 2 && tl[0].value == 5 && tl[0].dynamic == Dynamic::mf); // its second quarter starts the tail, at mf
+    CHECK (t.keyAt (1) == 2 && t.keyAt (0) == 0);
+
+    // a cut on a barline keeps the meters
+    CHECK (splitScore (s, s.measureStart (2), h, t, why));
+    CHECK (h.numMeasures() == 2 && t.numMeasures() == 2 && t.timeSig.num == 4 && t.keyFifths == 2);
+    CHECK (! splitScore (s, 0, h, t, why));
+
+    // 6/8 cut after the first dotted quarter: 3/8 + 3/8
+    {
+        Score c = Score::makeEmpty (2);
+        c.timeSig = { 6, 8 };
+        CHECK (splitScore (c, 3 * PPQ / 2, h, t, why));
+        CHECK (h.timeSigAt (0).num == 3 && h.timeSigAt (0).den == 8 && t.timeSig.num == 3 && t.timeSig.den == 8 && t.timeSigAt (1).num == 6);
+    }
+
+    // delete measure 3 (the key change): measure 4 keeps the key; music pulls together
+    ed.setCursor ({ 0, 2, 0, 28 });
+    const auto fourth = s.staves[0].measures[3].layers[0];
+    CHECK (ed.perform (Command::DeleteMeasures));
+    CHECK (s.numMeasures() == 3 && s.keyAt (2) == 2);
+    CHECK (s.staves[0].measures[2].layers[0].size() == fourth.size());
+    ed.perform (Command::Undo);
+    CHECK (s.numMeasures() == 4);
+    // deleting every measure isn't allowed
+    ed.perform (Command::SelectAll);
+    CHECK (! ed.perform (Command::DeleteMeasures));
+}
+
 int main()
 {
+    testSplitAndDeleteMeasures();
     testMusicXmlImport();
     testFlipStemsAndMoveLayers();
     testTypedMeters();

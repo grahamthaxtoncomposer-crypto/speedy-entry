@@ -234,6 +234,11 @@ public:
     // in time order; a longer target repeats the pattern. Pasted velocities count as set by hand.
     bool copyVelocities();
     bool pasteVelocities();
+    // Delete the measures the selection covers (else the insertion bar's) across all staves; the music after
+    // them moves up. Meter, key and clef changes in force after them stay. The last measure can't go.
+    bool deleteMeasures();
+    // Where Split clip cuts: the selection's start, else the insertion bar; atMeasure = the start of that measure.
+    Tick splitPoint (bool atMeasure) const;
 
     // Called after every change; the plugin rebuilds playback from it.
     std::function<void()> onChange;
@@ -316,6 +321,12 @@ private:
     void trimMeasuresTo (int count);
     bool deleteRange (int staff, int layer, Tick from, Tick to, DeleteMode how, int onlyM = -1, int onlyI = -1);
 };
+
+// Split a score at a written tick into `head` (before) and `tail` (after). A cut inside a measure gives each
+// half a time signature that fits it (4/4 cut after beat 2: 2/4 + 2/4) and the measures after it keep theirs.
+// Notes across the cut are cut in two; the tail starts with the clefs, key and dynamic in force there.
+// False (with `why`) when the cut is at the very start or end, or inside a tuplet.
+bool splitScore (const Score& score, Tick at, Score& head, Score& tail, std::string& why);
 
 // Split a length into tie-able note values (largest first, dotted where possible).
 std::vector<std::pair<int, int>> decomposeTicks (Tick length); // {value, dots}

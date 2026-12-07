@@ -393,6 +393,15 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             p.addTriangle (P (6.5f, 5.8f), P (6.5f, 10.2f), P (10.2f, 8));
             fillIt();
             return;
+        case Icon::SplitClip:
+            rrect (1, 3.5f, 5.6f, 9, 1.5f);
+            rrect (9.4f, 3.5f, 5.6f, 9, 1.5f);
+            line (8, 1, 8, 3);
+            line (8, 5.5f, 8, 7);
+            line (8, 9, 8, 10.5f);
+            line (8, 13, 8, 15);
+            strokeIt();
+            return;
         case Icon::Transpose:
             line (5, 13.5f, 5, 2.5f);
             arrowHead (5, 2.5f, 0, -1);

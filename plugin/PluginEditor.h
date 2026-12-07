@@ -50,6 +50,7 @@ private:
         void mouseUp (const juce::MouseEvent&) override { if (onClick) onClick(); }
     } title;
     IconButton newClip { Icon::Plus }, dupClip { Icon::Duplicate }, delClip { Icon::Trash }, loopClip { Icon::Loop };
+    IconButton splitClip { Icon::SplitClip }, splitMeasureClip { Icon::SplitClip };
     IconButton undoButton { Icon::Undo }, redoButton { Icon::Redo };
     IconButton hearButton { Icon::Speaker }, hearMoveButton { Icon::Speaker };
     IconButton exportButton { Icon::Export }, dragButton { Icon::Drag };
@@ -196,6 +197,7 @@ private:
     bool exportAsMxl = false;
     void exportMidi();
     void showFileMenu();
+    void splitCurrentClip (bool atMeasure);
     void chooseImport();
     int importMusicXmlFile (const juce::File&); // clips added
     void reportImport (int added, int failed, const juce::String& extra = {});

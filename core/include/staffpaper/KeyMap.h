@@ -108,6 +108,9 @@ enum class Command
     KeyMenu,            // handled by the UI: every root and scale
     SetMeter,           // arg = num * 100 + den: time signature from the measure
     MeterDialog,        // the window to type a time signature in, e.g. (2+3)/8 (handled by the UI)
+    DeleteMeasures,     // delete the selected measures (or the insertion bar's) and pull the music after them together
+    SplitClip,          // split the clip in two at the insertion bar (or the selection's start) (handled by the UI)
+    SplitClipAtMeasure, // split the clip in two at the start of that measure (handled by the UI)
     Count
 };
 

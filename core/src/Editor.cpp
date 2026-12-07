@@ -1096,6 +1096,9 @@ bool Editor::performSelecting (Command cmd, int)
         case Command::PasteVelocities: return pasteVelocities();
         case Command::MoveLayers: return false; // the window asks which layers go where
         case Command::MeterDialog: return false; // the window takes the typed time signature (setMeterText)
+        case Command::DeleteMeasures: return deleteMeasures();
+        case Command::SplitClip:
+        case Command::SplitClipAtMeasure: return false; // the plugin makes the new clip (splitScore)
         default: return false;
     }
 }
@@ -3108,6 +3111,235 @@ bool Editor::setKeyAt (int m, int fifths, int code)
     }
     message = "Key: " + keyDisplayName (fifths, code) + " from measure " + std::to_string (m + 1);
     changed();
+    return true;
+}
+
+bool Editor::deleteMeasures()
+{
+    const int n = score.numMeasures();
+    int m0 = cur.measure, m1 = cur.measure;
+    if (sel.active)
+    {
+        m0 = score.measureAtTick (sel.start);
+        m1 = score.measureAtTick (std::max (sel.start, sel.end - 1));
+    }
+    m0 = std::clamp (m0, 0, n - 1);
+    m1 = std::clamp (m1, m0, n - 1);
+    if (m1 - m0 + 1 >= n) { message = "The clip needs at least one measure"; return false; }
+    checkpoint();
+
+    // what is in force after the deleted measures stays in force there
+    const int after = m1 + 1;
+    const bool keep = after < n;
+    TimeSig ts;
+    int key = 0, keyName = -1;
+    std::vector<Clef> clefs;
+    if (keep)
+    {
+        ts = score.timeSigAt (after);
+        key = score.keyAt (after);
+        keyName = score.keyNameAt (after);
+        for (int st = 0; st < (int) score.staves.size(); ++st) clefs.push_back (score.clefAt (st, after));
+    }
+    for (int m = m1; m >= m0; --m) score.removeMeasure (m);
+    if (keep)
+    {
+        const int a = m0;
+        auto& info = score.measures[(size_t) a];
+        if (a == 0)
+        {
+            score.timeSig = ts;
+            score.keyFifths = key;
+            score.keyName = keyName;
+            info.timeSig.reset();
+            info.keyFifths.reset();
+            info.keyName = -1;
+            for (size_t st = 0; st < score.staves.size(); ++st)
+            {
+                score.staves[st].clef = clefs[st];
+                score.staves[st].measures[0].clefChange.reset();
+            }
+        }
+        else
+        {
+            if (score.timeSigAt (a) != ts) info.timeSig = ts;
+            if (score.keyAt (a) != key || score.keyNameAt (a) != keyName) { info.keyFifths = key; info.keyName = keyName; }
+            for (size_t st = 0; st < score.staves.size(); ++st)
+                if (score.clefAt ((int) st, a) != clefs[st]) score.staves[st].measures[(size_t) a].clefChange = clefs[st];
+        }
+    }
+    const int count = m1 - m0 + 1;
+    sel.active = false;
+    cur.measure = std::clamp (m0, 0, score.numMeasures() - 1);
+    cur.entry = 0;
+    message = count == 1 ? "Deleted measure " + std::to_string (m0 + 1) : "Deleted measures " + std::to_string (m0 + 1) + "-" + std::to_string (m1 + 1);
+    changed();
+    return true;
+}
+
+Tick Editor::splitPoint (bool atMeasure) const
+{
+    Tick t = sel.active ? sel.start : score.measureStart (cur.measure) + score.onsetOf (cur.staff, cur.measure, cur.layer, cur.entry);
+    if (atMeasure) t = score.measureStart (score.measureAtTick (t));
+    return t;
+}
+
+namespace
+{
+TimeSig meterForLength (Tick len, int den)
+{
+    int d = std::max (1, den);
+    while (d < 64 && len % (4 * PPQ / d) != 0) d *= 2;
+    TimeSig t;
+    t.den = d;
+    t.num = std::max (1, (int) (len / (4 * PPQ / d)));
+    return t;
+}
+
+// One layer of a measure cut at `rel`: what comes before into `a`, what comes after into `b`.
+// A note across the cut becomes two (the head's half ends the clip, the tail's half starts the next).
+bool cutRun (const std::vector<Entry>& es, Tick rel, const TimeSig& before, const TimeSig& after,
+             std::vector<Entry>& a, std::vector<Entry>& b)
+{
+    Tick on = 0;
+    for (const auto& e : es)
+    {
+        const Tick d = e.duration();
+        if (e.grace) { (on < rel ? a : b).push_back (e); continue; }
+        if (on + d <= rel) a.push_back (e);
+        else if (on >= rel) b.push_back (e);
+        else
+        {
+            if (e.tuplet.active()) return false;
+            auto pieces = [&] (Tick from, Tick len, const TimeSig& ts, std::vector<Entry>& out, bool headSide) {
+                const auto vs = beatValues (from, len, ts);
+                for (size_t k = 0; k < vs.size(); ++k)
+                {
+                    Entry p = e;
+                    p.value = vs[k].first;
+                    p.dots = vs[k].second;
+                    p.tuplet = {};
+                    p.tupletStart = false;
+                    const bool firstPiece = headSide && k == 0;
+                    const bool lastPiece = ! headSide && k + 1 == vs.size();
+                    if (! firstPiece)
+                    {
+                        p.slurStart = false;
+                        p.dynamic.reset();
+                        p.clefBefore.reset();
+                        p.octaveStart = 0;
+                        p.accent = false;
+                    }
+                    if (! lastPiece)
+                    {
+                        p.slurEnd = false;
+                        p.octaveEnd = false;
+                    }
+                    for (auto& n : p.notes) n.tieToNext = lastPiece ? n.tieToNext : (! p.rest && k + 1 < vs.size());
+                    out.push_back (p);
+                }
+            };
+            pieces (on, rel - on, before, a, true);
+            pieces (0, on + d - rel, after, b, false);
+        }
+        on += d;
+    }
+    return true;
+}
+} // namespace
+
+bool splitScore (const Score& s, Tick at, Score& head, Score& tail, std::string& why)
+{
+    const int n = s.numMeasures();
+    const Tick total = s.measureStart (n - 1) + s.measureCapacity (n - 1);
+    if (at <= 0 || at >= total) { why = "Move the insertion bar inside the clip to split it"; return false; }
+    int m = s.measureAtTick (at);
+    Tick rel = at - s.measureStart (m);
+    if (rel >= s.measureCapacity (m)) { ++m; rel = 0; }
+    if (m >= n) { why = "Move the insertion bar inside the clip to split it"; return false; }
+
+    head = s;
+    tail = s;
+    const int nStaves = (int) s.staves.size();
+    const TimeSig meter = s.timeSigAt (m);
+
+    // the tail's opening: meter, key, clefs and dynamics in force at the cut
+    TimeSig tailMeter = rel > 0 ? meterForLength (s.measureCapacity (m) - rel, meter.den) : meter;
+    tail.timeSig = tailMeter;
+    tail.keyFifths = s.keyAt (m);
+    tail.keyName = s.keyNameAt (m);
+    std::vector<std::optional<Dynamic>> dyn ((size_t) nStaves);
+    for (int st = 0; st < nStaves; ++st)
+    {
+        tail.staves[(size_t) st].clef = rel > 0 ? s.clefAtTick (st, m, rel) : s.clefAt (st, m);
+        for (int mm = 0; mm <= m && mm < n; ++mm)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                Tick on = s.measureStart (mm);
+                for (const auto& e : s.staves[(size_t) st].measures[(size_t) mm].layers[(size_t) l])
+                {
+                    if (on >= at) break;
+                    if (e.dynamic) dyn[(size_t) st] = e.dynamic;
+                    on += e.duration();
+                }
+            }
+    }
+
+    if (rel > 0)
+    {
+        const TimeSig headMeter = meterForLength (rel, meter.den);
+        for (int st = 0; st < nStaves; ++st)
+            for (int l = 0; l < kLayers; ++l)
+            {
+                const auto& es = s.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l];
+                std::vector<Entry> a, b;
+                if (! cutRun (es, rel, meter, tailMeter, a, b)) { why = "Can't split inside a tuplet"; return false; }
+                // an empty layer was a whole-measure rest: both halves stay empty
+                head.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l] = es.empty() ? std::vector<Entry> {} : a;
+                tail.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l] = es.empty() ? std::vector<Entry> {} : b;
+            }
+        if (m == 0) head.timeSig = headMeter;
+        else head.measures[(size_t) m].timeSig = headMeter;
+        head.measures[(size_t) m].pickupLength = 0;
+        head.measures[(size_t) m].repeatEnd = false;
+        head.measures[(size_t) m].barline = Barline::Single;
+        // the measure after the cut goes back to the meter it had
+        if (m + 1 < n && ! tail.measures[(size_t) m + 1].timeSig) tail.measures[(size_t) m + 1].timeSig = s.timeSigAt (m + 1);
+        tail.measures[(size_t) m].repeatStart = false;
+        tail.measures[(size_t) m].pickupLength = 0;
+    }
+
+    // head: up to the cut
+    while (head.numMeasures() > m + (rel > 0 ? 1 : 0)) { head.measures.pop_back(); for (auto& st : head.staves) st.measures.pop_back(); }
+    // nothing ties past the end of the head
+    for (auto& st : head.staves)
+        for (auto& es : st.measures.back().layers)
+            for (auto it = es.rbegin(); it != es.rend(); ++it)
+                if (! it->grace) { for (auto& nn : it->notes) nn.tieToNext = false; break; }
+
+    // tail: from the cut
+    tail.measures.erase (tail.measures.begin(), tail.measures.begin() + m);
+    for (auto& st : tail.staves) st.measures.erase (st.measures.begin(), st.measures.begin() + m);
+    tail.measures[0].timeSig.reset();
+    tail.measures[0].keyFifths.reset();
+    tail.measures[0].keyName = -1;
+    for (auto& st : tail.staves)
+    {
+        st.measures[0].clefChange.reset();
+        for (auto& es : st.measures[0].layers) // a clef change right at the cut is now the opening clef
+            if (! es.empty() && es.front().clefBefore == st.clef) es.front().clefBefore.reset();
+    }
+    for (int st = 0; st < nStaves; ++st)
+    {
+        if (! dyn[(size_t) st]) continue;
+        bool done = false;
+        for (auto& sm : tail.staves[(size_t) st].measures)
+        {
+            for (auto& e : sm.layers[0])
+                if (! e.grace) { if (! e.dynamic) e.dynamic = dyn[(size_t) st]; done = true; break; }
+            if (done) break;
+        }
+    }
     return true;
 }
 

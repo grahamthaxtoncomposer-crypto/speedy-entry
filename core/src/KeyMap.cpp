@@ -103,6 +103,9 @@ namespace
         { Command::KeyMenu, "KeyMenu" },
         { Command::SetMeter, "SetMeter" },
         { Command::MeterDialog, "MeterDialog" },
+        { Command::DeleteMeasures, "DeleteMeasures" },
+        { Command::SplitClip, "SplitClip" },
+        { Command::SplitClipAtMeasure, "SplitClipAtMeasure" },
     };
 
     struct KeyName
@@ -366,6 +369,9 @@ ctrl+x = Cut
 ctrl+v = Paste
 alt+ctrl+c = CopyVelocities
 alt+right = MoveNoteLater
+ctrl+shift+backspace = DeleteMeasures
+ctrl+e = SplitClip
+ctrl+shift+e = SplitClipAtMeasure
 alt+left = MoveNoteEarlier
 alt+shift+right = DoubleDurations
 alt+shift+left = HalveDurations
@@ -507,6 +513,8 @@ const CommandTraits& traitsOf (Command c)
                Command::SetMeter },
              { G::Staff, A::Always, keep, layout });
         set ({ Command::KeyMenu, Command::MeterDialog }, { G::Staff, A::Always, keep, false, window });
+        set ({ Command::DeleteMeasures }, { G::Selecting, A::Always, keep, layout });
+        set ({ Command::SplitClip, Command::SplitClipAtMeasure }, { G::Window, A::Always, false, false, window });
         set ({ Command::MeasureMenu }, { G::Staff, A::Frame, false, false, window });
         // history and the window's own commands
         set ({ Command::Undo, Command::Redo }, { G::History, A::Always, keep, layout });

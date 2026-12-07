@@ -22,7 +22,7 @@ const char* kGroups[][2] = {
     { "Articulations, slurs, dynamics (these change playback)", "Staccato Tenuto Accent SlurStart SlurEnd DynamicsMenu SetDynamic" },
     { "Staves, clefs, keys, time signatures", "GrandStaff SetClef KeyMenu SetKey SetMeter MeterDialog MoveToStaffAbove MoveToStaffBelow" },
     { "Moving around", "CursorUp CursorDown OctaveUp OctaveDown PrevEntry NextEntry PrevMeasure NextMeasure StaffUp StaffDown ToggleFrame PrevClip NextClip" },
-    { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste CopyVelocities PasteVelocities ClearSelection DeleteMusic Transpose DoubleDurations HalveDurations MoveNoteEarlier MoveNoteLater" },
+    { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste CopyVelocities PasteVelocities ClearSelection DeleteMusic DeleteMeasures Transpose DoubleDurations HalveDurations MoveNoteEarlier MoveNoteLater" },
     { "General", "Undo Redo MeasureMenu ShowCommands" },
 };
 
@@ -65,6 +65,9 @@ juce::String describeCommand (Command c, int arg)
         case Command::MoveNoteEarlier: return "Move earlier by one grid step";
         case Command::CopyVelocities: return "Copy velocities (of the selected notes)";
         case Command::PasteVelocities: return "Paste velocities (onto the selected notes, note by note)";
+        case Command::DeleteMeasures: return "Delete measure (the selected measures, or this one; the music after it moves up)";
+        case Command::SplitClip: return "Split clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)";
+        case Command::SplitClipAtMeasure: return "Split clip at the start of this measure";
         case Command::MeterDialog: return "Time signature... (type any meter: 7/8, (2+3)/8, 2/8+3/8)";
         case Command::SetKey:
         {
@@ -1158,7 +1161,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     setLookAndFeel (&look);
     setWantsKeyboardFocus (false);
 
-    std::vector<juce::Button*> all { &newClip, &dupClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &exportButton,
+    std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
                                      &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
                                      &insertButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
@@ -1197,6 +1200,11 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     loopClip.toggleLook = true;
     newClip.onClick = [this] { clips.addClip(); staff.grabKeyboardFocus(); };
     dupClip.onClick = [this] { clips.duplicateClip (proc.project.selectedClip); staff.grabKeyboardFocus(); };
+    splitClip.setTooltip (tipFor ("Split the clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)", Command::SplitClip));
+    splitMeasureClip.setTooltip (tipFor ("Split the clip at the start of this measure", Command::SplitClipAtMeasure));
+    splitMeasureClip.setBadge (Icon::Measure);
+    splitClip.onClick = [this] { splitCurrentClip (false); staff.grabKeyboardFocus(); };
+    splitMeasureClip.onClick = [this] { splitCurrentClip (true); staff.grabKeyboardFocus(); };
     delClip.onClick = [this] {
         const int i = proc.project.selectedClip;
         if (proc.project.clips.size() <= 1) return;
@@ -1377,6 +1385,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::KeyMenu) showKeyMenu();
         if (c == Command::MoveLayers) showMoveLayersWindow();
         if (c == Command::MeterDialog) showMeterWindow();
+        if (c == Command::SplitClip || c == Command::SplitClipAtMeasure) splitCurrentClip (c == Command::SplitClipAtMeasure);
         if (c == Command::StaffUp || c == Command::StaffDown) moveToNextTrack (c == Command::StaffUp);
         if (c == Command::MoveToStaffAbove || c == Command::MoveToStaffBelow) moveNotesToNextTrack (c == Command::MoveToStaffAbove);
     };
@@ -1621,6 +1630,8 @@ void StaffPaperEditor::refreshToolbar()
     delClip.setEnabled (! remote.active && prj.clips.size() > 1);
     newClip.setEnabled (! remote.active);
     dupClip.setEnabled (! remote.active);
+    splitClip.setEnabled (! remote.active);
+    splitMeasureClip.setEnabled (! remote.active);
 
     if (editor)
     {
@@ -2010,7 +2021,8 @@ void StaffPaperEditor::buildPalettes()
               pic (C::Cut, 0, I::Cut, "Cut (rests take its place)"),
               pic (C::Paste, 0, I::Paste, "Paste at the insertion bar"),
               [&] { auto it = pic (C::MoveLayers, 0, I::Swap, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)")); it.text = u ("1\xe2\x86\x92" "2"); return it; }(),
-              pic (C::DeleteMusic, 0, I::Cross, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")) },
+              pic (C::DeleteMusic, 0, I::Cross, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")),
+              pic (C::DeleteMeasures, 0, I::StaffMeasure, "Delete the measure (the music after it moves up)", I::Minus) },
           selectT },
         { "Transpose", word ("transpose"), {
               pic (C::Transpose, 1, I::WholeStep, "Up a step (in the key)", I::ArrowUp),
@@ -2385,6 +2397,8 @@ void StaffPaperEditor::resized()
         left.removeFromLeft (8);
         placeL (left, newClip, fit (newClip), 4);
         placeL (left, dupClip, 32, 4);
+        placeL (left, splitClip, 32, 4);
+        placeL (left, splitMeasureClip, 32, 4);
         placeL (left, loopClip, 32, 4);
         placeL (left, delClip, 32, 4);
         left = left.withLeft (delClip.getRight());
@@ -2399,7 +2413,7 @@ void StaffPaperEditor::resized()
             tw += transport[i].second + ((i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
         auto room = left.withTrimmedLeft (12).withRight (undoButton.getX() - 16);
         // short of room: the clip buttons give way first
-        for (auto* c : std::initializer_list<juce::Component*> { &delClip, &loopClip, &dupClip, &newClip })
+        for (auto* c : std::initializer_list<juce::Component*> { &delClip, &loopClip, &splitMeasureClip, &splitClip, &dupClip, &newClip })
             if (room.getWidth() < tw && c->getWidth() > 0)
             {
                 room.setLeft (c->getX());
@@ -3434,6 +3448,50 @@ void StaffPaperEditor::reportImport (int added, int failed, const juce::String& 
     if (added > 0) notice << "Added " << added << (added == 1 ? " clip" : " clips");
     if (failed > 0) notice << (notice.isEmpty() ? "" : "    ") << "Couldn't read " << failed << (failed == 1 ? " file" : " files");
     if (extra.isNotEmpty()) notice << (notice.isEmpty() ? "" : "    ") << extra;
+    edited();
+    repaint();
+}
+
+// ---------------------------------------------------------------- split clip
+
+void StaffPaperEditor::splitCurrentClip (bool atMeasure)
+{
+    if (remote.active || ! editor) return; // another track's clips change in its own window
+    auto& prj = proc.project;
+    const int i = prj.selectedClip;
+    Score head, tail;
+    std::string why;
+    const Tick at = editor->splitPoint (atMeasure);
+    lastKey.clear();
+    lastCommand.clear();
+    notice.clear();
+    if (! splitScore (prj.clips[(size_t) i].score, at, head, tail, why))
+    {
+        notice = juce::String (why);
+        repaint();
+        return;
+    }
+    Clip c = prj.clips[(size_t) i];
+    c.score = std::move (tail);
+    c.name = clips.hasOwnName (i) ? c.name + " 2" : "Clip " + std::to_string (i + 2);
+    prj.clips.insert (prj.clips.begin() + i + 1, std::move (c));
+    if (prj.songClip > i) prj.songClip++;
+    bindEditor(); // the clip list moved: the editor follows this clip again
+    editor->checkpoint(); // Undo brings the first half's music back (the new clip stays; delete it if you like)
+    prj.clips[(size_t) i].score = std::move (head);
+    {
+        // the insertion bar goes to the end of the first half
+        auto& hs = prj.clips[(size_t) i].score;
+        Cursor cc = editor->cursor();
+        cc.staff = juce::jlimit (0, (int) hs.staves.size() - 1, cc.staff);
+        cc.measure = hs.numMeasures() - 1;
+        cc.entry = (int) hs.staves[(size_t) cc.staff].measures[(size_t) cc.measure].layers[(size_t) cc.layer].size();
+        editor->setCursor (cc);
+        if (proc.tool == 1) editor->setFrameActive (false);
+    }
+    notice = "Split into two clips";
+    proc.projectChanged();
+    clips.repaint();
     edited();
     repaint();
 }
