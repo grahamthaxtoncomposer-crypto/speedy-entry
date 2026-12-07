@@ -622,6 +622,10 @@ bool Editor::performInner (Command cmd, int arg)
         pendingOverflow.valid = false;
     }
 
+    // In a selection (frame closed) the arrows step from note to note, as in other notation programs
+    if (! frame && sel.active && (cmd == Command::PrevEntry || cmd == Command::NextEntry))
+        return stepSelection (cmd == Command::NextEntry ? 1 : -1);
+
     // With the entry frame closed only some commands work; the rest wait for Esc or a click.
     const auto& tr = traitsOf (cmd);
     if (! frame && (tr.when == Availability::Frame || (tr.when == Availability::FrameOrSelection && ! sel.active))) return false;
@@ -659,6 +663,8 @@ bool Editor::performEntering (Command cmd, int arg)
             if (! hasMusicToDelete()) return false;
             if (deletePolicy == DeleteMode::Ask && onDeleteAsk) { onDeleteAsk(); return true; }
             return deleteMusic (deletePolicy == DeleteMode::Ask ? DeleteMode::Rests : deletePolicy);
+        case Command::MoveNoteLater: return reshapeSelection (true, 1);
+        case Command::MoveNoteEarlier: return reshapeSelection (true, -1);
         case Command::DoubleDurations: return scaleDurations (true);
         case Command::HalveDurations: return scaleDurations (false);
         case Command::EnterValue: return enterValue (std::clamp (arg, 1, 8), false, false);
@@ -2734,7 +2740,108 @@ bool Editor::transpose (int kind)
     return true;
 }
 
-bool Editor::scaleDurations (bool longer)
+bool Editor::scaleDurations (bool longer) { return reshapeSelection (false, longer ? 1 : -1); }
+
+namespace
+{
+// rests that fill `len`, largest first
+std::vector<Entry> restsFor (Tick len)
+{
+    std::vector<Entry> out;
+    for (const auto& [v, d] : decomposeTicks (len))
+    {
+        Entry r;
+        r.rest = true;
+        r.value = v;
+        r.dots = d;
+        out.push_back (r);
+    }
+    return out;
+}
+
+// `e` as tied values that make up `len` (attack marks on the first piece, the end's on the last)
+std::vector<Entry> piecesOf (const Entry& first, const Entry& lastOf, Tick len)
+{
+    std::vector<Entry> out;
+    const auto parts = decomposeTicks (len);
+    for (size_t q = 0; q < parts.size(); ++q)
+    {
+        Entry piece = first;
+        piece.value = parts[q].first;
+        piece.dots = parts[q].second;
+        const bool lastPiece = q + 1 == parts.size();
+        if (q > 0)
+        {
+            piece.slurStart = false;
+            piece.staccato = piece.tenuto = piece.accent = false;
+            piece.dynamic.reset();
+            piece.clefBefore.reset();
+            piece.octaveStart = 0;
+            piece.beam = BeamMode::Auto;
+        }
+        piece.slurEnd = lastPiece && lastOf.slurEnd;
+        piece.octaveEnd = lastPiece && lastOf.octaveEnd;
+        for (size_t n = 0; n < piece.notes.size(); ++n)
+            piece.notes[n].tieToNext = lastPiece ? (n < lastOf.notes.size() && lastOf.notes[n].tieToNext) : ! piece.rest;
+        out.push_back (piece);
+    }
+    return out;
+}
+
+// Take `len` off the front of `es` (what is written over): whole entries go, a partly covered one leaves a rest.
+bool eatFront (std::vector<Entry>& es, Tick len)
+{
+    while (len > 0 && ! es.empty())
+    {
+        const Tick d = es.front().duration();
+        if (es.front().tuplet.active() && d > len) return false;
+        es.erase (es.begin());
+        if (d <= len) { len -= d; continue; }
+        const auto tail = restsFor (d - len);
+        es.insert (es.begin(), tail.begin(), tail.end());
+        len = 0;
+    }
+    return true; // past the end there is nothing to write over
+}
+
+// Take `len` off the back of `es`: whole entries go, a partly covered note keeps its start, shortened.
+bool eatBack (std::vector<Entry>& es, Tick len)
+{
+    while (len > 0)
+    {
+        if (es.empty()) return false;
+        const Entry e = es.back();
+        const Tick d = e.duration();
+        if (e.tuplet.active() && d > len) return false;
+        es.pop_back();
+        if (d <= len) { len -= d; continue; }
+        auto keep = piecesOf (e, e, d - len);
+        for (auto& n : keep.back().notes) n.tieToNext = false;
+        es.insert (es.end(), keep.begin(), keep.end());
+        len = 0;
+    }
+    if (! es.empty())
+        for (auto& n : es.back().notes) n.tieToNext = false;
+    return true;
+}
+} // namespace
+
+void Editor::placeRun (int st, int l, int mFrom, int mTo, std::vector<Entry> run)
+{
+    // the run goes back into measures mFrom..mTo only; what doesn't fit is left in mTo, which then asks
+    auto& staff = score.staves[(size_t) st];
+    for (int m = mFrom; m <= mTo; ++m) staff.measures[(size_t) m].layers[(size_t) l].clear();
+    staff.measures[(size_t) mFrom].layers[(size_t) l] = std::move (run);
+    for (int m = mFrom; m < mTo; ++m)
+    {
+        if (score.contentLength (st, m, l) > score.measureCapacity (m)) fitMeasure (st, m, l, false);
+        padMeasure (st, m, l);
+    }
+    if (score.contentLength (st, mTo, l) > score.measureCapacity (mTo)) afterEdit (st, mTo, l); // the too-full box
+    else padMeasure (st, mTo, l);
+}
+
+bool Editor::reshapeSelection (bool move, int dir)
 {
     if (! sel.active)
     {
@@ -2743,7 +2850,11 @@ bool Editor::scaleDurations (bool longer)
     }
     auto stepAt = [this] (int m) { return lengthStep > 0 ? lengthStep : score.measureCapacity (m); };
     const Tick smallest = baseTicksForValue (1);
-    const int m0 = score.measureAtTick (sel.start);
+    const int mSel0 = score.measureAtTick (sel.start);
+    const int mSel1 = std::max (mSel0, score.measureAtTick (std::max (sel.start, sel.end - 1)));
+    const Tick step = stepAt (mSel0);
+    if (step % smallest != 0) { message = "Set the grid to a 64th or longer"; return false; }
+    const bool push = lengthMode == LengthMode::Push;
     auto samePitches = [] (const Entry& a, const Entry& b) {
         if (a.rest || b.rest || a.notes.size() != b.notes.size()) return false;
         for (size_t k = 0; k < a.notes.size(); ++k)
@@ -2751,12 +2862,10 @@ bool Editor::scaleDurations (bool longer)
         return true;
     };
 
-    // Work every layer out first (nothing changes if one note can't): each selected note, with the notes
-    // tied on from it, is one length; it gets one grid step longer or shorter, written as tied values.
-    struct Plan { int staff, layer; std::vector<Entry> run; };
+    struct Plan { int staff, layer, mFrom, mTo; std::vector<Entry> run; bool local; };
     std::vector<Plan> plans;
     std::string error;
-    Tick newEnd = sel.start;
+    Tick newStart = sel.start, newEnd = sel.start;
     bool any = false;
     for (int st = sel.staffFrom; st <= sel.staffTo && st < (int) score.staves.size() && error.empty(); ++st)
         for (int l = 0; l < kLayers && error.empty(); ++l)
@@ -2765,81 +2874,107 @@ bool Editor::scaleDurations (bool longer)
             auto entry = [&] (size_t k) -> const Entry& {
                 return score.staves[(size_t) st].measures[(size_t) pos[k].m].layers[(size_t) l][(size_t) pos[k].i];
             };
-            std::vector<Entry> run;
-            bool changedHere = false;
-            Tick t = score.measureStart (m0), had = 0;
-            int curM = m0;
-            auto fill = [&] (int m) { // a measure that came up short keeps its rests
+            auto selected = [&] (size_t k) { return pos[k].t >= sel.start && pos[k].t < sel.end && ! entry (k).grace; };
+            bool has = false;
+            int mLast = mSel1; // a tied note may run on past the selection
+            for (size_t k = 0; k < pos.size(); ++k)
+                if (selected (k))
+                {
+                    has = true;
+                    size_t j = k;
+                    while (j + 1 < pos.size() && samePitches (entry (j), entry (j + 1))) ++j;
+                    mLast = std::max (mLast, pos[j].m);
+                }
+            if (! has) continue;
+            any = true;
+            // the measures it works in: Overwrite and moving earlier reach into the measure before;
+            // Overwrite runs to the end of the clip (the total length stays the same), Push stops at the selection's end
+            // (with Push, a shorter or earlier note pulls everything after it back, to the end of the clip)
+            const bool local = push && dir > 0;
+            const int mFrom = (! push || (move && dir < 0)) ? std::max (0, mSel0 - 1) : mSel0;
+            const int mTo = local ? mLast : score.numMeasures() - 1;
+            // the layer from mFrom to mTo as one run (short measures filled with rests), split at the selection
+            std::vector<Entry> before, block, after;
+            Tick t = score.measureStart (mFrom);
+            for (int m = mFrom; m <= mTo; ++m)
+            {
+                Tick had = 0;
+                for (size_t k = 0; k < pos.size(); ++k)
+                {
+                    if (pos[k].m != m) continue;
+                    const auto& e = entry (k);
+                    had += e.duration();
+                    (pos[k].t < sel.start ? before : selected (k) || (! block.empty() && after.empty() && pos[k].t < sel.end) ? block : after).push_back (e);
+                }
                 const Tick cap = score.measureCapacity (m);
                 if (had < cap)
-                    for (const auto& [value, dots] : beatValues (had, cap - had, score.timeSigAt (m)))
-                    {
-                        Entry r;
-                        r.rest = true;
-                        r.value = value;
-                        r.dots = dots;
-                        run.push_back (r);
-                        t += r.duration();
-                    }
-                had = 0;
-            };
-            for (size_t k = 0; k < pos.size(); ++k)
-            {
-                if (pos[k].m < m0) continue;
-                while (curM < pos[k].m) fill (curM++);
-                const Entry first = entry (k);
-                had += first.duration();
-                if (! (pos[k].t >= sel.start && pos[k].t < sel.end) || first.grace)
                 {
-                    run.push_back (first);
-                    if (pos[k].t < sel.end) newEnd = std::max (newEnd, t + first.duration());
-                    t += first.duration();
-                    continue;
+                    auto r = restsFor (cap - had);
+                    auto& into = score.measureStart (m) + had < sel.start ? before : after;
+                    into.insert (into.end(), r.begin(), r.end());
                 }
-                any = true;
-                if (first.tuplet.active()) { error = "Tuplets can't be lengthened or shortened by the grid"; break; }
-                Tick len = first.duration();
-                Entry lastOf = first;
-                while (k + 1 < pos.size() && samePitches (lastOf, entry (k + 1)) && ! entry (k + 1).tuplet.active() && ! entry (k + 1).grace)
-                {
-                    ++k;
-                    while (curM < pos[k].m) fill (curM++);
-                    lastOf = entry (k);
-                    had += lastOf.duration();
-                    len += lastOf.duration();
-                }
-                const Tick step = stepAt (pos[k].m);
-                if (step % smallest != 0) { error = "Set the grid to a 64th or longer"; break; }
-                if (! longer && len <= step) { error = "A note can't be shortened by its whole length"; break; }
-                changedHere = true;
-                const auto parts = decomposeTicks (len + (longer ? step : -step));
-                for (size_t q = 0; q < parts.size(); ++q)
-                {
-                    Entry piece = first;
-                    piece.value = parts[q].first;
-                    piece.dots = parts[q].second;
-                    const bool lastPiece = q + 1 == parts.size();
-                    if (q > 0)
-                    {
-                        piece.slurStart = false;
-                        piece.staccato = piece.tenuto = piece.accent = false;
-                        piece.dynamic.reset();
-                        piece.clefBefore.reset();
-                        piece.octaveStart = 0;
-                        piece.beam = BeamMode::Auto;
-                    }
-                    piece.slurEnd = lastPiece && lastOf.slurEnd;
-                    piece.octaveEnd = lastPiece && lastOf.octaveEnd;
-                    for (size_t n = 0; n < piece.notes.size(); ++n)
-                        piece.notes[n].tieToNext = lastPiece ? lastOf.notes[n].tieToNext : true;
-                    run.push_back (piece);
-                    t += piece.duration();
-                }
-                newEnd = std::max (newEnd, t);
             }
+            for (const auto& e : block)
+                if (e.tuplet.active()) { error = move ? "Tuplets can't be moved by the grid" : "Tuplets can't be lengthened or shortened by the grid"; break; }
             if (! error.empty()) break;
-            while (curM < score.numMeasures()) fill (curM++);
-            if (changedHere) plans.push_back ({ st, l, std::move (run) });
+            Tick blockLen = 0;
+            for (const auto& e : block) blockLen += e.duration();
+            const Tick blockStart = score.measureStart (mFrom) + [&] { Tick x = 0; for (const auto& e : before) x += e.duration(); return x; }();
+
+            std::vector<Entry> mid;
+            if (move)
+            {
+                mid = block;
+                if (dir > 0)
+                {
+                    auto r = restsFor (step);
+                    mid.insert (mid.begin(), r.begin(), r.end());
+                    if (! push && ! eatFront (after, step)) { error = "Part of a tuplet would be written over"; break; }
+                }
+                else
+                {
+                    if (! eatBack (before, step)) { error = "There's no room to move it earlier"; break; }
+                    if (! push) { auto r = restsFor (step); mid.insert (mid.end(), r.begin(), r.end()); }
+                }
+                newStart = std::max<Tick> (0, sel.start + (dir > 0 ? step : -step));
+                newEnd = std::max (newEnd, blockStart + (dir > 0 ? step : -step) + blockLen);
+            }
+            else
+            {
+                // each selected note, with the notes tied on from it, is one length, one grid step longer or shorter
+                Tick growth = 0;
+                for (size_t k = 0; k < block.size();)
+                {
+                    const Entry first = block[k];
+                    if (first.grace) { mid.push_back (first); ++k; continue; }
+                    Tick len = first.duration();
+                    Entry lastOf = first;
+                    size_t j = k;
+                    while (j + 1 < block.size() && samePitches (lastOf, block[j + 1])) { lastOf = block[++j]; len += lastOf.duration(); }
+                    // a tie running on past the selection belongs to the note too
+                    while (j + 1 >= block.size() && ! after.empty() && samePitches (lastOf, after.front()))
+                    {
+                        lastOf = after.front();
+                        len += lastOf.duration();
+                        after.erase (after.begin());
+                    }
+                    if (dir < 0 && len <= step) { error = "A note can't be shortened by its whole length"; break; }
+                    auto pieces = piecesOf (first, lastOf, len + (dir > 0 ? step : -step));
+                    mid.insert (mid.end(), pieces.begin(), pieces.end());
+                    if (dir < 0 && ! push) { auto r = restsFor (step); mid.insert (mid.end(), r.begin(), r.end()); }
+                    growth += dir > 0 ? step : 0;
+                    k = j + 1;
+                }
+                if (! error.empty()) break;
+                if (! push && growth > 0 && ! eatFront (after, growth)) { error = "Part of a tuplet would be written over"; break; }
+                Tick midLen = 0;
+                for (const auto& e : mid) midLen += e.duration();
+                newEnd = std::max (newEnd, blockStart + midLen - ((dir < 0 && ! push) ? 0 : 0));
+            }
+            std::vector<Entry> run = before;
+            run.insert (run.end(), mid.begin(), mid.end());
+            run.insert (run.end(), after.begin(), after.end());
+            plans.push_back ({ st, l, mFrom, mTo, std::move (run), local });
         }
     if (error.empty() && ! any) error = "Select the music first";
     if (! error.empty())
@@ -2849,16 +2984,49 @@ bool Editor::scaleDurations (bool longer)
     }
     checkpoint();
     const int measuresBefore = score.numMeasures();
-    for (auto& p : plans) rebarFrom (p.staff, p.layer, m0, std::move (p.run));
-    trimMeasuresTo (measuresBefore);
-    sel.end = std::max (sel.start + 1, newEnd);
-    message = longer ? "Lengthened by one grid step" : "Shortened by one grid step";
+    for (auto& p : plans)
+    {
+        if (p.local) placeRun (p.staff, p.layer, p.mFrom, p.mTo, std::move (p.run));
+        else rebarFrom (p.staff, p.layer, p.mFrom, std::move (p.run));
+        if (pendingOverflow.valid) break; // the too-full box is up; the rest waits for nothing
+    }
+    if (! push || dir < 0) trimMeasuresTo (measuresBefore);
+    if (move) { sel.end = newEnd; sel.start = newStart; }
+    else sel.end = std::max (sel.start + 1, newEnd);
+    message = move ? (dir > 0 ? "Moved later by one grid step" : "Moved earlier by one grid step")
+                   : (dir > 0 ? "Lengthened by one grid step" : "Shortened by one grid step");
     last.valid = false;
     clampCursor();
     changed();
     return true;
 }
 
+bool Editor::stepSelection (int dir)
+{
+    // the next (or previous) note or rest after the selection, in the selection's top staff, cursor layer first
+    const int st = sel.staffFrom;
+    const auto pos = layerPositions (score, st, cur.layer);
+    const auto& stf = score.staves[(size_t) st];
+    long best = -1;
+    for (size_t k = 0; k < pos.size(); ++k)
+    {
+        const auto& e = stf.measures[(size_t) pos[k].m].layers[(size_t) cur.layer][(size_t) pos[k].i];
+        if (e.grace) continue;
+        if (dir > 0 && pos[k].t >= sel.end) { best = (long) k; break; }
+        if (dir < 0 && pos[k].t < sel.start) best = (long) k;
+    }
+    if (best < 0) { message = dir > 0 ? "That's the last note" : "That's the first note"; return false; }
+    const auto& p = pos[(size_t) best];
+    const auto& e = stf.measures[(size_t) p.m].layers[(size_t) cur.layer][(size_t) p.i];
+    sel = { true, st, st, p.t, p.t + e.duration() };
+    cur.staff = st;
+    cur.measure = p.m;
+    cur.entry = p.i;
+    if (! e.rest && ! e.notes.empty()) cur.dia = e.notes.front().pitch.dia;
+    message.clear();
+    changed();
+    return true;
+}
 
 bool Editor::copyVelocities()
 {

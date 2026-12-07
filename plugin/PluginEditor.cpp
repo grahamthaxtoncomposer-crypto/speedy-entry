@@ -21,7 +21,7 @@ const char* kGroups[][2] = {
     { "Articulations, slurs, dynamics (these change playback)", "Staccato Tenuto Accent SlurStart SlurEnd DynamicsMenu SetDynamic" },
     { "Staves, clefs, keys, time signatures", "GrandStaff SetClef KeyMenu SetKey SetMeter MeterDialog MoveToStaffAbove MoveToStaffBelow" },
     { "Moving around", "CursorUp CursorDown OctaveUp OctaveDown PrevEntry NextEntry PrevMeasure NextMeasure StaffUp StaffDown ToggleFrame PrevClip NextClip" },
-    { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste CopyVelocities PasteVelocities ClearSelection DeleteMusic Transpose DoubleDurations HalveDurations" },
+    { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste CopyVelocities PasteVelocities ClearSelection DeleteMusic Transpose DoubleDurations HalveDurations MoveNoteEarlier MoveNoteLater" },
     { "General", "Undo Redo MeasureMenu ShowCommands" },
 };
 
@@ -60,6 +60,8 @@ juce::String describeCommand (Command c, int arg)
         case Command::ToggleFrame: return "Leave / re-enter the entry frame";
         case Command::DynamicsMenu: return "Dynamics (pppp to ffff)...";
         case Command::KeyMenu: return "Key signature (any root, major, minor or church mode)...";
+        case Command::MoveNoteLater: return "Move later by one grid step";
+        case Command::MoveNoteEarlier: return "Move earlier by one grid step";
         case Command::CopyVelocities: return "Copy velocities (of the selected notes)";
         case Command::PasteVelocities: return "Paste velocities (onto the selected notes, note by note)";
         case Command::MeterDialog: return "Time signature... (type any meter: 7/8, (2+3)/8, 2/8+3/8)";
@@ -507,11 +509,11 @@ struct SettingsPanel : public Panel
     juce::Label offsetLabel;
     juce::Slider offset;
     juce::TextButton classical { "Classical defaults" };
-    juce::Label overflowLabel, deleteLabel, spacingLabel;
+    juce::Label overflowLabel, deleteLabel, spacingLabel, lengthLabel;
     juce::Slider spacing;
     std::function<void (float)> setNoteSpacing;
-    juce::ComboBox overflowBox, deleteBox;
-    std::function<void (int)> setOverflow, setDeleteMode;
+    juce::ComboBox overflowBox, deleteBox, lengthBox;
+    std::function<void (int)> setOverflow, setDeleteMode, setLengthMode;
     StaffPaperProcessor& proc;
     std::function<void()> onChanged;
     std::function<bool()> getMidiEntry;
@@ -574,6 +576,15 @@ struct SettingsPanel : public Panel
         deleteBox.onChange = [this] { if (setDeleteMode) setDeleteMode (deleteBox.getSelectedId() - 1); };
         addAndMakeVisible (deleteLabel);
         addAndMakeVisible (deleteBox);
+
+        lengthLabel.setText ("When a note gets longer or moves (Lengthen, Shorten, Move later / earlier)", juce::dontSendNotification);
+        lengthLabel.setColour (juce::Label::textColourId, f);
+        lengthBox.addItem ("Push the music after it (a too-full measure asks)", 1);
+        lengthBox.addItem ("Write over the notes after it", 2);
+        lengthBox.setSelectedId (proc.lengthMode + 1, juce::dontSendNotification);
+        lengthBox.onChange = [this] { if (setLengthMode) setLengthMode (lengthBox.getSelectedId() - 1); };
+        addAndMakeVisible (lengthLabel);
+        addAndMakeVisible (lengthBox);
 
         spacingLabel.setText ("Note spacing (%): tight ... spread out (Option + mouse wheel too)", juce::dontSendNotification);
         spacingLabel.setColour (juce::Label::textColourId, f);
@@ -656,6 +667,9 @@ struct SettingsPanel : public Panel
         r.removeFromTop (12);
         deleteLabel.setBounds (r.removeFromTop (24));
         deleteBox.setBounds (r.removeFromTop (30).removeFromLeft (260));
+        r.removeFromTop (12);
+        lengthLabel.setBounds (r.removeFromTop (24));
+        lengthBox.setBounds (r.removeFromTop (30).removeFromLeft (340));
         r.removeFromTop (12);
         spacingLabel.setBounds (r.removeFromTop (24));
         spacing.setBounds (r.removeFromTop (28).removeFromLeft (300));
@@ -1453,6 +1467,7 @@ void StaffPaperEditor::bindEditor()
         juce::MessageManager::callAsync ([safe] { if (safe) safe->showOverflowWindow(); });
     };
     editor->deletePolicy = (Editor::DeleteMode) proc.deleteMode;
+    editor->lengthMode = (Editor::LengthMode) proc.lengthMode;
     editor->onDeleteAsk = [this] {
         juce::Component::SafePointer<StaffPaperEditor> safe (this);
         juce::MessageManager::callAsync ([safe] { if (safe) safe->showDeleteWindow(); });
@@ -2007,8 +2022,10 @@ void StaffPaperEditor::buildPalettes()
               pic (C::MoveToStaffBelow, 0, I::StaffDown, "Move to the staff below (on into the next track's staff)") },
           selectT },
         { "Rhythm", word ("rhythm"), {
-              pic (C::DoubleDurations, 0, I::Lengthen, "Lengthen by one grid step (the music after moves along)"),
-              pic (C::HalveDurations, 0, I::Shorten, "Shorten by one grid step (the music after moves back)") },
+              pic (C::DoubleDurations, 0, I::Lengthen, "Lengthen by one grid step (pushes or writes over the music after: see Settings)"),
+              pic (C::HalveDurations, 0, I::Shorten, "Shorten by one grid step"),
+              pic (C::MoveNoteEarlier, 0, I::MoveEarlier, "Move earlier by one grid step"),
+              pic (C::MoveNoteLater, 0, I::MoveLater, "Move later by one grid step (pushes or writes over the music after: see Settings)") },
           selectT },
         { "Stems & beams", word ("stems & beams"), {
               pic (C::FreezeStem, 0, I::StemFlip, "Flip stem (with the notes beamed to it; the whole selection in Select)"),
@@ -2171,6 +2188,10 @@ void StaffPaperEditor::showSettings()
     panel->setNoteSpacing = [this] (float f) {
         proc.noteSpacing = f;
         staff.setNoteSpacing (f);
+    };
+    panel->setLengthMode = [this] (int m) {
+        proc.lengthMode = m;
+        if (editor) editor->lengthMode = (Editor::LengthMode) m;
     };
     panel->setDeleteMode = [this] (int d) {
         proc.deleteMode = d;

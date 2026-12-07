@@ -213,6 +213,14 @@ public:
     // music after the selection moves along or back.
     bool scaleDurations (bool longer);
     void setLengthStep (Tick step) { lengthStep = std::max<Tick> (0, step); }
+    // What a longer (or moved) note does to the music after it: Push moves it along (a measure that gets
+    // too full asks, like typing does); Overwrite writes over it (the total length stays the same).
+    enum class LengthMode { Push, Overwrite };
+    LengthMode lengthMode = LengthMode::Push;
+    // Lengthen/shorten (move false) or move (move true) the selection by one grid step; dir +1 / -1.
+    bool reshapeSelection (bool move, int dir);
+    // The note after (or before) the selection becomes the selection.
+    bool stepSelection (int dir);
     Tick getLengthStep() const { return lengthStep; }
 
     // Staff settings: the measure they go on (the selection's first measure, else the insertion bar's),
@@ -303,6 +311,7 @@ private:
     void forSelected (const std::function<void (Entry&, int staff, int measure, int layer, int index)>& f);
     // the run of entries of one staff's layer from measure m0 to the end, laid out into measures again from m0
     void rebarFrom (int staff, int layer, int m0, std::vector<Entry> run);
+    void placeRun (int staff, int layer, int mFrom, int mTo, std::vector<Entry> run);
     void padMeasure (int staff, int measure, int layer);
     void trimMeasuresTo (int count);
     bool deleteRange (int staff, int layer, Tick from, Tick to, DeleteMode how, int onlyM = -1, int onlyI = -1);

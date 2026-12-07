@@ -943,6 +943,46 @@ static void testDeleteMusic()
         CHECK (! m0[0].notes[0].tieToNext && m0[1].slurStart && m0[2].slurEnd);
     }
     {
+        // Overwrite: a longer note writes over the next; moving later leaves a rest and writes over what follows
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        ed.lengthMode = Editor::LengthMode::Overwrite;
+        ed.setLengthStep (PPQ);
+        ed.setSelection ({ true, 0, 0, 0, PPQ });
+        CHECK (ed.perform (Command::DoubleDurations));
+        CHECK (s.staves[0].measures[0].layers[0][0].value == 6 && dia (s, 0, 1) == 30 && dia (s, 1, 0) == 32);
+        CHECK (ed.perform (Command::Undo));
+        ed.setSelection ({ true, 0, 0, 0, PPQ });
+        CHECK (ed.perform (Command::MoveNoteLater));
+        CHECK (dia (s, 0, 0) == -1 && dia (s, 0, 1) == 28 && dia (s, 0, 2) == 30 && dia (s, 1, 0) == 32);
+        CHECK (ed.selection().start == PPQ && ed.selection().end == 2 * PPQ);
+        CHECK (ed.perform (Command::MoveNoteEarlier));
+        CHECK (dia (s, 0, 0) == 28 && dia (s, 0, 1) == -1 && dia (s, 0, 2) == 30);
+        // stepping through the notes with the arrows (frame closed)
+        if (ed.frameActive()) ed.perform (Command::ToggleFrame);
+        ed.setSelection ({ true, 0, 0, 0, PPQ });
+        CHECK (ed.perform (Command::NextEntry) && ed.selection().start == PPQ && ed.selection().active);
+        CHECK (ed.perform (Command::NextEntry) && ed.selection().start == 2 * PPQ);
+        CHECK (ed.perform (Command::PrevEntry) && ed.selection().start == PPQ);
+    }
+    {
+        // Push: a longer note pushes its measure's music along; a measure that gets too full asks
+        Score s;
+        Editor ed (s);
+        setup (s, ed);
+        bool asked = false;
+        ed.onOverflow = [&] { asked = true; };
+        ed.setLengthStep (PPQ);
+        ed.setSelection ({ true, 0, 0, 0, PPQ });
+        CHECK (ed.perform (Command::DoubleDurations) && asked && ed.overflowPending());
+        ed.resolveOverflow (Editor::Overflow::Tie);
+        // measure 2 is now too full in turn: it asks again; pushing settles the rest
+        CHECK (ed.overflowPending() && s.contentLength (0, 0) == 4 * PPQ && dia (s, 0, 1) == 29);
+        ed.resolveOverflow (Editor::Overflow::Push);
+        CHECK (! ed.overflowPending() && s.contentLength (0, 1) == 4 * PPQ && dia (s, 1, 0) == 31);
+    }
+    {
         // transposing and doubling the selection
         Score s;
         Editor ed (s);

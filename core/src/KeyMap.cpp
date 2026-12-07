@@ -76,6 +76,8 @@ namespace
         { Command::Copy, "Copy" },
         { Command::Cut, "Cut" },
         { Command::Paste, "Paste" },
+        { Command::MoveNoteLater, "MoveNoteLater" },
+        { Command::MoveNoteEarlier, "MoveNoteEarlier" },
         { Command::CopyVelocities, "CopyVelocities" },
         { Command::PasteVelocities, "PasteVelocities" },
         { Command::MoveLayers, "MoveLayers" },
@@ -363,6 +365,10 @@ ctrl+c = Copy
 ctrl+x = Cut
 ctrl+v = Paste
 alt+ctrl+c = CopyVelocities
+alt+right = MoveNoteLater
+alt+left = MoveNoteEarlier
+alt+shift+right = DoubleDurations
+alt+shift+left = HalveDurations
 alt+ctrl+v = PasteVelocities
 
 # --- general
@@ -470,7 +476,8 @@ const CommandTraits& traitsOf (Command c)
              { G::Entering, A::Frame });
         set ({ Command::TupletDialog, Command::DynamicsMenu }, { G::Entering, A::Frame, false, false, window });
         set ({ Command::DeleteEntry, Command::ClearToRest, Command::SetDynamic }, { G::Entering, A::Always, keep });
-        set ({ Command::DeleteMusic, Command::DoubleDurations, Command::HalveDurations }, { G::Entering, A::Always, keep, layout });
+        set ({ Command::DeleteMusic, Command::DoubleDurations, Command::HalveDurations, Command::MoveNoteLater, Command::MoveNoteEarlier },
+             { G::Entering, A::Always, keep, layout });
         // pitch and accidentals
         set ({ Command::RaiseHalfStep, Command::LowerHalfStep, Command::RaiseHalfStepMeasure, Command::LowerHalfStepMeasure,
                Command::EnharmonicMeasure, Command::ToggleAccidental, Command::AccidentalParens,

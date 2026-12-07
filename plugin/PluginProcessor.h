@@ -52,6 +52,7 @@ public:
     int tool = 0;      // 0 Entry, 1 Select, 2 Staff (always in range)
     int grid = 0;      // selection grid, see StaffView::setGrid
     int overflow = 0;  // staffpaper::Editor::Overflow: what to do when a note doesn't fit (0 = ask)
+    int lengthMode = 0; // staffpaper::Editor::LengthMode: a longer or moved note pushes (0) or writes over (1)
     int deleteMode = 0; // staffpaper::Editor::DeleteMode: what deleting music does (0 = ask)
 
     void projectChanged();     // rebuild playback after an edit

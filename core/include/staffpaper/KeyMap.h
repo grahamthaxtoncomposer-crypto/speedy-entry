@@ -76,6 +76,8 @@ enum class Command
     Copy,
     Cut,
     Paste,
+    MoveNoteLater,      // the selection one grid step later (Overwrite or Push, see Editor::lengthMode)
+    MoveNoteEarlier,
     CopyVelocities,     // keep the selected notes' velocities (as they play) for the two pastes below
     PasteVelocities,    // copied velocities onto the selected notes note by note, in order (the pattern repeats)
     MoveLayers,         // the Move layers box (handled by the UI, which calls Editor::moveLayers)

@@ -208,6 +208,7 @@ void StaffPaperProcessor::cacheState()
     xml.setAttribute ("grid", grid);
     xml.setAttribute ("overflow", overflow);
     xml.setAttribute ("delete", deleteMode);
+    xml.setAttribute ("lengthMode", lengthMode);
     xml.setAttribute ("zoom", zoom);
     xml.setAttribute ("spacing", noteSpacing);
     xml.setAttribute ("tempo", ownTempo.load());
@@ -297,6 +298,7 @@ void StaffPaperProcessor::applyState (const juce::String& text)
     grid = juce::jlimit (0, 10, xml->getIntAttribute ("grid", 0));
     overflow = juce::jlimit (0, 4, xml->getIntAttribute ("overflow", 0));
     deleteMode = juce::jlimit (0, 3, xml->getIntAttribute ("delete", 0));
+    lengthMode = juce::jlimit (0, 1, xml->getIntAttribute ("lengthMode", 0));
     zoom = (float) xml->getDoubleAttribute ("zoom", 9.0);
     noteSpacing = juce::jlimit (0.3f, 3.0f, (float) xml->getDoubleAttribute ("spacing", 1.0));
     ownTempo.store (xml->getDoubleAttribute ("tempo", 120.0));

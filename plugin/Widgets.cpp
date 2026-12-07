@@ -464,7 +464,7 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             line (14.5f, 3.5f, 14.5f, 12.5f);
             g.strokePath (p, juce::PathStrokeType (std::max (1.0f, stroke * 0.7f)));
             return;
-        case Icon::Enharmonic: case Icon::GridValue: case Icon::Lengthen: case Icon::Shorten:
+        case Icon::Enharmonic: case Icon::GridValue: case Icon::Lengthen: case Icon::Shorten: case Icon::MoveEarlier: case Icon::MoveLater:
             return; // drawn by IconButton (they need the music font)
         case Icon::CurveTool:
             p.startNewSubPath (P (2.5f, 13));
@@ -550,7 +550,7 @@ int IconButton::idealWidth() const
 {
     int w = 14;
     if (icon == Icon::Enharmonic) w += 42;
-    else if (icon == Icon::Lengthen || icon == Icon::Shorten) w += 40;
+    else if (icon == Icon::Lengthen || icon == Icon::Shorten || icon == Icon::MoveEarlier || icon == Icon::MoveLater) w += 40;
     else if (icon == Icon::GridValue) w += 34;
     else if (staffLine >= 0 || icon == Icon::Tuplet) w += 28;
     else if (icon != Icon::None || glyph.isNotEmpty()) w += 16;
@@ -683,7 +683,7 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     const float textW = text.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (font, text);
     const bool hasPicture = icon != Icon::None || glyph.isNotEmpty();
     const float picW = icon == Icon::Enharmonic ? 42.0f
-                     : icon == Icon::Lengthen || icon == Icon::Shorten ? 40.0f
+                     : icon == Icon::Lengthen || icon == Icon::Shorten || icon == Icon::MoveEarlier || icon == Icon::MoveLater ? 40.0f
                      : icon == Icon::GridValue ? 34.0f
                      : staffLine >= 0 ? std::min (28.0f, (float) getWidth() - 10.0f)
                      : icon == Icon::Tuplet ? 28.0f : 16.0f;
@@ -724,13 +724,28 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
             }
             else if (icon == Icon::GridValue)
                 drawGridPicture (g, pic.withSizeKeepingCentre (picW, std::min (pic.getHeight(), 22.0f)), gridValue, ink);
-            else if (icon == Icon::Lengthen || icon == Icon::Shorten) // note + grid x, note - grid x
+            else if (icon == Icon::Lengthen || icon == Icon::Shorten || icon == Icon::MoveEarlier || icon == Icon::MoveLater)
             {
+                // note + grid x, note - grid x, note <- grid x, note -> grid x
                 const auto b = pic.withSizeKeepingCentre (picW, std::min (pic.getHeight(), 22.0f));
                 fillGlyphs (g, juce::String::charToString ((juce::juce_wchar) 0xE1D5), 22.0f, b.withWidth (9.0f));
                 const float cy = b.getCentreY(), cx = b.getX() + 15.0f;
-                g.fillRect (juce::Rectangle<float> (cx - 3.5f, cy - 0.65f, 7.0f, 1.3f));
-                if (icon == Icon::Lengthen) g.fillRect (juce::Rectangle<float> (cx - 0.65f, cy - 3.5f, 1.3f, 7.0f));
+                if (icon == Icon::Lengthen || icon == Icon::Shorten)
+                {
+                    g.fillRect (juce::Rectangle<float> (cx - 3.5f, cy - 0.65f, 7.0f, 1.3f));
+                    if (icon == Icon::Lengthen) g.fillRect (juce::Rectangle<float> (cx - 0.65f, cy - 3.5f, 1.3f, 7.0f));
+                }
+                else
+                {
+                    const float d = icon == Icon::MoveLater ? 1.0f : -1.0f;
+                    juce::Path a;
+                    a.startNewSubPath (cx - 4.0f * d, cy);
+                    a.lineTo (cx + 4.0f * d, cy);
+                    a.startNewSubPath (cx + 1.5f * d, cy - 2.8f);
+                    a.lineTo (cx + 4.0f * d, cy);
+                    a.lineTo (cx + 1.5f * d, cy + 2.8f);
+                    g.strokePath (a, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
                 const float gs = std::min (b.getHeight() - 4.0f, 16.0f);
                 drawGridPicture (g, juce::Rectangle<float> (b.getRight() - gs, cy - gs * 0.5f, gs, gs), -1, ink);
             }
