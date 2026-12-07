@@ -96,6 +96,8 @@ public:
 
     // Play these MIDI notes once, short (on the given channel 1..16).
     std::function<void (const std::vector<int>& notes, int channel)> onAudition;
+    // The insertion bar moved up or down (in the entry frame): the pitch a note would get there.
+    std::function<void (int midi, int channel)> onCursorPitch;
     bool insertMode() const { return insert; }
     void setInsertMode (bool on) { insert = on; if (onChange) onChange(); }
     const Tuplet& pendingTuplet() const { return tupletPending; }

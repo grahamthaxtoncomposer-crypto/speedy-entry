@@ -51,7 +51,7 @@ private:
     } title;
     IconButton newClip { Icon::Plus }, dupClip { Icon::Duplicate }, delClip { Icon::Trash }, loopClip { Icon::Loop };
     IconButton undoButton { Icon::Undo }, redoButton { Icon::Redo };
-    IconButton hearButton { Icon::Speaker };
+    IconButton hearButton { Icon::Speaker }, hearMoveButton { Icon::Speaker };
     IconButton exportButton { Icon::Export }, dragButton { Icon::Drag };
     IconButton commandsButton { Icon::Keyboard }, settingsButton { Icon::Sliders };
     IconButton zoomOut { Icon::ZoomOut }, zoomIn { Icon::ZoomIn }, themeButton { Icon::Sun }, colourButton { Icon::None, "1" };

@@ -477,6 +477,19 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             return;
 
         // ---- badges ----
+        case Icon::NoteBadge:
+            head (6, 12);
+            fillIt();
+            p.clear();
+            line (8.6f, 11.5f, 8.6f, 2);
+            g.strokePath (p, juce::PathStrokeType (std::max (1.2f, stroke)));
+            return;
+        case Icon::UpDown:
+            line (8, 2.5f, 8, 13.5f);
+            arrowHead (8, 2.5f, 0, -1);
+            arrowHead (8, 13.5f, 0, 1);
+            strokeIt();
+            return;
         case Icon::Velocity:
             line (3, 15, 3, 7);
             line (8, 15, 8, 2.5f);

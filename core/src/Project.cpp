@@ -370,7 +370,7 @@ std::string Project::toText() const
     w.tok ("staffpaper-project").num (6).nl();
     w.tok ("settings").num (selectedClip).num (songClip).num ((int) quantize).num (followHostTempo)
         .num (followHostMeter).real (offsetBars).num (midiThru).nl();
-    w.tok ("settings2").num (audition).nl();
+    w.tok ("settings2").num (audition).num (auditionMove).nl();
     w.tok ("colours").num (colourNumber).num (selectNumber).nl();
     w.tok ("clips").num ((long long) clips.size()).nl();
     for (const auto& c : clips)
@@ -405,6 +405,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     {
         r.expect ("settings2");
         p.audition = r.num() != 0;
+        if (pv >= 6) p.auditionMove = r.num() != 0;
         if (pv < 5) { r.num(); r.num(); } // versions 2-4: Bitwig track colour on/off and an own colour, no longer used
     }
     if (pv == 3 || pv == 4)

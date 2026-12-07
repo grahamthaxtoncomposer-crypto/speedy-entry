@@ -41,6 +41,7 @@ struct Project
     double offsetBars = 0;   // song clip: where bar 1 of the score sits in Bitwig (in bars)
     bool midiThru = false;   // pass incoming MIDI to the instrument
     bool audition = true;    // play each note once as it is entered
+    bool auditionMove = false; // play the pitch at the insertion bar as it moves up or down
     int colourNumber = 0;               // this track's numbered colour (1..19), 0 = not chosen yet
     int selectNumber = 0;               // the selection's numbered colour, 0 = the track's colour
 

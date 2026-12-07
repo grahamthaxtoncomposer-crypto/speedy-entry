@@ -874,7 +874,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     setLookAndFeel (&look);
     setWantsKeyboardFocus (false);
 
-    std::vector<juce::Button*> all { &newClip, &dupClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &exportButton,
+    std::vector<juce::Button*> all { &newClip, &dupClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
                                      &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
                                      &insertButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
@@ -906,6 +906,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     };
     newClip.setTooltip ("New clip");
     hearButton.toggleLook = true;
+    hearMoveButton.toggleLook = true;
     dupClip.setTooltip ("Duplicate this clip");
     delClip.setTooltip ("Delete this clip");
     loopClip.setTooltip ("Loop this clip when it is launched (off: it plays once)");
@@ -931,6 +932,14 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearButton.setClickingTogglesState (true);
     hearButton.setTooltip ("Hear notes: play each note once, short, as you enter it");
     hearButton.onClick = [this] { proc.project.audition = hearButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
+    // the two hear buttons: the same speaker, one with a note (as you enter), one with an up-down arrow (as you move)
+    hearButton.setBadge (Icon::NoteBadge);
+    hearMoveButton.setBadge (Icon::UpDown);
+    hearMoveButton.setClickingTogglesState (true);
+    hearMoveButton.setTooltip ("Hear the insertion bar: play the pitch you move to as you go up or down the staff");
+    hearMoveButton.onClick = [this] { proc.project.auditionMove = hearMoveButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
+    hearButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    hearMoveButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     exportButton.setTooltip ("MusicXML: export this clip (.musicxml or compressed .mxl) for Dorico, Sibelius, MuseScore and other notation apps");
     exportButton.onClick = [this] { exportMusicXml(); };
     dragButton.setTooltip ("MIDI: drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
@@ -1183,6 +1192,9 @@ void StaffPaperEditor::bindEditor()
         // another track's notes would sound on this track's instrument, so they stay quiet
         if (proc.project.audition && ! remote.active) proc.audition (notes, channel);
     };
+    editor->onCursorPitch = [this] (int midi, int channel) {
+        if (proc.project.auditionMove && ! remote.active) proc.audition ({ midi }, channel);
+    };
     staff.setScore (&shownScore(), editor.get());
     refreshOthers (true);
     clips.scrollToSelected();
@@ -1285,6 +1297,7 @@ void StaffPaperEditor::refreshToolbar()
         b->setEnabled (own);
     tempoSlider.setEnabled (own);
     hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
+    hearMoveButton.setToggleState (proc.project.auditionMove, juce::dontSendNotification);
     entryTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
     selectTool.setToggleState (proc.tool == 1, juce::dontSendNotification);
     staffTool.setToggleState (proc.tool == 2, juce::dontSendNotification);
@@ -1720,7 +1733,9 @@ void StaffPaperEditor::buildPalettes()
               pic (C::Transpose, 3, I::HalfStep, "Up a half step", I::ArrowUp),
               pic (C::Transpose, 4, I::HalfStep, "Down a half step", I::ArrowDown),
               pic (C::Transpose, 5, I::OctaveStep, "Up an octave", I::ArrowUp),
-              pic (C::Transpose, 6, I::OctaveStep, "Down an octave", I::ArrowDown) },
+              pic (C::Transpose, 6, I::OctaveStep, "Down an octave", I::ArrowDown),
+              pic (C::MoveToStaffAbove, 0, I::StaffUp, "Move to the staff above (on into the next track's staff)"),
+              pic (C::MoveToStaffBelow, 0, I::StaffDown, "Move to the staff below (on into the next track's staff)") },
           selectT },
         { "Rhythm", word ("rhythm"), {
               pic (C::DoubleDurations, 0, I::Lengthen, "Lengthen by one grid step (the music after moves along)"),
@@ -2065,6 +2080,7 @@ void StaffPaperEditor::resized()
         placeR (b, commandsButton, 34, 12);
         placeR (b, dragButton, fit (dragButton), 6);
         placeR (b, exportButton, fit (exportButton), 12);
+        placeR (b, hearMoveButton, fit (hearMoveButton), 0);
         placeR (b, hearButton, fit (hearButton), 12);
         placeR (b, redoButton, 32, 0);
         placeR (b, undoButton, 32, 16);
@@ -2153,7 +2169,9 @@ void StaffPaperEditor::resized()
         layers.push_back ({ &layerCaption, 44, 6 });
         for (int l = 0; l < kLayers; ++l) layers.push_back ({ &layerButtons[l], 34, 0 });
         groups.push_back (layers);
-        groups.push_back ({ { &staffUpButton, 38, 0 }, { &staffDownButton, 38, 8 }, { &scoreButton, fit (scoreButton), 0 } });
+        groups.push_back ({ { &scoreButton, fit (scoreButton), 0 } });
+        staffUpButton.setVisible (false); // these two live in the Transpose palette
+        staffDownButton.setVisible (false);
         layoutRow (b, groups, separators, false);
     }
 

@@ -19,7 +19,8 @@ enum class Icon
     Lengthen, Shorten, // a quarter note, a plus or minus, and a grid marked x
     // small corner badges (drawn on top of a picture)
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure,
-    Velocity // three velocity nodes on stems, as in the lane
+    Velocity, // three velocity nodes on stems, as in the lane
+    NoteBadge, UpDown // a small note (sounds as entered); an up-and-down arrow (sounds as you move)
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).

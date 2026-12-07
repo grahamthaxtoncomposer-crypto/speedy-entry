@@ -1001,10 +1001,23 @@ bool Editor::performMoving (Command cmd, int)
 {
     switch (cmd)
     {
-        case Command::CursorUp: cur.dia = std::min (74, cur.dia + 1); changed(); return true;
-        case Command::CursorDown: cur.dia = std::max (0, cur.dia - 1); changed(); return true;
-        case Command::OctaveUp: cur.dia = std::min (74, cur.dia + 7); changed(); return true;
-        case Command::OctaveDown: cur.dia = std::max (0, cur.dia - 7); changed(); return true;
+        case Command::CursorUp:
+        case Command::CursorDown:
+        case Command::OctaveUp:
+        case Command::OctaveDown:
+        {
+            const int step = cmd == Command::CursorUp ? 1 : cmd == Command::CursorDown ? -1 : cmd == Command::OctaveUp ? 7 : -7;
+            cur.dia = std::clamp (cur.dia + step, 0, 74);
+            changed();
+            if (onCursorPitch && frame)
+            {
+                Pitch p;
+                p.dia = cur.dia;
+                p.alter = score.contextAlter (cur.staff, cur.measure, cur.entry, cur.dia, cur.layer);
+                onCursorPitch (std::clamp (p.midi(), 0, 127), std::clamp (score.staves[(size_t) cur.staff].midiChannel, 1, 16));
+            }
+            return true;
+        }
         case Command::PrevEntry: return moveEntry (-1);
         case Command::NextEntry: return moveEntry (+1);
         case Command::PrevMeasure:
