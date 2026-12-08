@@ -38,6 +38,7 @@ struct Project
     LaunchQuantize quantize = LaunchQuantize::Measure;
     bool followHostTempo = true;
     bool followHostMeter = true;
+    bool cueOnly = false;    // synced: Bitwig's Play starts only cued (launched) clips, not the song clip
     double offsetBars = 0;   // song clip: where bar 1 of the score sits in Bitwig (in bars)
     bool midiThru = false;   // pass incoming MIDI to the instrument
     bool audition = true;    // play each note once as it is entered

@@ -1164,7 +1164,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
 
     std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
-                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
+                                     &tempoSync, &meterSync, &cueButton, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
                                      &insertButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
@@ -1197,7 +1197,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearMoveButton.toggleLook = true;
     dupClip.setTooltip ("Duplicate this clip");
     delClip.setTooltip ("Delete this clip");
-    loopClip.setTooltip ("Loop this clip when it is launched (off: it plays once)");
+    loopClip.setTooltip ("Loop this clip (off: it plays once)");
     loopClip.toggleLook = true;
     newClip.onClick = [this] { clips.addClip(); staff.grabKeyboardFocus(); };
     dupClip.onClick = [this] { clips.duplicateClip (proc.project.selectedClip); staff.grabKeyboardFocus(); };
@@ -1283,6 +1283,14 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     tempoSync.onClick = [this] {
         proc.project.followHostTempo = tempoSync.getToggleState();
         if (proc.project.followHostTempo) proc.ownStop();
+        edited();
+        refreshToolbar();
+    };
+    cueButton.toggleLook = true;
+    cueButton.setClickingTogglesState (true);
+    cueButton.setBadge (Icon::Play);
+    cueButton.onClick = [this] {
+        proc.project.cueOnly = cueButton.getToggleState();
         edited();
         refreshToolbar();
     };
@@ -1504,6 +1512,7 @@ void StaffPaperEditor::selectClip (int index)
         remote.active = false;
         prj.selectedClip = index;
         bindEditor();
+        proc.projectChanged(); // the own transport plays the clip that is showing
         refreshToolbar();
     }
     else if (index != prj.selectedClip)
@@ -1590,6 +1599,10 @@ void StaffPaperEditor::refreshToolbar()
     meterSync.setTooltip (proc.project.followHostMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)");
     for (auto* b : { &playButton, &stopButton, &rewindButton })
         b->setEnabled (own);
+    cueButton.setToggleState (proc.project.cueOnly, juce::dontSendNotification);
+    cueButton.setEnabled (! own);
+    cueButton.setTooltip (proc.project.cueOnly ? "Start: cued clips only (Bitwig's Play starts the clips you launched; click to start with Bitwig)"
+                                               : "Start: with Bitwig (Bitwig's Play starts the song clip; click to start only cued clips)");
     tempoSlider.setEnabled (own);
     hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
     hearMoveButton.setToggleState (proc.project.auditionMove, juce::dontSendNotification);
@@ -1624,10 +1637,11 @@ void StaffPaperEditor::refreshToolbar()
     title.ink = look.palette().ink;
     title.muted = look.palette().muted;
     title.repaint();
-    loopClip.setToggleState (sel >= 0 && sel < (int) prj.clips.size() && prj.clips[(size_t) sel].loop && prj.songClip != sel,
+    loopClip.setToggleState (sel >= 0 && sel < (int) prj.clips.size() && prj.clips[(size_t) sel].loop,
                              juce::dontSendNotification);
     // another track's clips are changed in that track's own window
-    loopClip.setEnabled (! remote.active && prj.songClip != sel);
+    // (the song clip, while it follows Bitwig's timeline, doesn't loop; launched or on the own transport it does)
+    loopClip.setEnabled (! remote.active);
     delClip.setEnabled (! remote.active && prj.clips.size() > 1);
     newClip.setEnabled (! remote.active);
     dupClip.setEnabled (! remote.active);
@@ -2400,21 +2414,22 @@ void StaffPaperEditor::resized()
         placeL (left, dupClip, 32, 4);
         placeL (left, splitClip, 32, 4);
         placeL (left, splitMeasureClip, 32, 4);
-        placeL (left, loopClip, 32, 4);
         placeL (left, delClip, 32, 4);
         left = left.withLeft (delClip.getRight());
-        // transport and sync, centred in the room between the clip buttons and undo: tempo sync, the own
-        // transport (only when not synced), the tempo, the meter sync
-        // (always the same place: the play buttons are greyed while Bitwig drives the playback)
-        std::vector<std::pair<juce::Component*, int>> transport { { &tempoSync, fit (tempoSync) }, { &rewindButton, 32 },
-                                                                  { &playButton, 32 }, { &stopButton, 32 }, { &tempoSlider, 96 },
-                                                                  { &meterSync, fit (meterSync) } };
+        // transport and sync, centred in the room between the clip buttons and undo: tempo sync, start with
+        // Bitwig or cued clips only (when synced), the own transport (only when not synced), loop clip, the tempo,
+        // the meter sync (always the same place: buttons that don't apply are greyed)
+        std::vector<std::pair<juce::Component*, int>> transport { { &tempoSync, fit (tempoSync) }, { &cueButton, 32 },
+                                                                  { &rewindButton, 32 }, { &playButton, 32 }, { &stopButton, 32 },
+                                                                  { &loopClip, 32 }, { &tempoSlider, 96 }, { &meterSync, fit (meterSync) } };
+        // rewind, play and stop touch; the rest sit 6 apart
+        auto gapAfter = [&] (size_t i) { return (i + 1 < transport.size() && (i <= 1 || i >= 4)) ? 6 : 0; };
         int tw = 0;
         for (size_t i = 0; i < transport.size(); ++i)
-            tw += transport[i].second + ((i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
+            tw += transport[i].second + gapAfter (i);
         auto room = left.withTrimmedLeft (12).withRight (undoButton.getX() - 16);
         // short of room: the clip buttons give way first
-        for (auto* c : std::initializer_list<juce::Component*> { &delClip, &loopClip, &splitMeasureClip, &splitClip, &dupClip, &newClip })
+        for (auto* c : std::initializer_list<juce::Component*> { &delClip, &splitMeasureClip, &splitClip, &dupClip, &newClip })
             if (room.getWidth() < tw && c->getWidth() > 0)
             {
                 room.setLeft (c->getX());
@@ -2423,7 +2438,7 @@ void StaffPaperEditor::resized()
         const int x0 = room.getX() + std::max (0, (room.getWidth() - tw) / 2);
         auto t = juce::Rectangle<int> (x0, b.getY(), tw, b.getHeight());
         for (size_t i = 0; i < transport.size(); ++i)
-            placeL (t, *transport[i].first, transport[i].second, (i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
+            placeL (t, *transport[i].first, transport[i].second, gapAfter (i));
     }
 
     // launcher row: the clip strip across the whole width

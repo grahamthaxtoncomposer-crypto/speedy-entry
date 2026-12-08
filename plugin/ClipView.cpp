@@ -329,7 +329,7 @@ void ClipView::deleteClip (int i)
 void ClipView::toggleLoop (int i)
 {
     if (foreign) return; // another track's clips change in its own window
-    if (i < 0 || i >= (int) prj->clips.size() || prj->songClip == i) return;
+    if (i < 0 || i >= (int) prj->clips.size()) return;
     prj->clips[(size_t) i].loop = ! prj->clips[(size_t) i].loop;
     if (onProjectEdited) onProjectEdited();
     repaint();
@@ -461,7 +461,7 @@ void ClipView::showClipMenu (int i)
     auto changed = [this] { if (onProjectEdited) onProjectEdited(); repaint(); };
     m.addItem ("Launch", [this, i] { if (onLaunch) onLaunch (i); });
     m.addItem ("Rename", [this, i] { startRename (i); });
-    m.addItem ("Loop", prj->songClip != i, prj->clips[(size_t) i].loop, [this, i, changed] {
+    m.addItem ("Loop", true, prj->clips[(size_t) i].loop, [this, i, changed] {
         prj->clips[(size_t) i].loop = ! prj->clips[(size_t) i].loop;
         changed();
     });
