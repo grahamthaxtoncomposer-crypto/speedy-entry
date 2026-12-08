@@ -64,6 +64,16 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
         }
         case Icon::Plus: line (8, 3, 8, 13); line (3, 8, 13, 8); strokeIt(); return;
         case Icon::Minus: line (3, 8, 13, 8); strokeIt(); return;
+        case Icon::Custom: // a wrench: "my tools"
+        {
+            // the handle, then the open jaw at the top right
+            line (3.2f, 12.8f, 8.6f, 7.4f);
+            const auto c = P (10.6f, 5.4f);
+            p.addCentredArc (c.x, c.y, 3.4f * s, 3.4f * s, 0.0f,
+                             juce::MathConstants<float>::pi * 0.62f, juce::MathConstants<float>::pi * 2.12f, true);
+            g.strokePath (p, juce::PathStrokeType (stroke * 1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            return;
+        }
         case Icon::Duplicate:
             rrect (2.5f, 2.5f, 8, 8, 1.5f);
             p.startNewSubPath (P (6, 13.5f));
@@ -542,6 +552,17 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             p.quadraticTo (P (5.2f, 2), P (8, 2));
             p.quadraticTo (P (10.8f, 2), P (10.8f, 5));
             p.lineTo (P (10.8f, 7.5f));
+            strokeIt();
+            return;
+        case Icon::Unlock:
+            // the body a little left of centre, so body and open shackle together sit centred
+            rrect (1.6f, 7.5f, 10, 7, 1.2f);
+            fillIt();
+            p.clear();
+            p.startNewSubPath (P (9.4f, 7.5f));
+            p.lineTo (P (9.4f, 4.6f));
+            p.quadraticTo (P (9.4f, 1.6f), P (11.9f, 1.6f));
+            p.quadraticTo (P (14.4f, 1.6f), P (14.4f, 4.4f));
             strokeIt();
             return;
         case Icon::Swap:

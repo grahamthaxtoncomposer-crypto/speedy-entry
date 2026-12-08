@@ -199,6 +199,7 @@ struct KeysPanel : public Panel
     std::function<std::unique_ptr<IconButton> (staffpaper::Command, int)> pictureFor;
     std::function<std::vector<int> (staffpaper::Command)> pictureArgs;
     std::function<void (staffpaper::Command, int)> togglePicture;
+    std::function<void (staffpaper::Command, int, std::function<void()>)> pictureMenu;
     std::function<void()> resetPictures;
     std::vector<std::unique_ptr<IconButton>> pictures;
     static constexpr int kRowH = 34, kHeaderH = 34, kPicW = 44;
@@ -336,9 +337,13 @@ struct KeysPanel : public Panel
                     b->setWantsKeyboardFocus (false);
                     b->setMouseClickGrabsKeyboardFocus (false);
                     b->setBounds (6, juce::roundToInt (y) + 2, kPicW - 6, kRowH - 4);
-                    b->setTooltip ("Click to add this button to the palettes, or take it out");
+                    b->setTooltip ("Click to put this button in a palette or take it out; right-click to choose which tabs");
                     const auto cmd = r.cmd;
                     const int arg = r.arg;
+                    b->onRightClick = [this, cmd, arg] {
+                        juce::Component::SafePointer<KeysPanel> safe (this);
+                        if (pictureMenu) pictureMenu (cmd, arg, [safe] { if (safe) safe->layoutList(); });
+                    };
                     b->onClick = [this, cmd, arg] {
                         if (togglePicture) togglePicture (cmd, arg);
                         juce::Component::SafePointer<KeysPanel> safe (this);
@@ -1211,7 +1216,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
 
     std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &splitEndClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &importButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
-                                     &tempoSync, &meterSync, &cueButton, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
+                                     &tempoSync, &meterSync, &cueButton, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &customButton,
                                      &insertButton, &frameButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
@@ -1362,9 +1367,34 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     staffTool.setRadioGroupId (55);
     entryTool.setConnectedEdges (juce::Button::ConnectedOnRight);
     selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    customButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     staffTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
     staffTool.setTooltip ("Staff properties tool: clefs, key and time signatures, grand staff, at the measure you click");
     staffTool.onClick = [this] { setTool (2); };
+    customButton.toggleLook = true;
+    customButton.setTooltip ("My tools: your own button bars (click to show; right-click to pick, add, rename or delete a bar)");
+    customButton.onClick = [this] { setCustomShown (! customShown); };
+    customButton.onRightClick = [this] { showCustomMenu(); };
+    customLock.setWantsKeyboardFocus (false);
+    customLock.setMouseClickGrabsKeyboardFocus (false);
+    customLock.toggleLook = true;
+    customLock.onClick = [this] {
+        customUnlocked = ! customUnlocked;
+        customLock.setIcon (customUnlocked ? Icon::Unlock : Icon::Lock);
+        customLock.setToggleState (customUnlocked, juce::dontSendNotification);
+        customLock.setTooltip (customUnlocked ? "Unlocked: drag the bar sideways to see more buttons; click to lock" : "Locked: click to unlock and drag the bar sideways");
+        resized();
+        if (! customUnlocked) staff.grabKeyboardFocus();
+    };
+    customLock.setTooltip ("Locked: click to unlock and drag the bar sideways");
+    addChildComponent (customLock);
+    customDrag.setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    customDrag.onDrag = [this] (int dx, bool start) {
+        if (start) { customDragFrom = customScroll; return; }
+        const int to = customDragFrom - juce::roundToInt ((float) dx / (float) std::max (1, customStep));
+        if (to != customScroll) { customScroll = to; resized(); }
+    };
+    addChildComponent (customDrag);
     keySync.setEnabled (false);
     keySync.setTooltip ("Key sync: when on, the key comes from Bitwig (any of its scales) and the Tonic and Scale menus are locked. "
                         "Bitwig doesn't pass its key to plug-ins yet, so for now you choose the key here.");
@@ -1441,7 +1471,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     staff.onScoreEdited = [this] { edited(); };
     staff.onPickChanged = [this] { refreshToolbar(); };
     staff.onEditSignature = [this] (int kind) {
-        if (proc.tool != 2) setTool (2);
+        if (customShown) setCustomShown (false);
+        if (openPalette != staffPalette) showPalette (staffPalette);
         if (kind == 8) tonicButton.triggerClick();
         else if (kind == 7) runCommand (Command::MeasureMenu, 0);
     };
@@ -1681,17 +1712,18 @@ void StaffPaperEditor::refreshToolbar()
     hearMoveButton.setToggleState (proc.project.auditionMove, juce::dontSendNotification);
     entryTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
     selectTool.setToggleState (proc.tool == 1, juce::dontSendNotification);
-    staffTool.setToggleState (proc.tool == 2, juce::dontSendNotification);
+    customButton.setToggleState (customShown, juce::dontSendNotification);
     // each tool has its own second row: Entry's has Insert and the entry palettes, Select's the grid and selection,
     // Staff's the clef, key and grand staff
     {
         const int t = proc.tool;
-        const bool changed = insertButton.isVisible() != (t == 0) || tonicButton.isVisible() != (t == 2);
+        const bool staffTab = openPalette == staffPalette && ! customShown;
+        const bool changed = insertButton.isVisible() != (t == 0) || tonicButton.isVisible() != staffTab;
         insertButton.setVisible (t == 0);
         frameButton.setVisible (t == 0);
         for (juce::Component* b : { (juce::Component*) &clefButton, (juce::Component*) &tonicButton, (juce::Component*) &scaleBox,
                                     (juce::Component*) &grandStaffButton })
-            b->setVisible (t == 2);
+            b->setVisible (staffTab);
         if (! paletteForTool (openPalette))
         {
             const int last = lastPalette[(size_t) t];
@@ -2039,6 +2071,7 @@ void StaffPaperEditor::buildPalettes()
     // Every button is a small picture, as in a notation program's tool palettes: a drawn icon, or music
     // glyphs (Bravura), with an optional badge in the corner (an arrow, a lock...). Its name and shortcut
     // show in the hint line at the bottom left when the pointer is over it.
+    auto x = [] (PaletteItem it) { it.extra = true; return it; };
     auto pic = [] (C c, int arg, Icon icon, const juce::String& tip, Icon badge = Icon::None) {
         PaletteItem it { c, arg, {}, {}, 0, 0, icon, tip };
         it.badge = badge;
@@ -2054,7 +2087,7 @@ void StaffPaperEditor::buildPalettes()
 
     // Each tool opens its own row of palettes, and each command sits in exactly one palette.
     // The Staff tool's key is the Tonic and Scale menus, grand staff its switch.
-    enum : int { entryT = 1, selectT = 2, staffT = 4, bothT = entryT | selectT, allT = entryT | selectT | staffT };
+    enum : int { entryT = 1, selectT = 2, bothT = entryT | selectT };
 
     // SMuFL single notes and rests, double whole ... 64th (index = note value 8 ... 1)
     const juce::juce_wchar notes[] = { 0, 0xE1DD, 0xE1DB, 0xE1D9, 0xE1D7, 0xE1D5, 0xE1D3, 0xE1D2, 0xE1D0 };
@@ -2073,6 +2106,8 @@ void StaffPaperEditor::buildPalettes()
     for (int d = 0; d < (int) Dynamic::Count; ++d)
         dynamics.push_back (sym (C::SetDynamic, d + 1, str ({ Glyph::dynamics[d] }), 24,
                                  juce::String (dynamicName ((Dynamic) d)) + " (sets the velocity, see Settings)"));
+    for (int d = 0; d < (int) dynamics.size(); ++d)
+        dynamics[(size_t) d].extra = d < 2 || d >= (int) dynamics.size() - 2; // pppp, ppp, fff, ffff: extras
     auto join = [] (std::vector<PaletteItem> a, std::initializer_list<PaletteItem> b) { a.insert (a.end(), b); return a; };
     const auto sharp = str ({ Glyph::sharp }), flat = str ({ Glyph::flat });
 
@@ -2082,14 +2117,44 @@ void StaffPaperEditor::buildPalettes()
               sym (C::Dot, 0, str ({ Glyph::augmentationDot }), 30, "Dot (add or remove)"),
               [&] { auto it = sym (C::None, 0, str ({ Glyph::restQuarter }), 22, "Rest switch: while on, the duration buttons enter rests (the keys stay as they are)"); it.restSwitch = true; return it; }(),
               pic (C::TieNext, 0, I::Tie, "Tie to the next note", I::ArrowRight),
-              pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft),
+              x (pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft)),
               sym (C::StartTuplet, 3, str ({ tripletDigit }), 22, "Triplet"),
               [&] { auto it = pic (C::TupletDialog, 0, I::Tuplet, "Tuplet with any ratio (5:4, 7:8...)"); it.text = "x:y"; return it; }(),
               sym (C::GraceNote, 0, str ({ 0xE562 }), 22, "Grace note"),
-              sym (C::SlashGraceNote, 0, str ({ 0xE560 }), 22, "Slashed grace note"),
-              sym (C::ToggleRest, 0, str ({ Glyph::restQuarter }), 22, "Note or rest (turn one into the other)", I::Swap),
-              pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)") }),
+              x (sym (C::SlashGraceNote, 0, str ({ 0xE560 }), 22, "Slashed grace note")),
+              x (sym (C::ToggleRest, 0, str ({ Glyph::restQuarter }), 22, "Note or rest (turn one into the other)", I::Swap)),
+              x (pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)")) }),
           entryT },
+        // Selection's own: edit (with selecting), transpose, rhythm
+        { "Edit", word ("edit"), {
+              pic (C::Copy, 0, I::Copy, "Copy"),
+              pic (C::Cut, 0, I::Cut, "Cut (rests take its place)"),
+              pic (C::Paste, 0, I::Paste, "Paste at the insertion bar"),
+              pic (C::DeleteMusic, 0, I::Cross, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")),
+              pic (C::SelectAll, 0, I::SelectAll, "Select all"),
+              x (pic (C::SelectPrev, 0, I::SelectBox, "Extend the selection left", I::ArrowLeft)),
+              x (pic (C::SelectNext, 0, I::SelectBox, "Extend the selection right", I::ArrowRight)),
+              x (pic (C::SelectMeasure, 0, I::SelectMeasure, "Select the measure")),
+              [&] { auto it = x (pic (C::MoveLayers, 0, I::Swap, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)"))); it.text = u ("1\xe2\x86\x92" "2"); return it; }(),
+              x (pic (C::HideEntry, 0, I::Hide, "Hide or show the note or rest")) },
+          selectT },
+        { "Transpose", word ("transpose"), {
+              pic (C::Transpose, 1, I::WholeStep, "Up a step (in the key)", I::ArrowUp),
+              pic (C::Transpose, 2, I::WholeStep, "Down a step (in the key)", I::ArrowDown),
+              x (pic (C::Transpose, 3, I::HalfStep, "Up a half step", I::ArrowUp)),
+              x (pic (C::Transpose, 4, I::HalfStep, "Down a half step", I::ArrowDown)),
+              pic (C::Transpose, 5, I::OctaveStep, "Up an octave", I::ArrowUp),
+              pic (C::Transpose, 6, I::OctaveStep, "Down an octave", I::ArrowDown),
+              x (pic (C::MoveToStaffAbove, 0, I::StaffUp, "Move to the staff above (on into the next track's staff)")),
+              x (pic (C::MoveToStaffBelow, 0, I::StaffDown, "Move to the staff below (on into the next track's staff)")) },
+          selectT },
+        { "Rhythm", word ("rhythm"), {
+              pic (C::DoubleDurations, 0, I::Lengthen, "Lengthen by one grid step (pushes or writes over the music after: see Settings)"),
+              pic (C::HalveDurations, 0, I::Shorten, "Shorten by one grid step"),
+              x (pic (C::MoveNoteEarlier, 0, I::MoveEarlier, "Move earlier by one grid step")),
+              x (pic (C::MoveNoteLater, 0, I::MoveLater, "Move later by one grid step (pushes or writes over the music after: see Settings)")) },
+          selectT },
+        // shared by Entry and Selection, always in this order
         { "Accidentals", word ("accidentals"), {
               sym (C::SetAccidental, 5, str ({ Glyph::doubleSharp }), 22, "Double sharp (again: back to the key)"),
               sym (C::SetAccidental, 4, sharp, 22, "Sharp (again: back to the key)"),
@@ -2098,70 +2163,43 @@ void StaffPaperEditor::buildPalettes()
               sym (C::SetAccidental, 1, str ({ Glyph::doubleFlat }), 22, "Double flat (again: back to the key)"),
               pic (C::Enharmonic, 0, I::Enharmonic, u ("Enharmonic spelling (cycles C\xe2\x99\xaf, D\xe2\x99\xad, B\xf0\x9d\x84\xaa)")) },
           bothT },
-        { "Select", word ("select"), {
-              pic (C::SelectPrev, 0, I::SelectBox, "Extend the selection left", I::ArrowLeft),
-              pic (C::SelectNext, 0, I::SelectBox, "Extend the selection right", I::ArrowRight),
-              pic (C::SelectMeasure, 0, I::SelectMeasure, "Select the measure"),
-              pic (C::SelectAll, 0, I::SelectAll, "Select all") },
-          selectT },
-        { "Edit", word ("edit"), {
-              pic (C::Copy, 0, I::Copy, "Copy"),
-              pic (C::Cut, 0, I::Cut, "Cut (rests take its place)"),
-              pic (C::Paste, 0, I::Paste, "Paste at the insertion bar"),
-              [&] { auto it = pic (C::MoveLayers, 0, I::Swap, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)")); it.text = u ("1\xe2\x86\x92" "2"); return it; }(),
-              pic (C::DeleteMusic, 0, I::Cross, u ("Delete\xe2\x80\xa6 (asks how: rests, close the gap in the measure, or in the clip)")),
-              pic (C::DeleteMeasures, 0, I::StaffMeasure, "Delete the measure (the music after it moves up)", I::Minus) },
-          selectT },
-        { "Transpose", word ("transpose"), {
-              pic (C::Transpose, 1, I::WholeStep, "Up a step (in the key)", I::ArrowUp),
-              pic (C::Transpose, 2, I::WholeStep, "Down a step (in the key)", I::ArrowDown),
-              pic (C::Transpose, 3, I::HalfStep, "Up a half step", I::ArrowUp),
-              pic (C::Transpose, 4, I::HalfStep, "Down a half step", I::ArrowDown),
-              pic (C::Transpose, 5, I::OctaveStep, "Up an octave", I::ArrowUp),
-              pic (C::Transpose, 6, I::OctaveStep, "Down an octave", I::ArrowDown),
-              pic (C::MoveToStaffAbove, 0, I::StaffUp, "Move to the staff above (on into the next track's staff)"),
-              pic (C::MoveToStaffBelow, 0, I::StaffDown, "Move to the staff below (on into the next track's staff)") },
-          selectT },
-        { "Rhythm", word ("rhythm"), {
-              pic (C::DoubleDurations, 0, I::Lengthen, "Lengthen by one grid step (pushes or writes over the music after: see Settings)"),
-              pic (C::HalveDurations, 0, I::Shorten, "Shorten by one grid step"),
-              pic (C::MoveNoteEarlier, 0, I::MoveEarlier, "Move earlier by one grid step"),
-              pic (C::MoveNoteLater, 0, I::MoveLater, "Move later by one grid step (pushes or writes over the music after: see Settings)") },
-          selectT },
-        { "Stems & beams", word ("stems & beams"), {
-              pic (C::FreezeStem, 0, I::StemFlip, "Flip stem (with the notes beamed to it; the whole selection in Select)"),
-              pic (C::AutoStem, 0, I::StemFlip, "Automatic stem direction", I::Auto),
-              pic (C::BreakJoinBeam, 0, I::BeamBreak, "Break or join the beam (in Select, beam the selection together)"),
-              pic (C::ResetBeams, 0, I::Beam, "Reset beams (by the time signature)", I::Auto),
-              pic (C::FlatBeam, 0, I::BeamFlat, "Flat beam"),
-              pic (C::HideEntry, 0, I::Hide, "Hide or show the note or rest") },
-          bothT },
-        { "Articulations & slurs", word ("articulations"), {
+        { "Articulations", word ("articulations"), {
               sym (C::Staccato, 0, str ({ Glyph::staccatoAbove }), 26, "Staccato (plays short)"),
               sym (C::Tenuto, 0, str ({ Glyph::tenutoAbove }), 26, "Tenuto (plays full length)"),
-              sym (C::Accent, 0, str ({ Glyph::accentAbove }), 26, "Accent (plays louder)"),
-              pic (C::SlurStart, 0, I::SlurStart, "Slur starts here (slurred notes connect)"),
-              pic (C::SlurEnd, 0, I::SlurEnd, "Slur ends here (the last note is lifted)") },
+              sym (C::Accent, 0, str ({ Glyph::accentAbove }), 26, "Accent (plays louder)") },
           bothT },
-        { "Dynamics", word ("dynamics"), dynamics, bothT },
-        // the Staff tool's palettes act from the measure at the insertion bar, or the selection's first measure
-        { "Octave lines", word ("octave lines"), {
+        // lines on the music: slurs and octave lines (hairpins later)
+        { "Lines", word ("lines"), {
+              pic (C::SlurStart, 0, I::SlurStart, "Slur starts here (slurred notes connect)"),
+              pic (C::SlurEnd, 0, I::SlurEnd, "Slur ends here (the last note is lifted)"),
               sym (C::OctaveLine, 5, str ({ ottava }), 18, "Automatic octave lines (past 3 ledger lines)", I::Auto),
               sym (C::OctaveLine, 1, str ({ ottavaAlta }), 18, "8va (written an octave lower, sounds where it is)"),
               sym (C::OctaveLine, 2, str ({ ottavaBassaVb }), 18, "8vb (written an octave higher)"),
-              sym (C::OctaveLine, 3, str ({ quindicesimaAlta }), 18, "15ma (written two octaves lower)"),
-              sym (C::OctaveLine, 4, str ({ quindicesimaBassaMb }), 18, "15mb (written two octaves higher)"),
-              sym (C::OctaveLine, 0, str ({ ottava }), 18, "No octave line (notes written where they sound)", I::Cross) },
-          staffT },
+              x (sym (C::OctaveLine, 3, str ({ quindicesimaAlta }), 18, "15ma (written two octaves lower)")),
+              x (sym (C::OctaveLine, 4, str ({ quindicesimaBassaMb }), 18, "15mb (written two octaves higher)")),
+              x (sym (C::OctaveLine, 0, str ({ ottava }), 18, "No octave line (notes written where they sound)", I::Cross)) },
+          bothT },
+        { "Dynamics", word ("dynamics"), dynamics, bothT },
+        { "Stems & beams", word ("stems & beams"), {
+              pic (C::FreezeStem, 0, I::StemFlip, "Flip stem (with the notes beamed to it; the whole selection in Select)"),
+              x (pic (C::AutoStem, 0, I::StemFlip, "Automatic stem direction", I::Auto)),
+              pic (C::BreakJoinBeam, 0, I::BeamBreak, "Break or join the beam (in Select, beam the selection together)"),
+              x (pic (C::ResetBeams, 0, I::Beam, "Reset beams (by the time signature)", I::Auto)),
+              x (pic (C::FlatBeam, 0, I::BeamFlat, "Flat beam")) },
+          bothT },
+        // staff and measure act at the insertion bar, or the selection's first measure.
+        // The staff tab shows the clef button, the key menus and grand staff (controls, not palette buttons).
+        { "Staff", word ("staff"), {}, bothT },
         { "Measure", word ("measure"), {
               pic (C::MeasureMenu, 0, I::StaffMeasure, u ("Measure\xe2\x80\xa6 (barlines, repeats, endings and every measure setting)"), I::Menu),
-              [&] { auto it = pic (C::MeterDialog, 0, I::None, u ("Time signature\xe2\x80\xa6 (type any meter: 7/8, (2+3)/8, 2/8+3/8...)")); it.glyph = str ({ (juce::juce_wchar) 0xE084 }) + "\n" + str ({ (juce::juce_wchar) 0xE088 }); it.staffLine = 0; return it; }() },
-          staffT },
+              [&] { auto it = pic (C::MeterDialog, 0, I::None, u ("Time signature\xe2\x80\xa6 (type any meter: 7/8, (2+3)/8, 2/8+3/8...)")); it.glyph = str ({ (juce::juce_wchar) 0xE084 }) + "\n" + str ({ (juce::juce_wchar) 0xE088 }); it.staffLine = 0; return it; }(),
+              pic (C::DeleteMeasures, 0, I::StaffMeasure, "Delete the measure (the music after it moves up)", I::Minus) },
+          bothT },
     };
+    staffPalette = 0;
+    while (staffPalette < (int) palettes.size() && palettes[(size_t) staffPalette].name != "Staff") ++staffPalette;
 
-    // "my buttons": spare buttons Graham adds from the shortcut list (in every tool; hidden while empty)
-    customPalette = (int) palettes.size();
-    palettes.push_back ({ "My buttons", word ("my buttons"), {}, allT });
+    // extras: buttons with a picture that aren't in the basic palettes; Graham adds them to his own tabs
     const std::vector<PaletteItem> spares {
         sym (C::OctaveUp, 0, str ({ ottava }), 18, "Insertion bar up an octave", I::ArrowUp),
         sym (C::OctaveDown, 0, str ({ ottava }), 18, "Insertion bar down an octave", I::ArrowDown),
@@ -2184,25 +2222,147 @@ void StaffPaperEditor::buildPalettes()
     catalogue.clear();
     for (int i = 0; i < (int) palettes.size(); ++i)
         for (const auto& it : palettes[(size_t) i].items)
-            catalogue.push_back ({ it, i, false });
+            catalogue.push_back ({ it, it.extra ? -1 : i, it.extra });
     for (const auto& it : spares)
         if (catalogueItem (it.cmd, it.arg) == nullptr)
-            catalogue.push_back ({ it, customPalette, true });
+            catalogue.push_back ({ it, -1, true });
+    fixedPalettes = (int) palettes.size();
     loadButtonChoices();
 
+    tabNameEditor.setFont (HouseLook::uiFont (12.0f));
+    tabNameEditor.setJustification (juce::Justification::centred);
+    tabNameEditor.onReturnKey = [this] { finishTabRename (true); };
+    tabNameEditor.onEscapeKey = [this] { finishTabRename (false); };
+    tabNameEditor.onFocusLost = [this] { finishTabRename (true); };
+    addChildComponent (tabNameEditor);
+    rebuildTabs();
+    showPalette (firstPaletteFor (proc.tool));
+}
+
+// the tabs: the fixed palettes, then one per custom tab (its name, or a star while it has none)
+void StaffPaperEditor::rebuildTabs()
+{
+    palettes.resize ((size_t) fixedPalettes);
+    {
+        // the custom bar: one palette whose tab names the bar shown (the custom picture while it has no name); a click picks a bar
+        const int ci = customIndexOf (fixedPalettes);
+        const auto name = ci >= 0 ? customTabs[(size_t) ci].name : juce::String();
+        Palette pal { name.isEmpty() ? juce::String ("My tools") : name, {}, {}, 0 };
+        pal.tab = PaletteItem { Command::None, 0, name, {}, 0, 0, name.isEmpty() ? Icon::Custom : Icon::None, {} };
+        palettes.push_back (pal);
+    }
+    for (auto& t : paletteTabs) removeChildComponent (t.get());
+    paletteTabs.clear();
     for (int i = 0; i < (int) palettes.size(); ++i)
     {
         auto b = makeButton (palettes[(size_t) i].tab);
         b->setRadioGroupId (88);
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
-        b->setTooltip (palettes[(size_t) i].name + " palette");
+        b->setTooltip (palettes[(size_t) i].name + (i >= fixedPalettes ? " (your own bar: click to pick, add, rename or delete a bar)" : " palette"));
         b->setTitle (palettes[(size_t) i].name);
-        b->onClick = [this, i] { showPalette (i); };
+        b->onClick = [this, i] { tabClicked (i); };
+        if (i == customPalette()) b->onRightClick = [this] { showCustomMenu(); };
         addAndMakeVisible (*b);
         paletteTabs.push_back (std::move (b));
     }
-    showPalette (firstPaletteFor (proc.tool));
+    if (openPalette >= (int) palettes.size()) openPalette = 0;
+}
+
+void StaffPaperEditor::tabClicked (int index)
+{
+    if (index == customPalette()) { showPalette (index); showCustomMenu(); return; }
+    showPalette (index);
+}
+
+void StaffPaperEditor::setCustomShown (bool on)
+{
+    customShown = on;
+    if (on)
+    {
+        if (customTabs.empty()) { customTabs.push_back ({}); saveButtonChoices(); rebuildTabs(); }
+        showPalette (customPalette());
+        // an empty bar: straight to the shortcut list, where a click on a picture adds it
+        const int ci = customIndexOf (customPalette());
+        if (ci >= 0 && customTabs[(size_t) ci].keys.empty() && ! overlay) showCommandsWindow();
+    }
+    else
+    {
+        const int last = lastPalette[(size_t) proc.tool];
+        showPalette (last >= 0 && last < fixedPalettes && paletteForTool (last) ? last : firstPaletteFor (proc.tool));
+    }
+    refreshToolbar();
+}
+
+// the custom button's menu (also the bar name's): pick a bar, make a new one, rename or delete this one
+void StaffPaperEditor::showCustomMenu()
+{
+    juce::PopupMenu m;
+    const int cur = customIndexOf (customPalette());
+    for (int ci = 0; ci < (int) customTabs.size(); ++ci)
+    {
+        const auto& n = customTabs[(size_t) ci].name;
+        m.addItem (n.isEmpty() ? juce::String ("Bar ") + juce::String (ci + 1) + " (no name yet)" : n, true, customShown && ci == cur, [this, ci] {
+            lastCustom = ci;
+            customScroll = 0;
+            rebuildTabs();
+            setCustomShown (true);
+        });
+    }
+    if (! customTabs.empty()) m.addSeparator();
+    m.addItem ("New bar", [this] {
+        customTabs.push_back ({});
+        lastCustom = (int) customTabs.size() - 1;
+        saveButtonChoices();
+        rebuildTabs();
+        setCustomShown (true);
+        startTabRename (lastCustom);
+    });
+    if (cur >= 0)
+    {
+        m.addItem ("Rename this bar", [this, cur] { if (! customShown) setCustomShown (true); startTabRename (cur); });
+        m.addItem ("Delete this bar", [this, cur] {
+            customTabs.erase (customTabs.begin() + cur);
+            lastCustom = 0;
+            saveButtonChoices();
+            rebuildTabs();
+            setCustomShown (! customTabs.empty() && customShown);
+        });
+    }
+    m.addItem ("Add buttons... (in the shortcut list, click a picture)", [this] { showCommandsWindow(); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&customButton));
+}
+
+void StaffPaperEditor::startTabRename (int ci)
+{
+    const int index = customPalette();
+    if (index >= (int) paletteTabs.size() || ci >= (int) customTabs.size()) return;
+    lastCustom = ci;
+    renamingTab = ci;
+    auto r = paletteTabs[(size_t) index]->getBounds();
+    tabNameEditor.setBounds (r.withSizeKeepingCentre (std::max (110, r.getWidth()), r.getHeight()));
+    tabNameEditor.setText (customTabs[(size_t) ci].name, false);
+    tabNameEditor.setTextToShowWhenEmpty ("Tab name", look.palette().muted);
+    tabNameEditor.setVisible (true);
+    tabNameEditor.toFront (true);
+    tabNameEditor.selectAll();
+    tabNameEditor.grabKeyboardFocus();
+}
+
+void StaffPaperEditor::finishTabRename (bool keep)
+{
+    if (renamingTab < 0) return;
+    const int ci = renamingTab;
+    renamingTab = -1;
+    tabNameEditor.setVisible (false);
+    if (keep && ci < (int) customTabs.size())
+    {
+        customTabs[(size_t) ci].name = tabNameEditor.getText().trim().removeCharacters ("\r\n");
+        saveButtonChoices();
+        rebuildTabs();
+        showPalette (customPalette());
+    }
+    staff.grabKeyboardFocus();
 }
 
 void StaffPaperEditor::setGridSize (int g)
@@ -2246,18 +2406,20 @@ std::unique_ptr<IconButton> StaffPaperEditor::makeButton (const PaletteItem& it)
 int StaffPaperEditor::firstPaletteFor (int tool) const
 {
     for (int i = 0; i < (int) palettes.size(); ++i)
-        if ((palettes[(size_t) i].tools & (1 << tool)) && paletteHasButtons (i)) return i;
+        if (i != customPalette() && (palettes[(size_t) i].tools & (1 << tool)) && paletteHasButtons (i)) return i;
     return 0;
 }
 
 bool StaffPaperEditor::paletteForTool (int index) const
 {
     if (index < 0 || index >= (int) palettes.size()) return false;
+    if (customShown) return index == customPalette();
     return (palettes[(size_t) index].tools & (1 << proc.tool)) != 0 && paletteHasButtons (index);
 }
 
 bool StaffPaperEditor::paletteHasButtons (int index) const
 {
+    if (index == customPalette() || index == staffPalette) return true; // the custom bar shows even while empty
     for (const auto& c : catalogue)
         if (c.home == index && buttonShown (c)) return true;
     return false;
@@ -2275,10 +2437,15 @@ const StaffPaperEditor::CatalogueItem* StaffPaperEditor::catalogueItem (Command 
     return nullptr;
 }
 
+// lit in the shortcut list: in its own palette, or in any custom tab
 bool StaffPaperEditor::buttonShown (const CatalogueItem& c) const
 {
-    const auto k = c.item.restSwitch ? juce::String ("RestSwitch 0") : buttonKey (c.item.cmd, c.item.arg);
-    return c.spare ? buttonsAdded.count (k) > 0 : buttonsHidden.count (k) == 0;
+    if (c.item.restSwitch) return true;
+    const auto k = buttonKey (c.item.cmd, c.item.arg);
+    if (c.home >= 0 && buttonsHidden.count (k) == 0) return true;
+    for (const auto& ct : customTabs)
+        if (std::find (ct.keys.begin(), ct.keys.end(), k) != ct.keys.end()) return true;
+    return false;
 }
 
 std::vector<int> StaffPaperEditor::pictureArgs (Command c) const
@@ -2299,16 +2466,72 @@ std::unique_ptr<IconButton> StaffPaperEditor::pictureFor (Command c, int arg) co
     return b;
 }
 
+// a click on a picture in the shortcut list: a basic button goes in or out of its own palette; an extra one
+// goes into the custom tab used last (made if there is none), or out of every custom tab
 void StaffPaperEditor::toggleButton (Command c, int arg)
 {
     const auto* it = catalogueItem (c, arg);
     if (it == nullptr) return;
     const auto k = buttonKey (c, arg);
-    auto& set = it->spare ? buttonsAdded : buttonsHidden;
-    if (set.count (k)) set.erase (k);
-    else set.insert (k);
+    if (it->home >= 0)
+    {
+        if (buttonsHidden.count (k)) buttonsHidden.erase (k);
+        else buttonsHidden.insert (k);
+    }
+    else if (buttonShown (*it))
+    {
+        for (auto& ct : customTabs) ct.keys.erase (std::remove (ct.keys.begin(), ct.keys.end(), k), ct.keys.end());
+    }
+    else
+    {
+        if (customTabs.empty()) { customTabs.push_back ({}); rebuildTabs(); }
+        lastCustom = juce::jlimit (0, (int) customTabs.size() - 1, lastCustom);
+        customTabs[(size_t) lastCustom].keys.push_back (k);
+    }
     saveButtonChoices();
     showPalette (paletteForTool (openPalette) ? openPalette : firstPaletteFor (proc.tool));
+}
+
+// a right-click on a picture: choose which tabs it sits in
+void StaffPaperEditor::showButtonMenu (Command c, int arg, std::function<void()> done)
+{
+    const auto* it = catalogueItem (c, arg);
+    if (it == nullptr) return;
+    const auto k = buttonKey (c, arg);
+    juce::PopupMenu m;
+    auto after = [this, done] {
+        saveButtonChoices();
+        rebuildTabs();
+        showPalette (paletteForTool (openPalette) ? openPalette : firstPaletteFor (proc.tool));
+        if (done) done();
+    };
+    if (it->home >= 0)
+    {
+        const bool in = buttonsHidden.count (k) == 0;
+        m.addItem ("In " + palettes[(size_t) it->home].name.toLowerCase(), true, in, [this, k, in, after] {
+            if (in) buttonsHidden.insert (k); else buttonsHidden.erase (k);
+            after();
+        });
+        m.addSeparator();
+    }
+    for (int ci = 0; ci < (int) customTabs.size(); ++ci)
+    {
+        auto& keys = customTabs[(size_t) ci].keys;
+        const bool in = std::find (keys.begin(), keys.end(), k) != keys.end();
+        const auto name = customTabs[(size_t) ci].name.isEmpty() ? juce::String ("Bar ") + juce::String (ci + 1) + " (no name yet)" : customTabs[(size_t) ci].name;
+        m.addItem (name, true, in, [this, ci, k, in, after] {
+            auto& ks = customTabs[(size_t) ci].keys;
+            if (in) ks.erase (std::remove (ks.begin(), ks.end(), k), ks.end());
+            else { ks.push_back (k); lastCustom = ci; }
+            after();
+        });
+    }
+    m.addItem ("New bar with this button", [this, k, after] {
+        customTabs.push_back ({ {}, { k } });
+        lastCustom = (int) customTabs.size() - 1;
+        after();
+    });
+    m.showMenuAsync (juce::PopupMenu::Options());
 }
 
 juce::File StaffPaperEditor::buttonsFile() const
@@ -2316,29 +2539,37 @@ juce::File StaffPaperEditor::buttonsFile() const
     return proc.keyMapFile().getSiblingFile ("palette-buttons.txt");
 }
 
-// one line per choice that differs from the plain palettes: "hide <Command> <arg>" or "add <Command> <arg>"
+// the shared file: "hide <Command> <arg>" for basic buttons taken out; "tab <name>" starts a custom tab,
+// "button <Command> <arg>" lines after it are its buttons in order
 void StaffPaperEditor::loadButtonChoices()
 {
     buttonsHidden.clear();
-    buttonsAdded.clear();
+    customTabs.clear();
     const auto f = buttonsFile();
     buttonsFileTime = f.existsAsFile() ? f.getLastModificationTime().toMilliseconds() : 0;
     if (! f.existsAsFile()) return;
-    for (const auto& line : juce::StringArray::fromLines (f.loadFileAsString()))
+    for (const auto& raw : juce::StringArray::fromLines (f.loadFileAsString()))
     {
-        const auto t = juce::StringArray::fromTokens (line.trim(), " ", "");
+        const auto line = raw.trim();
+        if (line.startsWith ("tab")) { customTabs.push_back ({ line.fromFirstOccurrenceOf ("tab", false, false).trim(), {} }); continue; }
+        const auto t = juce::StringArray::fromTokens (line, " ", "");
         if (t.size() != 3) continue;
         const auto k = t[1] + " " + juce::String (t[2].getIntValue());
         if (t[0] == "hide") buttonsHidden.insert (k);
-        else if (t[0] == "add") buttonsAdded.insert (k);
+        else if (t[0] == "button" && ! customTabs.empty()) customTabs.back().keys.push_back (k);
     }
+    lastCustom = juce::jlimit (0, std::max (0, (int) customTabs.size() - 1), lastCustom);
 }
 
 void StaffPaperEditor::saveButtonChoices()
 {
-    juce::String out ("# Palette buttons: changes from the plain palettes, made in the shortcut list (shared by every instance)\n");
+    juce::String out ("# Palette buttons, made in the shortcut list and shared by every instance\n");
     for (const auto& k : buttonsHidden) out << "hide " << k << "\n";
-    for (const auto& k : buttonsAdded) out << "add " << k << "\n";
+    for (const auto& ct : customTabs)
+    {
+        out << "tab " << ct.name << "\n";
+        for (const auto& k : ct.keys) out << "button " << k << "\n";
+    }
     auto f = buttonsFile();
     f.getParentDirectory().createDirectory();
     f.replaceWithText (out);
@@ -2348,14 +2579,24 @@ void StaffPaperEditor::saveButtonChoices()
 void StaffPaperEditor::showPalette (int index)
 {
     openPalette = index;
-    lastPalette[(size_t) proc.tool] = index;
+    if (index != customPalette()) lastPalette[(size_t) proc.tool] = index;
     for (int i = 0; i < (int) paletteTabs.size(); ++i)
         paletteTabs[(size_t) i]->setToggleState (i == index, juce::dontSendNotification);
     paletteButtons.clear();
-    for (const auto& entry : catalogue)
+    std::vector<const CatalogueItem*> items;
+    if (const int ci = customIndexOf (index); ci >= 0 && ci < (int) customTabs.size())
     {
-        if (entry.home != index || ! buttonShown (entry)) continue;
-        auto it = entry.item;
+        for (const auto& k : customTabs[(size_t) ci].keys)
+            for (const auto& e : catalogue)
+                if (buttonKey (e.item.cmd, e.item.arg) == k && ! e.item.restSwitch) { items.push_back (&e); break; }
+    }
+    else
+        for (const auto& e : catalogue)
+            if (e.home == index && buttonShown (e) && (e.item.restSwitch || buttonsHidden.count (buttonKey (e.item.cmd, e.item.arg)) == 0))
+                items.push_back (&e);
+    for (const auto* entry : items)
+    {
+        auto it = entry->item;
         // with the rest switch on, the durations show and enter rests
         if (restEntry && it.restGlyph.isNotEmpty())
         {
@@ -2398,10 +2639,12 @@ void StaffPaperEditor::showCommandsWindow()
     panel->pictureFor = [this] (Command c, int a) { return pictureFor (c, a); };
     panel->pictureArgs = [this] (Command c) { return pictureArgs (c); };
     panel->togglePicture = [this] (Command c, int a) { toggleButton (c, a); };
+    panel->pictureMenu = [this] (Command c, int a, std::function<void()> done) { showButtonMenu (c, a, std::move (done)); };
     panel->resetPictures = [this] {
         buttonsHidden.clear();
-        buttonsAdded.clear();
+        customTabs.clear();
         saveButtonChoices();
+        rebuildTabs();
         showPalette (paletteForTool (openPalette) ? openPalette : firstPaletteFor (proc.tool));
     };
     panel->build();
@@ -2716,8 +2959,9 @@ void StaffPaperEditor::resized()
         placeL (left, gridButton, gridButton.idealWidth(), 12);
         placeL (left, entryTool, fit (entryTool), 0);
         placeL (left, selectTool, fit (selectTool), 0);
-        placeL (left, staffTool, fit (staffTool), 0);
-        const int toolsRight = staffTool.getRight();
+        staffTool.setVisible (false);
+        placeL (left, customButton, fit (customButton), 0);
+        const int toolsRight = customButton.getRight();
         auto right = b;
         placeR (right, scoreButton, fit (scoreButton), 0);
         const int layersW = 44 + 6 + kLayers * 34;
@@ -2733,15 +2977,11 @@ void StaffPaperEditor::resized()
         auto b = row (r.removeFromTop (kPaletteH));
         // the tool's own controls first: Insert for Entry, the grid for Select, clef, key and grand staff for Staff
         std::vector<Item> lead;
-        if (proc.tool == 2)
-        {
-            // clef and tonic: the same square
-            lead.push_back ({ &clefButton, b.getHeight(), 8 });
-            lead.push_back ({ &tonicButton, b.getHeight(), 4 });
-            lead.push_back ({ &scaleBox, 150, 8 });
-            lead.push_back ({ &grandStaffButton, fit (grandStaffButton), 0 });
-        }
-        else if (proc.tool == 0)
+        const bool staffTab = openPalette == staffPalette && ! customShown;
+        for (juce::Component* c : { (juce::Component*) &clefButton, (juce::Component*) &tonicButton, (juce::Component*) &scaleBox,
+                                    (juce::Component*) &grandStaffButton })
+            c->setVisible (staffTab);
+        if (proc.tool == 0)
         {
             lead.push_back ({ &insertButton, fit (insertButton), 6 });
             lead.push_back ({ &frameButton, fit (frameButton), 0 });
@@ -2775,7 +3015,55 @@ void StaffPaperEditor::resized()
         const int extra = juce::jlimit (-12, 26, room < 0 ? (room - n + 1) / n : room / n);
         std::vector<Item> buttons;
         for (auto& pb : paletteButtons) buttons.push_back ({ pb.get(), std::max (30, std::max (38, pb->idealWidth()) + extra), gapButtons });
-        if (lead.empty()) layoutRow (b, { tabs, buttons }, separators, true);
+        if (staffTab)
+        {
+            // the staff tab: the clef and the tonic (the same square), the scale menu, grand staff
+            buttons.push_back ({ &clefButton, b.getHeight(), 8 });
+            buttons.push_back ({ &tonicButton, b.getHeight(), 4 });
+            buttons.push_back ({ &scaleBox, 150, 8 });
+            buttons.push_back ({ &grandStaffButton, fit (grandStaffButton), 0 });
+        }
+        customLock.setVisible (false);
+        customDrag.setVisible (false);
+        if (customShown && ! paletteButtons.empty())
+        {
+            // the My tools bar: whole buttons at their own size; what doesn't fit waits beyond the edge
+            const int bw = 44;
+            customStep = bw + gapButtons;
+            int fixedW = leadW + (lead.empty() ? 0 : 20) + tabsW + 20;
+            const int all = (int) paletteButtons.size();
+            int fits = std::max (1, (b.getWidth() - fixedW + gapButtons) / customStep);
+            const bool overflow = fits < all;
+            if (overflow) fits = std::max (1, (b.getWidth() - fixedW - 40 - 12 + gapButtons) / customStep);
+            customFits = fits;
+            customScroll = juce::jlimit (0, std::max (0, all - fits), customScroll);
+            if (! overflow) { customScroll = 0; customUnlocked = false; customLock.setIcon (Icon::Lock); customLock.setToggleState (false, juce::dontSendNotification); }
+            buttons.clear();
+            for (int k = 0; k < all; ++k)
+            {
+                auto& pb = paletteButtons[(size_t) k];
+                const bool in = k >= customScroll && k < customScroll + fits;
+                pb->setVisible (in);
+                pb->setEnabled (! customUnlocked);
+                if (in) buttons.push_back ({ pb.get(), bw, gapButtons });
+                else pb->setBounds ({});
+            }
+            if (lead.empty()) layoutRow (b, { tabs, buttons }, separators, true);
+            else layoutRow (b, { lead, tabs, buttons }, separators, true);
+            if (overflow)
+            {
+                customLock.setVisible (true);
+                customLock.setBounds (b.getRight() - 40, b.getY(), 40, b.getHeight());
+                if (customUnlocked)
+                {
+                    const auto first = buttons.front().c->getBounds(), last = buttons.back().c->getBounds();
+                    customDrag.setBounds (first.getUnion (last));
+                    customDrag.setVisible (true);
+                    customDrag.toFront (false);
+                }
+            }
+        }
+        else if (lead.empty()) layoutRow (b, { tabs, buttons }, separators, true);
         else layoutRow (b, { lead, tabs, buttons }, separators, true);
         separators.clear(); // no divider lines (Graham: they look like mistakes)
     }
@@ -2929,6 +3217,7 @@ void StaffPaperEditor::timerCallback()
         if (t != buttonsFileTime)
         {
             loadButtonChoices();
+            rebuildTabs();
             showPalette (paletteForTool (openPalette) ? openPalette : firstPaletteFor (proc.tool));
         }
     }
@@ -3205,7 +3494,8 @@ void StaffPaperEditor::editTrack (uint64_t uid, int clip)
 void StaffPaperEditor::setTool (int tool)
 {
     // Entry and Staff work at the insertion bar in the entry frame; Select works on a selection without it
-    proc.tool = juce::jlimit (0, 2, tool);
+    proc.tool = juce::jlimit (0, 1, tool);
+    if (customShown) { customShown = false; showPalette (lastPalette[(size_t) proc.tool] >= 0 && lastPalette[(size_t) proc.tool] < fixedPalettes ? lastPalette[(size_t) proc.tool] : firstPaletteFor (proc.tool)); }
     const bool select = proc.tool == 1;
     staff.setTool (select ? StaffView::Tool::Select : StaffView::Tool::Entry);
     if (editor && editor->frameActive() == select) editor->setFrameActive (! select);

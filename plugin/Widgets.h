@@ -22,7 +22,9 @@ enum class Icon
     // small corner badges (drawn on top of a picture)
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure,
     Velocity, // three velocity nodes on stems, as in the lane
-    NoteBadge, UpDown // a small note (sounds as entered); an up-and-down arrow (sounds as you move)
+    NoteBadge, UpDown, // a small note (sounds as entered); an up-and-down arrow (sounds as you move)
+    Unlock, // an open padlock (the My tools bar can be dragged sideways)
+    Custom // the custom bar: four small button tiles, one of them a plus (build your own bar)
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).
@@ -64,12 +66,27 @@ public:
     void setGrid (int g) { gridValue = g; repaint(); }
     // Text in the glyph font only (e.g. dynamics), no icon.
     bool toggleLook = false; // muted when off, accent when on, even if it doesn't toggle itself
+    // a right-click (or Ctrl-click) calls this instead of clicking the button
+    std::function<void()> onRightClick;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (onRightClick && e.mods.isPopupMenu()) { rightDown = true; return; }
+        rightDown = false;
+        juce::Button::mouseDown (e);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (rightDown) { rightDown = false; if (onRightClick && contains (e.getPosition())) onRightClick(); return; }
+        juce::Button::mouseUp (e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! rightDown) juce::Button::mouseDrag (e); }
 
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
     int idealWidth() const;
 
 private:
     Icon icon, badge = Icon::None;
+    bool rightDown = false;
     int staffLine = -1, gridValue = 0;
     juce::String glyph;
     float glyphSize = 0, glyphY = 0;

@@ -343,7 +343,7 @@ void StaffPaperProcessor::applyState (const juce::String& text)
         if (! Project::fromText (pe->getAllSubText().toStdString(), p, &err)) return;
     darkMode = xml->getBoolAttribute ("dark", true);
     // saved settings are checked once, here, so the rest of the plug-in can trust them
-    tool = juce::jlimit (0, 2, xml->getIntAttribute ("tool", 0));
+    tool = juce::jlimit (0, 1, xml->getIntAttribute ("tool", 0)); // the old Staff tool (2) is gone: its tabs are in Entry
     grid = juce::jlimit (0, 10, xml->getIntAttribute ("grid", 0));
     overflow = juce::jlimit (0, 4, xml->getIntAttribute ("overflow", 0));
     deleteMode = juce::jlimit (0, 3, xml->getIntAttribute ("delete", 0));

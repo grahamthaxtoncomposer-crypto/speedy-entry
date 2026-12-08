@@ -66,6 +66,21 @@ private:
 
     // main toolbar
     IconButton entryTool { Icon::Pencil }, selectTool { Icon::Arrow }, staffTool { Icon::Staff };
+    IconButton customButton { Icon::Custom }; // Graham's own button bars (presets), beside the tools; right-click picks one
+    bool customShown = false;              // the palette row shows the custom bar (the mouse keeps the tool's way)
+    // A bar longer than the row shows the buttons that fit; unlocked, a drag sideways scrolls it a whole button
+    // at a time (the buttons don't act while unlocked)
+    IconButton customLock { Icon::Lock };
+    bool customUnlocked = false;
+    int customScroll = 0, customFits = 0;
+    struct DragStrip : public juce::Component
+    {
+        std::function<void (int dx, bool start)> onDrag;
+        void mouseDown (const juce::MouseEvent&) override { if (onDrag) onDrag (0, true); }
+        void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (e.getDistanceFromDragStartX(), false); }
+    };
+    DragStrip customDrag;
+    int customDragFrom = 0, customStep = 44;
     IconButton insertButton { Icon::Insert };
     IconButton frameButton { Icon::None, "esc" }; // leave the entry frame, or go back into the last measure
     IconButton layerButtons[staffpaper::kLayers];
@@ -95,6 +110,7 @@ private:
         int staffLine = -1; // glyph drawn on five staff lines (clefs, time signatures)
         juce::String restGlyph; // a duration: the rest picture shown while the rest switch is on
         bool restSwitch = false; // the rest switch itself (durations then enter rests)
+        bool extra = false; // not in the basic palettes: added to a custom bar from the shortcut list
     };
     struct Palette
     {
@@ -115,16 +131,34 @@ private:
     // Every button there is, with the palette it lives in. Palette buttons show unless hidden; spare buttons
     // (commands with a picture but no palette of their own) show in "my buttons" once added. The choices are
     // made in the shortcut list and shared by every instance (a file beside the key map).
+    // home: the palette a basic button sits in; extras (home -1) show only in custom tabs
     struct CatalogueItem { PaletteItem item; int home; bool spare; };
     std::vector<CatalogueItem> catalogue;
-    std::set<juce::String> buttonsHidden, buttonsAdded;
-    int customPalette = -1;
+    std::set<juce::String> buttonsHidden; // basic buttons taken out of their palette
+    // Graham's own tabs, as many as he likes: a name (empty: the custom picture) and the buttons in his order
+    struct CustomTab { juce::String name; std::vector<juce::String> keys; };
+    std::vector<CustomTab> customTabs;
+    int lastCustom = 0;      // the custom tab a click in the shortcut list adds to
+    int fixedPalettes = 0;   // palettes before the custom bar
+    int staffPalette = -1;   // the staff tab: shows the clef, key and grand staff controls
     juce::int64 buttonsFileTime = 0;
+    juce::TextEditor tabNameEditor;
+    int renamingTab = -1;
+    juce::uint32 lastTabClick = 0;
+    void rebuildTabs();
+    void tabClicked (int index);
+    void showCustomMenu();
+    void setCustomShown (bool on);
+    int customPalette() const { return fixedPalettes; }
+    void startTabRename (int custom);
+    void finishTabRename (bool keep);
+    int customIndexOf (int palette) const { return palette == fixedPalettes && ! customTabs.empty() ? juce::jlimit (0, (int) customTabs.size() - 1, lastCustom) : -1; }
 public:
     static juce::String buttonKey (staffpaper::Command, int arg);
     const CatalogueItem* catalogueItem (staffpaper::Command, int arg) const;
     bool buttonShown (const CatalogueItem&) const;
     void toggleButton (staffpaper::Command, int arg);
+    void showButtonMenu (staffpaper::Command, int arg, std::function<void()> done);
     std::vector<int> pictureArgs (staffpaper::Command) const;
     std::unique_ptr<IconButton> pictureFor (staffpaper::Command, int arg) const;
 private:
