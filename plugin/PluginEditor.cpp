@@ -1808,15 +1808,15 @@ void StaffPaperEditor::refreshToolbar()
         for (int l = 0; l < kLayers; ++l)
             layerButtons[l].setToggleState (editor->cursor().layer == l, juce::dontSendNotification);
         const auto& sc = shownScore();
-        const auto& c = editor->cursor();
-        const auto clef = sc.clefAtEntry (c.staff, c.measure, c.entry, c.layer);
+        juce::String where;
+        const auto clef = clefTarget (where);
         juce::juce_wchar g = Glyph::gClef;
         float gy = 2.0f;
         if (clef == Clef::Bass || clef == Clef::Bass8vb || clef == Clef::Bass8va || clef == Clef::Baritone) { g = Glyph::fClef; gy = -3.0f; }
         else if (clef == Clef::Alto || clef == Clef::Tenor || clef == Clef::Soprano || clef == Clef::MezzoSoprano) { g = Glyph::cClef; gy = 0.0f; }
         clefButton.setGlyph (juce::String::charToString (g), 0, 0);
         clefButton.setStaffLine (g == Glyph::fClef ? 3 : g == Glyph::cClef ? (clef == Clef::Tenor ? 3 : 2) : 1);
-        clefButton.setTooltip (juce::String (clefName (clef)) + " clef at the insertion bar (click to change)");
+        clefButton.setTooltip (juce::String (clefName (clef)) + " clef " + where + " (click to change)");
         grandStaffButton.setToggleState (sc.isGrandStaff(), juce::dontSendNotification);
         {
             // the key in force at that measure; a Bitwig scale outside the own list is still shown (when synced)
@@ -2044,14 +2044,39 @@ void StaffPaperEditor::showOverflowWindow()
     overlay->grabKeyboardFocus();
 }
 
+// The clef the clef button and menu act on: a clef picked on the staff, else the one where the
+// selection starts or at the insertion bar. On a grand staff, says which staff.
+Clef StaffPaperEditor::clefTarget (juce::String& where)
+{
+    const auto& sc = shownScore();
+    const bool grand = sc.isGrandStaff();
+    auto staffName = [grand] (int st) { return grand ? juce::String (st == 0 ? " on the upper staff" : " on the lower staff") : juce::String(); };
+    int st = 0, l = 0, m = 0, i = -1;
+    if (staff.pickedClef (st, l, m, i) && st < (int) sc.staves.size() && m < sc.numMeasures())
+    {
+        where = "picked" + staffName (st);
+        return i < 0 ? sc.clefAt (st, m) : sc.clefAtEntry (st, m, i, l);
+    }
+    const auto& sel = editor->selection();
+    if (sel.active)
+    {
+        const int sm = juce::jlimit (0, juce::jmax (0, sc.numMeasures() - 1), sc.measureAtTick (sel.start));
+        where = "where the selection starts" + (sel.staffFrom != sel.staffTo ? juce::String (" (each staff)") : staffName (sel.staffFrom));
+        return sc.clefAt (sel.staffFrom, sm);
+    }
+    const auto& c = editor->cursor();
+    where = "at the insertion bar" + staffName (c.staff);
+    return sc.clefAtEntry (c.staff, c.measure, c.entry, c.layer);
+}
+
 void StaffPaperEditor::showClefMenu()
 {
     if (! editor) return;
     juce::PopupMenu m;
-    m.addSectionHeader ("Clef at the insertion bar");
+    juce::String where;
+    const auto cur = clefTarget (where);
+    m.addSectionHeader ("Clef " + where);
     static const char* names[] = { "Treble", "Bass", "Alto", "Tenor", "Treble 8vb", "Treble 8va", "Bass 8vb", "Bass 8va" };
-    const auto cur = shownScore().clefAtEntry (editor->cursor().staff, editor->cursor().measure, editor->cursor().entry,
-                                                               editor->cursor().layer);
     static const Clef clefs[] = { Clef::Treble, Clef::Bass, Clef::Alto, Clef::Tenor, Clef::Treble8vb, Clef::Treble8va, Clef::Bass8vb, Clef::Bass8va };
     for (int i : { 0, 2, 3, 1, 4, 5, 6, 7 }) // the usual order: treble, alto, tenor, bass, then the octave clefs
     {
@@ -3121,11 +3146,11 @@ void StaffPaperEditor::resized()
         for (auto& pb : paletteButtons) buttons.push_back ({ pb.get(), std::max (30, std::max (38, pb->idealWidth()) + extra), gapButtons });
         if (staffTab)
         {
-            // the staff tab: the clef and the tonic (the same square), the scale menu, grand staff
+            // the staff tab: grand staff, the clef and the tonic (the same square), the scale menu
+            buttons.push_back ({ &grandStaffButton, fit (grandStaffButton), 8 });
             buttons.push_back ({ &clefButton, b.getHeight(), 8 });
             buttons.push_back ({ &tonicButton, b.getHeight(), 4 });
-            buttons.push_back ({ &scaleBox, 150, 8 });
-            buttons.push_back ({ &grandStaffButton, fit (grandStaffButton), 0 });
+            buttons.push_back ({ &scaleBox, 150, 0 });
         }
         customLock.setVisible (false);
         customDrag.setVisible (false);
