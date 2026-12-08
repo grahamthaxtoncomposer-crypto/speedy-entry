@@ -1615,6 +1615,15 @@ static void testClipPlayModes()
     CHECK (p.nextAfter (0) == 1);
     CHECK (p.nextAfter (1, 0) == 0 && p.nextAfter (1, 1) == 3 && p.nextAfter (1, 5) == 3);
     CHECK (p.nextAfter (2) == -1 && p.nextAfter (3) == -1);
+    // a pass can go on to the next clip in the list, or stop
+    p.clips[0].goTo = { p.clips[0].id, Clip::kGoNext, Clip::kGoStop };
+    CHECK (p.nextAfter (0, 0) == 0 && p.nextAfter (0, 1) == 1 && p.nextAfter (0, 2) == -1 && p.nextAfter (0, 9) == -1);
+    {
+        Project r;
+        std::string e2;
+        CHECK (Project::fromText (p.toText(), r, &e2) && r.clips[0].goTo.size() == 3 && r.clips[0].goTo[1] == Clip::kGoNext);
+    }
+    p.clips[0].goTo.clear();
 
     Project q;
     std::string err;

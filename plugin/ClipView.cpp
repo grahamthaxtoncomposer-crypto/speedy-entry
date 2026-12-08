@@ -292,9 +292,14 @@ void ClipView::paint (juce::Graphics& g)
         if (prj->songClip == i) marks << "song";
         else if (c.mode == PlayMode::Next && ! c.goTo.empty())
         {
-            const int to = prj->indexOfId (c.goTo.front());
-            marks << "to " << (to >= 0 ? juce::String (to + 1) : juce::String ("-"));
-            if (c.goTo.size() > 1) marks << "+";
+            // where it goes: "to 3", "to 3, 5, stop"
+            juce::StringArray to;
+            for (auto g : c.goTo)
+            {
+                const int k = prj->indexOfId (g);
+                to.add (g == Clip::kGoNext ? juce::String ("next") : k >= 0 ? juce::String (k + 1) : juce::String ("stop"));
+            }
+            marks << "to " << to.joinIntoString (",");
         }
         if (hasOwnName (i))
         {
@@ -645,49 +650,65 @@ void ClipView::showClipMenu (int i)
     m.addItem ("Once (plays, then stops)", true, mode == PlayMode::Once, [this, i] { setMode (i, PlayMode::Once); });
     m.addItem ("Next (goes on to another clip)", true, mode == PlayMode::Next, [this, i] { setMode (i, PlayMode::Next); });
     {
-        // Go to: where a Next clip goes, one choice per pass (the first time it ends, the second...);
-        // after the last pass the last choice holds, so a pass to another clip ends a repeat
+        // Go to: where a Next clip goes each time it ends: 1st pass, 2nd pass... (Add pass adds one). Each pass goes
+        // to a clip, to the next clip in the list, or stops; after the last pass the last one holds, so a pass that
+        // goes on (or stops) is how a repeat ends
         juce::PopupMenu go;
         auto& goTo = prj->clips[(size_t) i].goTo;
         const int n = (int) prj->clips.size();
-        go.addItem ("The next clip in the list", true, goTo.empty(), [this, i, changed] {
+        go.addItem ("No passes: the next clip in the list", true, goTo.empty(), [this, i, changed] {
             prj->clips[(size_t) i].goTo.clear();
             prj->clips[(size_t) i].mode = PlayMode::Next;
             changed();
         });
-        auto clipList = [this, i, n, changed] (int pass) {
+        auto ordinal = [] (int k) {
+            const int t = k % 100;
+            const char* suf = (t >= 11 && t <= 13) ? "th" : k % 10 == 1 ? "st" : k % 10 == 2 ? "nd" : k % 10 == 3 ? "rd" : "th";
+            return juce::String (k) + suf;
+        };
+        auto targetName = [this] (uint32_t to) {
+            if (to == Clip::kGoNext) return juce::String ("the next clip in the list");
+            if (to == Clip::kGoStop) return juce::String ("Stop");
+            const int k = prj->indexOfId (to);
+            return k >= 0 ? juce::String (k + 1) + "  " + nameOf (*prj, k) : juce::String ("Stop (that clip was deleted)");
+        };
+        auto choices = [this, i, n, changed] (int pass) {
             juce::PopupMenu list;
             const auto& g = prj->clips[(size_t) i].goTo;
+            auto pick = [this, i, pass, changed] (uint32_t to) {
+                auto& gg = prj->clips[(size_t) i].goTo;
+                if (pass < (int) gg.size()) gg[(size_t) pass] = to;
+                else gg.push_back (to);
+                prj->clips[(size_t) i].mode = PlayMode::Next;
+                changed();
+            };
+            auto ticked = [&g, pass] (uint32_t to) { return pass < (int) g.size() && g[(size_t) pass] == to; };
             for (int k = 0; k < n; ++k)
             {
                 const auto id = prj->clips[(size_t) k].id;
-                const bool ticked = pass < (int) g.size() && g[(size_t) pass] == id;
-                list.addItem (juce::String (k + 1) + "  " + nameOf (*prj, k) + (k == i ? " (again)" : ""), true, ticked,
-                              [this, i, pass, id, changed] {
-                                  auto& gg = prj->clips[(size_t) i].goTo;
-                                  if (pass < (int) gg.size()) gg[(size_t) pass] = id;
-                                  else gg.push_back (id);
-                                  prj->clips[(size_t) i].mode = PlayMode::Next;
-                                  changed();
-                              });
+                list.addItem (juce::String (k + 1) + "  " + nameOf (*prj, k) + (k == i ? " (this clip again)" : ""), true, ticked (id),
+                              [pick, id] { pick (id); });
             }
+            list.addSeparator();
+            list.addItem ("The next clip in the list", true, ticked (Clip::kGoNext), [pick] { pick (Clip::kGoNext); });
+            list.addItem ("Stop", true, ticked (Clip::kGoStop), [pick] { pick (Clip::kGoStop); });
             return list;
         };
         if (! goTo.empty()) go.addSeparator();
         for (int pass = 0; pass < (int) goTo.size(); ++pass)
         {
-            const int to = prj->indexOfId (goTo[(size_t) pass]);
-            auto sub = clipList (pass);
+            auto sub = choices (pass);
             sub.addSeparator();
             sub.addItem ("Remove this pass", [this, i, pass, changed] {
                 auto& gg = prj->clips[(size_t) i].goTo;
                 if (pass < (int) gg.size()) gg.erase (gg.begin() + pass);
                 changed();
             });
-            go.addSubMenu ("Pass " + juce::String (pass + 1) + ":  " + (to >= 0 ? nameOf (*prj, to) : juce::String ("(deleted clip: stops)")), sub);
+            const bool last = pass + 1 == (int) goTo.size();
+            go.addSubMenu (ordinal (pass + 1) + " pass" + (last && pass > 0 ? " and after" : "") + ":  " + targetName (goTo[(size_t) pass]), sub);
         }
         go.addSeparator();
-        go.addSubMenu (goTo.empty() ? "Go to clip" : "Add pass " + juce::String ((int) goTo.size() + 1), clipList ((int) goTo.size()));
+        go.addSubMenu ("Add pass (" + ordinal ((int) goTo.size() + 1) + ")", choices ((int) goTo.size()));
         m.addSubMenu ("Go to", go);
     }
     {

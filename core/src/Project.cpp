@@ -78,9 +78,9 @@ int Project::nextAfter (int clip, int pass) const
     if (clip < 0 || clip >= (int) clips.size()) return -1;
     const auto& c = clips[(size_t) clip];
     if (c.mode != PlayMode::Next) return -1;
-    if (! c.goTo.empty()) // a clip that was deleted: it stops
-        return indexOfId (c.goTo[(size_t) std::clamp (pass, 0, (int) c.goTo.size() - 1)]);
-    return clip + 1 < (int) clips.size() ? clip + 1 : -1;
+    const uint32_t to = c.goTo.empty() ? Clip::kGoNext : c.goTo[(size_t) std::clamp (pass, 0, (int) c.goTo.size() - 1)];
+    if (to == Clip::kGoNext) return clip + 1 < (int) clips.size() ? clip + 1 : -1;
+    return indexOfId (to); // Stop, or a clip that was deleted: it stops
 }
 
 // ---------------------------------------------------------------- token I/O

@@ -45,9 +45,11 @@ struct Clip
     uint32_t colour = 0; // 0 = the track's colour
     PlayMode mode = PlayMode::Loop;
     uint32_t id = 0;     // lasting id (0 = not given yet; Project::fixIds gives one)
-    // Next: the ids of the clips to go to, one per pass (the first time it ends, the second...);
-    // past the last pass the last one holds. Empty = the next one in the list.
+    // Next: where it goes each time it ends (1st pass, 2nd pass...): a clip's id, kGoNext (the next clip in
+    // the list) or kGoStop (it stops); past the last pass the last one holds. Empty = the next one in the list.
     std::vector<uint32_t> goTo;
+    static constexpr uint32_t kGoStop = 0;
+    static constexpr uint32_t kGoNext = 0xffffffffu;
     std::vector<ClipLink> links;
     Score score;
 
