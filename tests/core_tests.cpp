@@ -96,6 +96,23 @@ static void testEntryAndFill()
     CHECK (s.contentLength (0, 1) == PPQ * 7 / 2);
 }
 
+// several dots on one note, as in Finale: each press adds one (up to three), the next takes them off
+static void testMultipleDots()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::EnterValue, 6); // a half
+    ed.perform (Command::Dot);
+    ed.perform (Command::Dot);
+    CHECK (s.staves[0].measures[0].layers[0][0].dots == 2);
+    CHECK (s.contentLength (0, 0) == PPQ * 2 + PPQ + PPQ / 2); // 2 + 1 + 1/2 beats
+    ed.perform (Command::Dot);
+    CHECK (s.staves[0].measures[0].layers[0][0].dots == 3);
+    ed.perform (Command::Dot);
+    CHECK (s.staves[0].measures[0].layers[0][0].dots == 0);
+}
+
 static void testAccidentals()
 {
     Score s = Score::makeEmpty (1);
@@ -1656,6 +1673,7 @@ int main()
     testPitch();
     testKeyMap();
     testEntryAndFill();
+    testMultipleDots();
     testAccidentals();
     testChordsRestsTies();
     testRepeats();

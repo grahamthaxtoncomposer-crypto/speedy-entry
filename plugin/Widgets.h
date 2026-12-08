@@ -25,6 +25,7 @@ enum class Icon
     NoteBadge, UpDown, // a small note (sounds as entered); an up-and-down arrow (sounds as you move)
     Unlock, // an open padlock (the My tools bar can be dragged sideways)
     Custom, // a wrench: the My tools bars
+    MoveLayers, // "1 -> 2": two layer numbers with an arrow between them, drawn large
     // a clip's play mode: Loop, then Once (an arrow up to a bar) and Next (an arrow into the next clip); clips linked
     PlayOnce, PlayNext, Link
 };

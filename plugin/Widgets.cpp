@@ -628,6 +628,7 @@ int IconButton::idealWidth() const
 {
     int w = 14;
     if (icon == Icon::Enharmonic) w += 42;
+    else if (icon == Icon::MoveLayers) w += 36;
     else if (icon == Icon::Lengthen || icon == Icon::Shorten || icon == Icon::MoveEarlier || icon == Icon::MoveLater) w += 40;
     else if (icon == Icon::GridValue) w += gridValue == 10 ? 76 : gridValue == 0 || gridValue >= 11 ? 50 : 34;
     else if (staffLine >= 0 || icon == Icon::Tuplet) w += 28;
@@ -752,6 +753,7 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     const float textW = text.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (font, text);
     const bool hasPicture = icon != Icon::None || glyph.isNotEmpty();
     const float picW = icon == Icon::Enharmonic ? 42.0f
+                     : icon == Icon::MoveLayers ? 36.0f
                      : icon == Icon::Lengthen || icon == Icon::Shorten || icon == Icon::MoveEarlier || icon == Icon::MoveLater ? 40.0f
                      : icon == Icon::GridValue ? (gridValue == 10 ? 76.0f : gridValue == 0 || gridValue >= 11 ? 50.0f : 34.0f)
                      : staffLine >= 0 ? std::min (28.0f, (float) getWidth() - 10.0f)
@@ -790,6 +792,19 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
                 a.startNewSubPath (x1 + 3.0f, y - 3.0f); a.lineTo (x1, y); a.lineTo (x1 + 3.0f, y + 3.0f);
                 a.startNewSubPath (x2 - 3.0f, y - 3.0f); a.lineTo (x2, y); a.lineTo (x2 - 3.0f, y + 3.0f);
                 g.strokePath (a, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            else if (icon == Icon::MoveLayers) // "1 -> 2", as big as a note glyph
+            {
+                const auto b = pic.withSizeKeepingCentre (picW, std::min (pic.getHeight(), 22.0f));
+                g.setFont (HouseLook::uiFont (16.0f));
+                g.drawText ("1", b.withWidth (11.0f), juce::Justification::centred, false);
+                g.drawText ("2", b.withTrimmedLeft (b.getWidth() - 11.0f), juce::Justification::centred, false);
+                const float y = b.getCentreY() + 0.5f, x1 = b.getX() + 13.0f, x2 = b.getRight() - 13.0f;
+                juce::Path a;
+                a.startNewSubPath (x1, y);
+                a.lineTo (x2, y);
+                a.startNewSubPath (x2 - 3.5f, y - 3.5f); a.lineTo (x2, y); a.lineTo (x2 - 3.5f, y + 3.5f);
+                g.strokePath (a, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
             else if (icon == Icon::GridValue)
                 drawGridPicture (g, pic.withSizeKeepingCentre (picW, std::min (pic.getHeight(), 22.0f)), gridValue, ink);

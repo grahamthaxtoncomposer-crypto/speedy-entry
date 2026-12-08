@@ -1297,6 +1297,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     commandsButton.setTooltip (tipFor ("Every command and its key", Command::ShowCommands));
     commandsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showCommandsWindow(); };
     settingsButton.setTooltip ("Playback settings");
+    commandsButton.toggleLook = true; // lit while the window is open
+    settingsButton.toggleLook = true;
     settingsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showSettings(); };
     zoomIn.setTooltip ("Zoom in (Cmd + mouse wheel; Option + mouse wheel spaces the notes closer or further apart)");
     staff.onNoteSpacingChanged = [this] (float f) { proc.noteSpacing = f; };
@@ -2151,10 +2153,8 @@ void StaffPaperEditor::buildPalettes()
         noteValues.back().restGlyph = str ({ rests[v] });
     }
     for (int d = 0; d < (int) Dynamic::Count; ++d)
-        dynamics.push_back (sym (C::SetDynamic, d + 1, str ({ Glyph::dynamics[d] }), 24,
+        dynamics.push_back (sym (C::SetDynamic, d + 1, str ({ Glyph::dynamics[d] }), 21,
                                  juce::String (dynamicName ((Dynamic) d)) + " (sets the velocity, see Settings)"));
-    for (int d = 0; d < (int) dynamics.size(); ++d)
-        dynamics[(size_t) d].extra = d < 2 || d >= (int) dynamics.size() - 2; // pppp, ppp, fff, ffff: extras
     auto join = [] (std::vector<PaletteItem> a, std::initializer_list<PaletteItem> b) { a.insert (a.end(), b); return a; };
     const auto sharp = str ({ Glyph::sharp }), flat = str ({ Glyph::flat });
 
@@ -2164,11 +2164,11 @@ void StaffPaperEditor::buildPalettes()
               sym (C::Dot, 0, str ({ Glyph::augmentationDot }), 30, "Dot (add or remove)"),
               [&] { auto it = sym (C::None, 0, str ({ Glyph::restQuarter }), 22, "Rest switch: while on, the duration buttons enter rests (the keys stay as they are)"); it.restSwitch = true; return it; }(),
               pic (C::TieNext, 0, I::Tie, "Tie to the next note", I::ArrowRight),
-              x (pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft)),
-              sym (C::StartTuplet, 3, str ({ tripletDigit }), 22, "Triplet"),
+              pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft),
+              x (sym (C::StartTuplet, 3, str ({ tripletDigit }), 22, "Triplet")),
               [&] { auto it = pic (C::TupletDialog, 0, I::Tuplet, "Tuplet with any ratio (5:4, 7:8...)"); it.text = "x:y"; return it; }(),
               sym (C::GraceNote, 0, str ({ 0xE562 }), 22, "Grace note"),
-              x (sym (C::SlashGraceNote, 0, str ({ 0xE560 }), 22, "Slashed grace note")),
+              sym (C::SlashGraceNote, 0, str ({ 0xE560 }), 22, "Slashed grace note"),
               x (sym (C::ToggleRest, 0, str ({ Glyph::restQuarter }), 22, "Note or rest (turn one into the other)", I::Swap)),
               x (pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)")) }),
           entryT },
@@ -2182,7 +2182,7 @@ void StaffPaperEditor::buildPalettes()
               x (pic (C::SelectPrev, 0, I::SelectBox, "Extend the selection left", I::ArrowLeft)),
               x (pic (C::SelectNext, 0, I::SelectBox, "Extend the selection right", I::ArrowRight)),
               x (pic (C::SelectMeasure, 0, I::SelectMeasure, "Select the measure")),
-              [&] { auto it = x (pic (C::MoveLayers, 0, I::Swap, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)"))); it.text = u ("1\xe2\x86\x92" "2"); return it; }(),
+              x (pic (C::MoveLayers, 0, I::MoveLayers, u ("Move layers\xe2\x80\xa6 (move or copy the selection's layers to other layers)"))),
               x (pic (C::HideEntry, 0, I::Hide, "Hide or show the note or rest")) },
           selectT },
         { "Transpose", word ("transpose"), {
@@ -3112,11 +3112,11 @@ void StaffPaperEditor::resized()
         for (auto& pb : paletteButtons) buttonsW += std::max (38, pb->idealWidth()) + gapButtons;
         buttonsW -= gapButtons;
         int leadW = 0;
-        for (auto& it : lead) leadW += it.w;
+        for (size_t i = 0; i < lead.size(); ++i) leadW += lead[i].w + (i + 1 < lead.size() ? lead[i].gapAfter : 0);
         const int room = b.getWidth() - leadW - 20 - tabsW - 20 - buttonsW;
         // share the spare room out over the buttons (up to a sensible size); when short of room, they narrow a little
         const int n = std::max (1, (int) paletteButtons.size());
-        const int extra = juce::jlimit (-12, 26, room < 0 ? (room - n + 1) / n : room / n);
+        const int extra = juce::jlimit (-18, 26, room < 0 ? (room - n + 1) / n : room / n);
         std::vector<Item> buttons;
         for (auto& pb : paletteButtons) buttons.push_back ({ pb.get(), std::max (30, std::max (38, pb->idealWidth()) + extra), gapButtons });
         if (staffTab)
@@ -3314,6 +3314,9 @@ void StaffPaperEditor::updateTrackStrip()
 
 void StaffPaperEditor::timerCallback()
 {
+    // buttons that open a window light up while it is open
+    commandsButton.setToggleState (dynamic_cast<KeysPanel*> (overlay.get()) != nullptr, juce::dontSendNotification);
+    settingsButton.setToggleState (dynamic_cast<SettingsPanel*> (overlay.get()) != nullptr, juce::dontSendNotification);
     // another instance changed the palette buttons: follow it
     {
         const auto f = buttonsFile();
