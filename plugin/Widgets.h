@@ -38,7 +38,7 @@ float gridPictureWidth (int grid, float height);
 struct GridMenuItem : juce::PopupMenu::CustomComponent
 {
     GridMenuItem (int g, bool on) : grid (g), current (on) {}
-    void getIdealSize (int& w, int& h) override { w = 84; h = 30; }
+    void getIdealSize (int& w, int& h) override { w = 110; h = 30; }
     void paint (juce::Graphics&) override;
     int grid;
     bool current;

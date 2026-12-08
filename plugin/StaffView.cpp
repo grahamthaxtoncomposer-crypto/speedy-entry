@@ -2745,8 +2745,15 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
         if (draggedPlayhead >= 0 && draggedPlayhead < (int) playheads.size())
         {
             auto& p = playheads[(size_t) draggedPlayhead];
-            p.tick = draggedPlayheadTick;
-            if (onPlayheadMoved) onPlayheadMoved (p.key, draggedPlayheadTick);
+            if (e.getDistanceFromDragStart() < 3)
+            {
+                if (onPlayheadClicked) onPlayheadClicked (p.key);
+            }
+            else
+            {
+                p.tick = draggedPlayheadTick;
+                if (onPlayheadMoved) onPlayheadMoved (p.key, draggedPlayheadTick);
+            }
         }
         draggedPlayhead = -1;
         repaint();

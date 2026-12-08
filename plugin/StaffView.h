@@ -42,6 +42,8 @@ public:
     };
     void setPlayheads (std::vector<Playhead>);
     std::function<void (uint64_t key, double writtenTick)> onPlayheadMoved;
+    // a click on a playhead's handle without moving it: start or stop that track alone
+    std::function<void (uint64_t key)> onPlayheadClicked;
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
     // How far apart the notes are, as a factor of the normal spacing (kMinSpacing tight ... kMaxSpacing wide).

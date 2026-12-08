@@ -73,6 +73,8 @@ public:
     void ownPlay() { ownTransport (true); }
     void ownStop() { ownTransport (false); }
     void ownRewind() { rewindRequest.store (true); }
+    // this track alone starts or stops (the other unsynced tracks don't follow)
+    void togglePlayAlone() { ownPlaying.store (! ownPlaying.load()); }
     // Move the own playhead to a performance tick in the clip it is showing (sync off only).
     void seekTo (double tick) { seekRequest.store (std::max (0.0, tick)); }
     std::atomic<double> ownTempo { 120.0 };

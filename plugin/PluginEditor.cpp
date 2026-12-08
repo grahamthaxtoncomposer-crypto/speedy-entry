@@ -1250,6 +1250,11 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     zoomIn.setTooltip ("Zoom in (Cmd + mouse wheel; Option + mouse wheel spaces the notes closer or further apart)");
     staff.onNoteSpacingChanged = [this] (float f) { proc.noteSpacing = f; };
     staff.onPlayheadMoved = [this] (uint64_t key, double tick) { movePlayhead (key, tick); };
+    // juggling unsynced tracks: a click on a track's playhead handle starts or stops that track alone
+    staff.onPlayheadClicked = [this] (uint64_t key) {
+        if (key == proc.scoreUid) proc.togglePlayAlone();
+        else proc.bus.requestSeek (key, ClipBus::kToggleAlone);
+    };
     zoomOut.setTooltip ("Zoom out");
     zoomIn.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() * 1.15f); proc.zoom = staff.getStaffSpace(); };
     zoomOut.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() / 1.15f); proc.zoom = staff.getStaffSpace(); };

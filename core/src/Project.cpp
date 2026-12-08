@@ -22,7 +22,7 @@ const char* launchQuantizeName (LaunchQuantize q)
         case LaunchQuantize::Whole: return "Whole";
         case LaunchQuantize::DoubleWhole: return "Double whole";
         case LaunchQuantize::Measure: return "Measure";
-        case LaunchQuantize::Clip: return "Clip (when the playing clip ends)";
+        case LaunchQuantize::Clip: return "Clip length (when the playing clip ends)";
         default: return "?";
     }
 }

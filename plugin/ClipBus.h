@@ -62,6 +62,8 @@ public:
     // Move another instance's own playhead (a performance tick in the clip it is showing); anyone may.
     void requestSeek (uint64_t toUid, double tick);
     bool takeSeek (double& tick); // a request for this instance since the last call
+    // Start or stop another instance's own transport on its own (the others keep going); travels as a seek.
+    static constexpr double kToggleAlone = -4.0;
 
     // Edits for another instance's clip. False when its mailbox is still full.
     bool sendEdit (uint64_t toUid, int clip, const std::string& scoreText);

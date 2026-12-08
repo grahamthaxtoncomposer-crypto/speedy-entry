@@ -667,7 +667,7 @@ void drawGridPicture (juce::Graphics& g, juce::Rectangle<float> box, int grid, j
     };
     if (grid == 0) { word ("free"); return; }
     if (grid == 10) { word ("measure"); return; }
-    if (grid >= 11) { word ("clip"); return; }
+    if (grid >= 11) { word ("clip length"); return; }
     // 1..9 = 128th ... double whole
     static const juce::juce_wchar notes[] = { 0, 0xE1DF, 0xE1DD, 0xE1DB, 0xE1D9, 0xE1D7, 0xE1D5, 0xE1D3, 0xE1D2, 0xE1D0 };
     fillGlyphs (g, juce::String::charToString (notes[grid]), 22.0f, rest.withSizeKeepingCentre (rest.getWidth(), box.getHeight()));

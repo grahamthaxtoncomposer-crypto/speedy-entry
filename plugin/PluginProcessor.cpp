@@ -98,7 +98,11 @@ void StaffPaperProcessor::timerCallback()
             transportGen = p.status.transportGen;
             if (! synced) ownPlaying.store (p.status.transportPlaying);
         }
-    if (double t; bus.takeSeek (t) && ! synced) seekTo (t);
+    if (double t; bus.takeSeek (t) && ! synced)
+    {
+        if (t == ClipBus::kToggleAlone) togglePlayAlone();
+        else if (t >= 0) seekTo (t);
+    }
 
     ClipBus::Status st;
     st.trackName = trackName; // empty: each window names it "Track n" by track order
