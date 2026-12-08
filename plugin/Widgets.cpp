@@ -117,22 +117,26 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             p.addRectangle (P (5, 10.3f).x, P (5, 10.3f).y, 6 * s, 1.1f * s);
             fillIt();
             return;
-        case Icon::Export: // import / export: a page with an arrow in and an arrow out
-            p.startNewSubPath (P (3, 1.5f));
-            p.lineTo (P (10, 1.5f));
-            p.lineTo (P (13, 4.5f));
-            p.lineTo (P (13, 14.5f));
-            p.lineTo (P (3, 14.5f));
-            p.closeSubPath();
-            p.startNewSubPath (P (10, 1.5f));
-            p.lineTo (P (10, 4.5f));
-            p.lineTo (P (13, 4.5f));
-            line (6.2f, 12.5f, 6.2f, 6.2f);
-            arrowHead (6.2f, 6.2f, 0, -1);
-            line (9.8f, 6.2f, 9.8f, 12.5f);
-            arrowHead (9.8f, 12.5f, 0, 1);
+        case Icon::Import: // an arrow down into an open tray (the usual picture for bringing a file in)
+        case Icon::Export: // an arrow up out of an open tray (the usual picture for sending a file out)
+        {
+            p.startNewSubPath (P (2.5f, 9));
+            p.lineTo (P (2.5f, 13.5f));
+            p.lineTo (P (13.5f, 13.5f));
+            p.lineTo (P (13.5f, 9));
+            if (icon == Icon::Import)
+            {
+                line (8, 1.5f, 8, 10.5f);
+                arrowHead (8, 10.5f, 0, 1);
+            }
+            else
+            {
+                line (8, 10.5f, 8, 1.8f);
+                arrowHead (8, 1.8f, 0, -1);
+            }
             strokeIt();
             return;
+        }
         case Icon::Drag:
             for (int r = 0; r < 3; ++r)
                 for (int c = 0; c < 2; ++c)
@@ -393,15 +397,26 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             p.addTriangle (P (6.5f, 5.8f), P (6.5f, 10.2f), P (10.2f, 8));
             fillIt();
             return;
+        case Icon::SplitStart:
         case Icon::SplitClip:
-            rrect (1, 3.5f, 5.6f, 9, 1.5f);
-            rrect (9.4f, 3.5f, 5.6f, 9, 1.5f);
-            line (8, 1, 8, 3);
-            line (8, 5.5f, 8, 7);
-            line (8, 9, 8, 10.5f);
-            line (8, 13, 8, 15);
+        case Icon::SplitEnd:
+        {
+            // one measure (three staff lines between two barlines) and the cut: a line through it, longer than
+            // the barlines, with a small pointer on top, at the start, in the middle or at the end
+            const float cut = icon == Icon::SplitStart ? 3.5f : icon == Icon::SplitEnd ? 12.5f : 8.0f;
+            for (float y : { 5.5f, 8.0f, 10.5f }) line (2, y, 14, y);
+            if (icon != Icon::SplitStart) line (3.5f, 5.5f, 3.5f, 10.5f);
+            if (icon != Icon::SplitEnd) line (12.5f, 5.5f, 12.5f, 10.5f);
+            const juce::PathStrokeType thin (stroke * 0.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+            g.strokePath (p, thin);
+            p.clear();
+            line (cut, 3.2f, cut, 15);
             strokeIt();
+            p.clear();
+            p.addTriangle (P (cut - 2.6f, 0.6f), P (cut + 2.6f, 0.6f), P (cut, 3.6f));
+            fillIt();
             return;
+        }
         case Icon::Transpose:
             line (5, 13.5f, 5, 2.5f);
             arrowHead (5, 2.5f, 0, -1);

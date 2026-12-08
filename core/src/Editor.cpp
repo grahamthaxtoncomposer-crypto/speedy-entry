@@ -50,6 +50,8 @@ void Editor::setCursor (Cursor c)
     frame = true;
     clampCursor();
     navigated();
+    cur.gap = c.gap;
+    normaliseGap();
     fillLeftMeasure();
 }
 
@@ -101,7 +103,61 @@ VelocityClip& Editor::velocityClipboard()
 
 Tick Editor::cursorTick() const
 {
-    return score.measureStart (cur.measure) + score.onsetOf (cur.staff, cur.measure, cur.layer, cur.entry);
+    return score.measureStart (cur.measure) + score.onsetOf (cur.staff, cur.measure, cur.layer, cur.entry) + cur.gap;
+}
+
+void Editor::setCursorGrid (Tick step)
+{
+    cursorGrid = step;
+    normaliseGap();
+}
+
+Tick Editor::cursorStep (int measure) const
+{
+    if (cursorGrid > 0) return cursorGrid;
+    if (cursorGrid < 0) return score.measureCapacity (measure);
+    return 0;
+}
+
+void Editor::normaliseGap()
+{
+    // the gap only exists in the empty slot at the end, with a grid, inside the measure, on a grid line
+    if (cur.gap <= 0 || cur.staff >= (int) score.staves.size() || cur.measure >= score.numMeasures()
+        || cur.entry < (int) entries().size())
+    {
+        cur.gap = 0;
+        return;
+    }
+    const Tick step = cursorStep (cur.measure);
+    const Tick have = score.contentLength (cur.staff, cur.measure, cur.layer);
+    const Tick cap = score.measureCapacity (cur.measure);
+    if (step <= 0 || have >= cap)
+    {
+        cur.gap = 0;
+        return;
+    }
+    Tick at = std::min (have + cur.gap, cap - 1);
+    at = (at / step) * step;           // down to its grid line
+    cur.gap = std::max<Tick> (0, at - have);
+}
+
+bool Editor::fillGapWithRests()
+{
+    // Grid cursor: the room between the music and the insertion bar becomes rests (beamed to the beats)
+    if (cur.gap <= 0 || cur.entry < (int) entries().size()) return false;
+    const Tick have = score.contentLength (cur.staff, cur.measure, cur.layer);
+    auto& es = entries();
+    for (const auto& [value, dots] : beatValues (have, cur.gap, score.timeSigAt (cur.measure)))
+    {
+        Entry r;
+        r.rest = true;
+        r.value = value;
+        r.dots = dots;
+        es.push_back (r);
+    }
+    cur.entry = (int) es.size();
+    cur.gap = 0;
+    return true;
 }
 
 void Editor::audition (const Ref& r)
@@ -179,6 +235,7 @@ void Editor::changed()
                 }
         }
     clampCursor();
+    normaliseGap();
     if (onChange) onChange();
 }
 
@@ -305,6 +362,7 @@ bool Editor::enterValue (int value, bool forceInsert, bool asRest)
         cur.measure++;
         cur.entry = 0;
     }
+    fillGapWithRests();
     auto& es = entries();
     const bool onEntry = cur.entry < (int) es.size();
 
@@ -566,25 +624,54 @@ bool Editor::enharmonic (bool wholeMeasure)
 
 bool Editor::moveEntry (int delta)
 {
+    const Tick gap0 = cur.gap;
     navigated();
+    const auto atEnd = [this] { return cur.entry >= (int) entries().size(); };
     if (delta < 0)
     {
-        if (cur.entry > 0) cur.entry--;
+        const Tick step = cursorStep (cur.measure);
+        if (gap0 > 0 && step > 0)
+        {
+            // back one grid line; the last one before the music's end is the slot right after it
+            const Tick have = score.contentLength (cur.staff, cur.measure, cur.layer);
+            const Tick prev = ((have + gap0 - 1) / step) * step;
+            cur.gap = prev > have ? prev - have : 0;
+        }
+        else if (cur.entry > 0) cur.entry--;
         else if (cur.measure > 0)
         {
             cur.measure--;
-            cur.entry = std::max (0, (int) entries().size() - 1);
+            const Tick have = score.contentLength (cur.staff, cur.measure, cur.layer);
+            const Tick cap = score.measureCapacity (cur.measure);
+            const Tick stepThere = cursorStep (cur.measure);
+            if (stepThere > 0 && have < cap)
+            {
+                // grid cursor: onto the last grid line of the measure's empty part
+                cur.entry = (int) entries().size();
+                cur.gap = std::max<Tick> (0, ((cap - 1) / stepThere) * stepThere - have);
+            }
+            else cur.entry = std::max (0, (int) entries().size() - 1);
         }
         else return false;
     }
     else
     {
-        if (cur.entry < (int) entries().size()) cur.entry++;
+        if (! atEnd()) cur.entry++;
         else
         {
-            ensureMeasure (cur.measure + 1);
-            cur.measure++;
-            cur.entry = 0;
+            // grid cursor: on through the empty part of the measure, one grid line at a time
+            const Tick step = cursorStep (cur.measure);
+            const Tick have = score.contentLength (cur.staff, cur.measure, cur.layer);
+            const Tick cap = score.measureCapacity (cur.measure);
+            const Tick next = step > 0 ? ((have + gap0) / step + 1) * step : cap;
+            if (step > 0 && have < cap && next < cap)
+                cur.gap = next - have;
+            else
+            {
+                ensureMeasure (cur.measure + 1);
+                cur.measure++;
+                cur.entry = 0;
+            }
         }
     }
     changed();
@@ -1098,7 +1185,8 @@ bool Editor::performSelecting (Command cmd, int)
         case Command::MeterDialog: return false; // the window takes the typed time signature (setMeterText)
         case Command::DeleteMeasures: return deleteMeasures();
         case Command::SplitClip:
-        case Command::SplitClipAtMeasure: return false; // the plugin makes the new clip (splitScore)
+        case Command::SplitClipAtMeasure:
+        case Command::SplitClipAtMeasureEnd: return false; // the plugin makes the new clip (splitScore)
         default: return false;
     }
 }
@@ -3177,10 +3265,12 @@ bool Editor::deleteMeasures()
     return true;
 }
 
-Tick Editor::splitPoint (bool atMeasure) const
+Tick Editor::splitPoint (int measureEdge) const
 {
-    Tick t = sel.active ? sel.start : score.measureStart (cur.measure) + score.onsetOf (cur.staff, cur.measure, cur.layer, cur.entry);
-    if (atMeasure) t = score.measureStart (score.measureAtTick (t));
+    Tick t = sel.active ? sel.start : cursorTick();
+    const int m = score.measureAtTick (t);
+    if (measureEdge < 0) t = score.measureStart (m);
+    else if (measureEdge > 0) t = score.measureStart (m) + score.measureCapacity (m);
     return t;
 }
 

@@ -1511,8 +1511,88 @@ static void testSplitAndDeleteMeasures()
     CHECK (! ed.perform (Command::DeleteMeasures));
 }
 
+static void testGridCursor()
+{
+    // Free grid: the classic way, an empty measure is one slot
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        ed.perform (Command::NextEntry);
+        CHECK (ed.cursor().measure == 1 && ed.cursor().gap == 0);
+    }
+    // Quarter grid: the bar stops on every beat of an empty measure, typing on beat 3 puts a half rest first
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        ed.setCursorGrid (PPQ);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        ed.perform (Command::NextEntry);
+        CHECK (ed.cursor().measure == 0 && ed.cursor().gap == PPQ);
+        ed.perform (Command::NextEntry);
+        CHECK (ed.cursor().gap == 2 * PPQ);
+        CHECK (ed.cursorTick() == 2 * PPQ);
+        ed.perform (Command::EnterValue, 5); // a quarter on beat 3
+        const auto& m0 = s.staves[0].measures[0].layers[0];
+        CHECK (m0.size() == 2 && m0[0].rest && m0[0].value == 6 && ! m0[1].rest);
+        CHECK (s.onsetOf (0, 0, 0, 1) == 2 * PPQ);
+        CHECK (ed.cursor().entry == 2 && ed.cursor().gap == 0);
+        // on past the note: beat 4, then the next measure
+        ed.perform (Command::NextEntry);
+        CHECK (ed.cursor().measure == 1);
+        ed.perform (Command::Undo);
+        CHECK (s.staves[0].measures[0].layers[0].empty()); // the rests go with the note
+    }
+    // after some music: the bar goes on from the last grid line, and back again
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        ed.setCursorGrid (PPQ / 2); // eighths
+        ed.setCursor ({ 0, 0, 0, 30 });
+        ed.perform (Command::EnterValue, 5); // a quarter
+        ed.perform (Command::NextEntry);
+        ed.perform (Command::NextEntry);
+        CHECK (ed.cursorTick() == 2 * PPQ);
+        ed.perform (Command::PrevEntry);
+        CHECK (ed.cursorTick() == PPQ * 3 / 2);
+        ed.perform (Command::PrevEntry);
+        CHECK (ed.cursor().gap == 0 && ed.cursor().entry == 1);
+        ed.perform (Command::PrevEntry);
+        CHECK (ed.cursor().entry == 0);
+        // Left from the next (empty) measure lands on the last eighth of this one's empty part
+        ed.setCursor ({ 0, 1, 0, 30 });
+        ed.perform (Command::PrevEntry);
+        CHECK (ed.cursor().measure == 0 && ed.cursorTick() == PPQ * 7 / 2);
+        ed.perform (Command::EnterValue, 4); // an eighth on the last eighth
+        CHECK (s.contentLength (0, 0) == 4 * PPQ);
+        CHECK (s.onsetOf (0, 0, 0, (int) s.staves[0].measures[0].layers[0].size() - 1) == PPQ * 7 / 2);
+    }
+    // measure grid: only the start of the measure
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        ed.setCursorGrid (-1);
+        ed.setCursor ({ 0, 0, 0, 30 });
+        ed.perform (Command::NextEntry);
+        CHECK (ed.cursor().measure == 1);
+    }
+    // split points: start of the measure, the insertion bar (on a grid line too), end of the measure
+    {
+        Score s = Score::makeEmpty (3);
+        Editor ed (s);
+        ed.setCursorGrid (PPQ);
+        Cursor c { 0, 1, 0, 30 };
+        c.gap = PPQ;
+        ed.setCursor (c);
+        CHECK (ed.splitPoint (-1) == 4 * PPQ);
+        CHECK (ed.splitPoint (0) == 5 * PPQ);
+        CHECK (ed.splitPoint (1) == 8 * PPQ);
+    }
+}
+
 int main()
 {
+    testGridCursor();
     testSplitAndDeleteMeasures();
     testMusicXmlImport();
     testFlipStemsAndMoveLayers();

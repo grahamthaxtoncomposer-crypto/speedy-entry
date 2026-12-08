@@ -35,6 +35,9 @@ struct Cursor
     int entry = 0;   // index of the entry under the insertion bar; == size() means the empty slot at the end
     int dia = 34;    // crossbar pitch (diatonic number), defaults to B4
     int layer = 0;   // 0..kLayers-1
+    // Grid cursor: how far past the music in the measure the insertion bar stands (only in the empty slot at the
+    // end, on a grid line). Typing there fills the room before it with rests. Always 0 with the free grid.
+    Tick gap = 0;
 };
 
 // A selected stretch of music: whole staves, from one written time to another.
@@ -78,6 +81,13 @@ public:
     bool midiEntry = false;
 
     const Cursor& cursor() const { return cur; }
+    // How the insertion bar moves through the empty part of a measure. 0 = free (the classic way: from entry
+    // to entry, the empty part is one slot); a step in ticks = the grid (it stops on every grid line, as in
+    // Dorico); -1 = the measure grid (only the start of the measure).
+    void setCursorGrid (Tick step);
+    Tick getCursorGrid() const { return cursorGrid; }
+    // The grid step in this measure, 0 when free.
+    Tick cursorStep (int measure) const;
     void setCursor (Cursor c); // also opens the entry frame there
 
     // The entry frame (the enlarged measure). When it is closed, entry keys do nothing.
@@ -237,8 +247,9 @@ public:
     // Delete the measures the selection covers (else the insertion bar's) across all staves; the music after
     // them moves up. Meter, key and clef changes in force after them stay. The last measure can't go.
     bool deleteMeasures();
-    // Where Split clip cuts: the selection's start, else the insertion bar; atMeasure = the start of that measure.
-    Tick splitPoint (bool atMeasure) const;
+    // Where Split clip cuts: the selection's start, else the insertion bar; measureEdge -1 = the start of that
+    // measure, +1 = its end (the start of the next one), 0 = right there.
+    Tick splitPoint (int measureEdge) const;
 
     // Called after every change; the plugin rebuilds playback from it.
     std::function<void()> onChange;
@@ -251,6 +262,9 @@ private:
     int tupletRemaining = 0;
     std::string message;
     Tick lengthStep = PPQ / 4; // one grid step for Lengthen/Shorten, 0 = a measure
+    Tick cursorGrid = 0;       // see setCursorGrid
+    void normaliseGap();
+    bool fillGapWithRests();
     bool frame = true;
     Selection sel;
     Tick selAnchor = -1;
@@ -294,7 +308,7 @@ private:
     void resetVelocitiesFrom (int staff, Tick from);
     void clampCursor();
     void changed();
-    void navigated() { last.valid = false; }
+    void navigated() { last.valid = false; cur.gap = 0; }
     // The measure (staff, layer) last edited: once the cursor leaves it, what's left of it fills with rests.
     struct EditedMeasure { bool valid = false; int staff = 0, measure = 0, layer = 0; } lastEdited;
     bool filling = false;

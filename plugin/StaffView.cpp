@@ -224,6 +224,16 @@ void StaffView::setScore (Score* s, Editor* e)
 {
     score = s;
     editor = e;
+    setGrid (grid);
+    spacingDirty = true;
+    repaint();
+}
+
+void StaffView::setGrid (int g)
+{
+    grid = juce::jlimit (0, 11, g);
+    // the insertion bar follows the grid through the empty part of a measure (free: the classic way)
+    if (editor) editor->setCursorGrid (grid <= 0 ? 0 : grid >= 10 ? -1 : gridTicks (0));
     spacingDirty = true;
     repaint();
 }
@@ -519,6 +529,27 @@ StaffView::MeasureGeom StaffView::layoutMeasure (int m, float x, bool sysStart)
                 spacing[k] = (it == spacing.end()) ? w : std::min (it->second, w);
             }
         }
+
+    // Grid cursor: in the entry frame the empty part of the measure gets a column on each grid line,
+    // so the insertion bar has somewhere to stand on every step
+    if (mg.frame && editor != nullptr)
+    {
+        const Tick step = editor->cursorStep (m);
+        const Tick have = score->contentLength (cur.staff, m, cur.layer);
+        if (step > 0 && step < cap && have < cap)
+        {
+            Tick shown = step;
+            while ((cap - have) / shown > 32) shown *= 2;
+            const double d = (double) std::max<Tick> (shown, PPQ / 16);
+            const float w = std::max (space * 1.7f, space * (0.9f + 1.3f * (float) std::sqrt (d / (double) PPQ)) * scale * stretch * noteSpacing);
+            for (Tick t = have; t < cap; t = (t / shown + 1) * shown)
+            {
+                const Key k { t, 0 };
+                auto it = spacing.find (k);
+                spacing[k] = (it == spacing.end()) ? w : std::min (it->second, w);
+            }
+        }
+    }
 
     float cx = x + hx;
     mg.firstNoteX = cx;
@@ -1672,8 +1703,27 @@ void StaffView::drawCursor (juce::Graphics& g)
     const auto& egs = mg.entries[(size_t) c.staff][(size_t) c.layer];
     const auto& es = score->staves[(size_t) c.staff].measures[(size_t) c.measure].layers[(size_t) c.layer];
     float x;
+    const Tick step = editor->cursorStep (c.measure);
+    const Tick have = score->contentLength (c.staff, c.measure, c.layer), cap = score->measureCapacity (c.measure);
+    const bool onGrid = c.entry >= (int) egs.size() && step > 0 && step < cap && have < cap;
     if (c.entry < (int) egs.size())
         x = egs[(size_t) c.entry].x + headWidth() * 0.5f;
+    else if (onGrid)
+    {
+        // grid cursor: on its grid line; small marks under the staff show where else it can go
+        x = xForTick (c.measure, have + c.gap) + headWidth() * 0.5f;
+        Tick shown = step;
+        while ((cap - have) / shown > 32) shown *= 2;
+        const auto ts = score->timeSigAt (c.measure);
+        const Tick beat = (4 * PPQ / std::max (1, ts.den)) * (ts.isCompound() ? 3 : 1);
+        g.setColour (theme.mark().withAlpha (0.4f));
+        for (Tick t = have; t < cap; t = (t / shown + 1) * shown)
+        {
+            const float gx = xForTick (c.measure, t) + headWidth() * 0.5f;
+            const float r = (t % std::max<Tick> (1, beat) == 0) ? space * 0.32f : space * 0.2f;
+            g.fillEllipse (gx - r, mid (c.staff) + space * 3.2f - r, r * 2, r * 2);
+        }
+    }
     else if (! egs.empty())
     {
         const Tick content = score->contentLength (c.staff, c.measure, c.layer);
@@ -2341,6 +2391,7 @@ bool StaffView::runCommand (Command cmd, int arg)
         case Command::MoveLayers:
         case Command::SplitClip:
         case Command::SplitClipAtMeasure:
+        case Command::SplitClipAtMeasureEnd:
         case Command::MeterDialog: if (onWindowCommand) onWindowCommand (cmd); return true;
         case Command::MeasureMenu:
         {
@@ -2479,7 +2530,10 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             const auto span = playheadSpan (p);
             if (! p.draggable || p.tick < 0 || span.isEmpty()) continue;
             const float x = playheadX (p.tick);
-            if (juce::Rectangle<float> (x - 8.0f, span.getY() - 14.0f, 16.0f, 18.0f).contains (c))
+            // the handle in any tool; with the Select tool also the line itself
+            const bool onHandle = juce::Rectangle<float> (x - 8.0f, span.getY() - 14.0f, 16.0f, 18.0f).contains (c);
+            const bool onLine = tool == Tool::Select && std::abs (c.x - x) <= 5.0f && c.y >= span.getY() && c.y <= span.getBottom();
+            if (onHandle || onLine)
             {
                 draggedPlayhead = i;
                 draggedPlayheadTick = p.tick;
@@ -2608,7 +2662,20 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
     }
     followCursor = false;
     auto c = editor->cursor();
-    editor->setCursor ({ staff, measure, entry, dia, c.layer });
+    Cursor to { staff, measure, entry, dia, c.layer };
+    {
+        // grid cursor: a click in the empty part of the measure goes to the nearest grid line there
+        const Tick step = editor->cursorStep (measure);
+        const Tick have = score->contentLength (staff, measure, c.layer), cap = score->measureCapacity (measure);
+        const auto& egs = geo.measures[(size_t) measure].entries[(size_t) staff][(size_t) c.layer];
+        if (step > 0 && step < cap && have < cap && entry >= (int) egs.size())
+        {
+            const double rel = tickAtX (e.position.x + scrollX) - (double) score->measureStart (measure);
+            const Tick at = (Tick) std::llround (rel / (double) step) * step;
+            if (at > have) to.gap = at - have;
+        }
+    }
+    editor->setCursor (to);
     repaint();
 }
 

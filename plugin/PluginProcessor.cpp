@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "PartHandoff.h"
 #include "NumberedColours.h"
 #include <limits>
 
@@ -48,23 +47,6 @@ void StaffPaperProcessor::timerCallback()
         buf.clear();
         juce::MidiBuffer m;
         processBlock (buf, m);
-    }
-    // a new instance (put on a new track by the Bitwig extension) takes the next part waiting from an import
-    if (! stateRestored && startTicks < 1000 && ++startTicks == 20)
-    {
-        bool empty = project.clips.size() == 1;
-        for (const auto& st : project.clips.front().score.staves)
-            for (const auto& sm : st.measures)
-                for (const auto& es : sm.layers) empty = empty && es.empty();
-        if (empty)
-            if (auto p = PartHandoff::claimPendingPart())
-            {
-                p->colourNumber = project.colourNumber;
-                p->selectNumber = project.selectNumber;
-                project = std::move (*p);
-                projectChanged();
-                if (onProjectReplaced) onProjectReplaced();
-            }
     }
     // someone may have moved our staff in the score
     const auto shared = bus.sharedRank();
@@ -122,9 +104,9 @@ void StaffPaperProcessor::timerCallback()
     st.trackName = trackName; // empty: each window names it "Track n" by track order
     st.colour = NumberedColours::colour (project.colourNumber).getARGB();
     const double tick = playheadTick.load();
-    st.playClip = tick >= 0 || (! project.followHostTempo && playheadTickStopped.load() >= 0) ? playheadClip.load() : -1;
+    st.playClip = tick >= 0 || playheadTickStopped.load() >= 0 ? playheadClip.load() : -1;
     st.playTick = tick;
-    st.playTickStopped = synced ? -1.0 : playheadTickStopped.load();
+    st.playTickStopped = playheadTickStopped.load();
     st.synced = synced;
     st.transportGen = transportGen;
     st.transportPlaying = ownPlaying.load();
@@ -133,7 +115,33 @@ void StaffPaperProcessor::timerCallback()
     // an edit another window made to one of our clips
     int clip = -1;
     std::string text;
-    if (bus.peekEdit (clip, text))
+    if (bus.peekEdit (clip, text) && clip == kNewClipMail)
+    {
+        // a whole clip sent from another window: "loop colour", the name, then the score
+        staffpaper::Clip c;
+        const auto nl1 = text.find ('\n');
+        const auto nl2 = nl1 == std::string::npos ? std::string::npos : text.find ('\n', nl1 + 1);
+        bool ok = nl2 != std::string::npos;
+        if (ok)
+        {
+            unsigned long colour = 0;
+            int loop = 0;
+            std::sscanf (text.substr (0, nl1).c_str(), "%d %lu", &loop, &colour);
+            c.loop = loop != 0;
+            c.colour = (uint32_t) colour;
+            c.name = text.substr (nl1 + 1, nl2 - nl1 - 1);
+            ok = staffpaper::scoreFromText (text.substr (nl2 + 1), c.score);
+        }
+        if (ok)
+        {
+            project.clips.push_back (std::move (c));
+            projectChanged();
+            publishProject();
+        }
+        bus.finishEdit();
+        if (ok && onClipReceived) onClipReceived();
+    }
+    else if (bus.peekEdit (clip, text))
     {
         staffpaper::Score s;
         const bool ok = clip >= 0 && clip < (int) project.clips.size() && staffpaper::scoreFromText (text, s);
@@ -146,7 +154,24 @@ void StaffPaperProcessor::timerCallback()
         bus.finishEdit(); // after publishing, so the sender never sees the older text as new
         if (ok && onRemoteEdit) onRemoteEdit (clip);
     }
+    // clips on their way to other windows, one per mailbox at a time
+    while (! outbox.empty())
+    {
+        const auto& o = outbox.front();
+        bool alive = false;
+        for (const auto& p : bus.peers()) alive = alive || p.uid == o.uid;
+        if (alive && ! bus.sendEdit (o.uid, kNewClipMail, o.text)) break; // its mailbox is busy: next tick
+        outbox.pop_front();
+    }
     if (projectDirty) publishProject();
+}
+
+void StaffPaperProcessor::sendClip (uint64_t toUid, const staffpaper::Clip& c)
+{
+    std::string name = c.name;
+    for (auto& ch : name) if (ch == '\n' || ch == '\r') ch = ' ';
+    outbox.push_back ({ toUid, std::to_string (c.loop ? 1 : 0) + " " + std::to_string ((unsigned long) c.colour) + "\n" + name + "\n"
+                                   + staffpaper::scoreToText (c.score) });
 }
 
 void StaffPaperProcessor::publishProject()
@@ -204,6 +229,8 @@ void StaffPaperProcessor::projectChanged()
         set->loop.push_back (c.loop);
     }
     set->songClip = project.songClip;
+    set->selectedClip = project.selectedClip;
+    set->cueOnly = project.cueOnly;
     set->offsetBars = project.offsetBars;
     set->sync = project.followHostTempo;
     midiThru.store (project.midiThru);
@@ -306,7 +333,6 @@ void StaffPaperProcessor::applyState (const juce::String& text)
 {
     auto xml = juce::parseXML (text);
     if (! xml || ! xml->hasTagName ("StaffPaper")) return;
-    stateRestored = true;
     Project p;
     std::string err;
     if (auto* pe = xml->getChildByName ("project"))
@@ -419,20 +445,21 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         if (rewindRequest.exchange (false))
         {
             ownBeat = 0;
+            if (activeClip >= 0) clipStartBeat = 0;
             scheduler.allNotesOff (0, [this] (int s, bool, int ch, int note, int) { out.addEvent (juce::MidiMessage::noteOff (ch, note), s); });
             scheduler.reset();
         }
         if (const double t = seekRequest.exchange (-1.0); t >= 0)
         {
-            // to that tick of what is showing: the launched clip, else the song clip, else the timeline
-            const double bar = (hostHasMeter.load() ? hostNum.load() : 4) * 4.0 / juce::jmax (1, hostHasMeter.load() ? hostDen.load() : 4);
+            // to that tick of what is playing: the launched clip, else the clip that is showing
             if (activeClip >= 0) ownBeat = clipStartBeat + t / PPQ;
-            else if (set->songClip >= 0) ownBeat = set->offsetBars * bar + t / PPQ;
             else ownBeat = t / PPQ;
             scheduler.allNotesOff (0, [this] (int s, bool, int ch, int note, int) { out.addEvent (juce::MidiMessage::noteOff (ch, note), s); });
             scheduler.reset();
         }
         playing = ownPlaying.load();
+        // Play pressed again after the launcher's Stop: the clip that is showing plays
+        if (playing && ! wasPlaying && activeClip < 0) stopped = false;
         beat = ownBeat;
         bpm = ownTempo.load();
         num = hostHasMeter.load() ? hostNum.load() : 4;
@@ -443,7 +470,24 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     hostTempo.store (bpm);
     const double bps = bpm / 60.0 / sampleRate;
     const double beatsPerBar = (double) num * 4.0 / (double) juce::jmax (1, den);
-    const double blockEnd = beat + n * bps;
+    double blockEnd = beat + n * bps;
+
+    // ---- a clip moved in the launcher: the playing and waiting clips follow it
+    if (const int mv = clipMove.exchange (-1); mv >= 0)
+    {
+        const int from = mv / 65536, to = mv % 65536;
+        auto follow = [from, to] (int i) {
+            if (i < 0) return i;
+            if (i == from) return to;
+            if (from < to && i > from && i <= to) return i - 1;
+            if (from > to && i >= to && i < from) return i + 1;
+            return i;
+        };
+        activeClip = follow (activeClip);
+        pendingClip = follow (pendingClip);
+        if (const int q = queuedClip.load(); q >= 0) queuedClip.store (follow (q));
+        if (const int p = playheadClip.load(); p >= 0) playheadClip.store (follow (p));
+    }
 
     // ---- launcher requests
     const int req = launchRequest.exchange (-3);
@@ -472,6 +516,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         if (q > 0) pendingAt = std::ceil (beat / q - 1e-9) * q;
         else if (q == 0 && lq != LaunchQuantize::Clip) pendingAt = beat;
         else if (q == 0 && ! (playing && activeClip >= 0)) pendingAt = beat;
+        // stopped: a launched clip is cued and starts right where playback starts
+        pendingOnPlay = ! playing && req >= 0;
         queuedClip.store (req == -2 ? -3 : req);
     }
 
@@ -501,8 +547,15 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             stopped = false;
         }
         pendingClip = -3;
+        pendingOnPlay = false;
         queuedClip.store (-2);
     };
+
+    // the clip that plays when nothing is launched: the own transport plays the clip that is showing,
+    // Bitwig's transport plays the song clip (unless only cued clips start with it)
+    const int fallbackClip = ! set->sync ? set->selectedClip : (set->cueOnly ? -1 : set->songClip);
+    const bool fallbackOk = fallbackClip >= 0 && fallbackClip < (int) set->sequences.size();
+    const double fallbackStart = (set->sync && fallbackOk) ? set->offsetBars * beatsPerBar : 0.0;
 
     auto runSegment = [&] (int start, int count, double segBeat) {
         Scheduler::Block b;
@@ -524,10 +577,16 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                 b.sequenceLoopBeats = set->lengthBeats[(size_t) activeClip];
                 b.loopActive = false;
             }
-            else if (set->songClip >= 0 && set->songClip < (int) set->sequences.size())
+            else if (fallbackOk)
             {
-                seq = &set->sequences[(size_t) set->songClip];
-                b.offsetBeats = set->offsetBars * beatsPerBar;
+                seq = &set->sequences[(size_t) fallbackClip];
+                b.offsetBeats = fallbackStart;
+                if (! set->sync)
+                {
+                    b.loopSequence = set->loop[(size_t) fallbackClip];
+                    b.sequenceLoopBeats = set->lengthBeats[(size_t) fallbackClip];
+                    b.loopActive = false;
+                }
             }
         }
         scheduler.process (seq, b, emit (start));
@@ -542,7 +601,39 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         stopped = true;
     }
 
-    if (pendingClip != -3 && pendingAt <= beat + 1e-9)
+    // the own transport playing the showing clip once: at its end, it stops and goes back to the start
+    // (Play pressed past the end starts it from the top)
+    const bool pastEnd = ! set->sync && playing && activeClip < 0 && ! stopped && fallbackOk && ! set->loop[(size_t) fallbackClip]
+                         && set->lengthBeats[(size_t) fallbackClip] > 0 && beat >= set->lengthBeats[(size_t) fallbackClip];
+    if (pastEnd && ! wasPlaying)
+    {
+        scheduler.reset();
+        beat = 0;
+        ownBeat = 0;
+        blockEnd = n * bps;
+    }
+    else if (pastEnd)
+    {
+        scheduler.allNotesOff (0, emit (0));
+        scheduler.reset();
+        ownPlaying.store (false);
+        playing = false;
+        beat = 0;
+        ownBeat = 0;
+        blockEnd = 0;
+    }
+
+    if (pendingClip != -3 && pendingOnPlay)
+    {
+        // cued while stopped: waits for playback (a stop or back-to-song request is never cued)
+        if (playing)
+        {
+            applyPending (beat, 0);
+            if (! set->sync) scheduler.reset();
+        }
+        runSegment (0, n, beat);
+    }
+    else if (pendingClip != -3 && pendingAt <= beat + 1e-9)
     {
         applyPending (beat, 0);
         runSegment (0, n, beat);
@@ -595,6 +686,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
 
     if (! set->sync && playing) ownBeat = blockEnd;
     else if (! set->sync) ownBeat = beat;
+    wasPlaying = playing;
 
     // ---- report for the UI
     playingClip.store (stopped ? -2 : activeClip);
@@ -604,15 +696,18 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         double rel = beat - clipStartBeat;
         if (set->loop[(size_t) activeClip]) rel = std::fmod (std::max (0.0, rel), len);
         playheadTick.store (playing ? rel * PPQ : -1.0);
-        playheadTickStopped.store (! playing && ! set->sync ? rel * PPQ : -1.0);
+        playheadTickStopped.store (! playing ? std::max (0.0, rel) * PPQ : -1.0);
         playheadClip.store (activeClip);
     }
-    else if (! stopped && set->songClip >= 0)
+    else if ((! stopped || ! set->sync) && fallbackOk)
     {
-        const double rel = beat - set->offsetBars * beatsPerBar;
-        playheadTick.store (playing && rel >= 0 ? rel * PPQ : -1.0);
-        playheadTickStopped.store (! playing && ! set->sync ? std::max (0.0, rel) * PPQ : -1.0);
-        playheadClip.store (set->songClip);
+        // stopped too: the playhead shows where playback will start
+        double rel = beat - fallbackStart;
+        if (! set->sync && set->loop[(size_t) fallbackClip] && set->lengthBeats[(size_t) fallbackClip] > 0)
+            rel = std::fmod (std::max (0.0, rel), set->lengthBeats[(size_t) fallbackClip]);
+        playheadTick.store (playing && ! stopped && rel >= 0 ? rel * PPQ : -1.0);
+        playheadTickStopped.store (! playing || stopped ? std::max (0.0, rel) * PPQ : -1.0);
+        playheadClip.store (fallbackClip);
     }
     else
     {

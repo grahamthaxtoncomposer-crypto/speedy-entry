@@ -7,7 +7,6 @@
 #include "staffpaper/MidiImport.h"
 #include "staffpaper/MusicXml.h"
 #include "staffpaper/MusicXmlImport.h"
-#include "PartHandoff.h"
 
 #include <set>
 
@@ -69,6 +68,7 @@ juce::String describeCommand (Command c, int arg)
         case Command::DeleteMeasures: return "Delete measure (the selected measures, or this one; the music after it moves up)";
         case Command::SplitClip: return "Split clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)";
         case Command::SplitClipAtMeasure: return "Split clip at the start of this measure";
+        case Command::SplitClipAtMeasureEnd: return "Split clip at the end of this measure";
         case Command::MeterDialog: return "Time signature... (type any meter: 7/8, (2+3)/8, 2/8+3/8)";
         case Command::SetKey:
         {
@@ -1162,9 +1162,9 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     setLookAndFeel (&look);
     setWantsKeyboardFocus (false);
 
-    std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &exportButton,
+    std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &splitEndClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &importButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
-                                     &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
+                                     &tempoSync, &meterSync, &cueButton, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
                                      &insertButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
@@ -1197,15 +1197,16 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearMoveButton.toggleLook = true;
     dupClip.setTooltip ("Duplicate this clip");
     delClip.setTooltip ("Delete this clip");
-    loopClip.setTooltip ("Loop this clip when it is launched (off: it plays once)");
+    loopClip.setTooltip ("Loop this clip (off: it plays once)");
     loopClip.toggleLook = true;
     newClip.onClick = [this] { clips.addClip(); staff.grabKeyboardFocus(); };
     dupClip.onClick = [this] { clips.duplicateClip (proc.project.selectedClip); staff.grabKeyboardFocus(); };
     splitClip.setTooltip (tipFor ("Split the clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)", Command::SplitClip));
     splitMeasureClip.setTooltip (tipFor ("Split the clip at the start of this measure", Command::SplitClipAtMeasure));
-    splitMeasureClip.setBadge (Icon::Measure);
-    splitClip.onClick = [this] { splitCurrentClip (false); staff.grabKeyboardFocus(); };
-    splitMeasureClip.onClick = [this] { splitCurrentClip (true); staff.grabKeyboardFocus(); };
+    splitEndClip.setTooltip (tipFor ("Split the clip at the end of this measure", Command::SplitClipAtMeasureEnd));
+    splitClip.onClick = [this] { splitCurrentClip (0); staff.grabKeyboardFocus(); };
+    splitMeasureClip.onClick = [this] { splitCurrentClip (-1); staff.grabKeyboardFocus(); };
+    splitEndClip.onClick = [this] { splitCurrentClip (+1); staff.grabKeyboardFocus(); };
     delClip.onClick = [this] {
         const int i = proc.project.selectedClip;
         if (proc.project.clips.size() <= 1) return;
@@ -1233,7 +1234,9 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearMoveButton.onClick = [this] { proc.project.auditionMove = hearMoveButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
     hearButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     hearMoveButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    exportButton.setTooltip ("Import or export: MusicXML and MIDI, for Dorico, Sibelius, MuseScore and other apps");
+    importButton.setTooltip ("Import a MusicXML or MIDI file (from Dorico, Sibelius, MuseScore, Finale...)");
+    importButton.onClick = [this] { chooseImport(); };
+    exportButton.setTooltip ("Export this clip as MusicXML, compressed MusicXML or MIDI");
     exportButton.onClick = [this] { showFileMenu(); };
     dragButton.setTooltip ("MIDI: drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
     dragButton.onStateChange = [this] {
@@ -1283,6 +1286,14 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     tempoSync.onClick = [this] {
         proc.project.followHostTempo = tempoSync.getToggleState();
         if (proc.project.followHostTempo) proc.ownStop();
+        edited();
+        refreshToolbar();
+    };
+    cueButton.toggleLook = true;
+    cueButton.setClickingTogglesState (true);
+    cueButton.setBadge (Icon::Play);
+    cueButton.onClick = [this] {
+        proc.project.cueOnly = cueButton.getToggleState();
         edited();
         refreshToolbar();
     };
@@ -1386,7 +1397,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::KeyMenu) showKeyMenu();
         if (c == Command::MoveLayers) showMoveLayersWindow();
         if (c == Command::MeterDialog) showMeterWindow();
-        if (c == Command::SplitClip || c == Command::SplitClipAtMeasure) splitCurrentClip (c == Command::SplitClipAtMeasure);
+        if (c == Command::SplitClip || c == Command::SplitClipAtMeasure || c == Command::SplitClipAtMeasureEnd)
+            splitCurrentClip (c == Command::SplitClipAtMeasure ? -1 : c == Command::SplitClipAtMeasureEnd ? 1 : 0);
         if (c == Command::StaffUp || c == Command::StaffDown) moveToNextTrack (c == Command::StaffUp);
         if (c == Command::MoveToStaffAbove || c == Command::MoveToStaffBelow) moveNotesToNextTrack (c == Command::MoveToStaffAbove);
     };
@@ -1394,6 +1406,13 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     clips.onLaunch = [this] (int i) { proc.launchClip (i); };
     clips.onStop = [this] { proc.stopClips(); };
     clips.onSong = [this] { proc.returnToSong(); };
+    clips.sendTargets = [this] {
+        std::vector<std::pair<uint64_t, juce::String>> out;
+        for (const auto& r : scoreRows())
+            if (r.key != proc.scoreUid) out.push_back ({ r.key, r.label });
+        return out;
+    };
+    clips.onSendTo = [this] (int i, uint64_t uid, bool move) { sendClipTo (i, uid, move); };
     clips.onSelect = [this] (int i) { selectClip (i); };
     clips.onProjectEdited = [this] { remote.active = false; bindEditor(); edited(); };
     staff.onOtherClicked = [this] (uint64_t key) {
@@ -1413,9 +1432,11 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         clips.repaint();
         refreshToolbar();
     };
+    proc.onClipReceived = [this] { clips.repaint(); refreshToolbar(); };
     proc.onScoreOrder = [this] { refreshOthers (true); };
     clips.onSelectForeign = [this] (int i) { editTrack (remote.uid, i); };
     clips.onDragOut = [this] (int i, const juce::MouseEvent&) { startMidiDrag (i); };
+    clips.onClipMoved = [this] (int from, int to) { proc.clipMoved (from, to); };
 
     proc.onProjectReplaced = [this] {
         editorClip = -1;
@@ -1448,6 +1469,7 @@ StaffPaperEditor::~StaffPaperEditor()
     proc.onProjectReplaced = nullptr;
     proc.onTrackInfo = nullptr;
     proc.onRemoteEdit = nullptr;
+    proc.onClipReceived = nullptr;
     proc.onScoreOrder = nullptr;
     staff.setScore (nullptr, nullptr);
     setLookAndFeel (nullptr);
@@ -1504,6 +1526,7 @@ void StaffPaperEditor::selectClip (int index)
         remote.active = false;
         prj.selectedClip = index;
         bindEditor();
+        proc.projectChanged(); // the own transport plays the clip that is showing
         refreshToolbar();
     }
     else if (index != prj.selectedClip)
@@ -1590,6 +1613,10 @@ void StaffPaperEditor::refreshToolbar()
     meterSync.setTooltip (proc.project.followHostMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)");
     for (auto* b : { &playButton, &stopButton, &rewindButton })
         b->setEnabled (own);
+    cueButton.setToggleState (proc.project.cueOnly, juce::dontSendNotification);
+    cueButton.setEnabled (! own);
+    cueButton.setTooltip (proc.project.cueOnly ? "Start: cued clips only (Bitwig's Play starts the clips you launched; click to start with Bitwig)"
+                                               : "Start: with Bitwig (Bitwig's Play starts the song clip; click to start only cued clips)");
     tempoSlider.setEnabled (own);
     hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
     hearMoveButton.setToggleState (proc.project.auditionMove, juce::dontSendNotification);
@@ -1624,15 +1651,17 @@ void StaffPaperEditor::refreshToolbar()
     title.ink = look.palette().ink;
     title.muted = look.palette().muted;
     title.repaint();
-    loopClip.setToggleState (sel >= 0 && sel < (int) prj.clips.size() && prj.clips[(size_t) sel].loop && prj.songClip != sel,
+    loopClip.setToggleState (sel >= 0 && sel < (int) prj.clips.size() && prj.clips[(size_t) sel].loop,
                              juce::dontSendNotification);
     // another track's clips are changed in that track's own window
-    loopClip.setEnabled (! remote.active && prj.songClip != sel);
+    // (the song clip, while it follows Bitwig's timeline, doesn't loop; launched or on the own transport it does)
+    loopClip.setEnabled (! remote.active);
     delClip.setEnabled (! remote.active && prj.clips.size() > 1);
     newClip.setEnabled (! remote.active);
     dupClip.setEnabled (! remote.active);
     splitClip.setEnabled (! remote.active);
     splitMeasureClip.setEnabled (! remote.active);
+    splitEndClip.setEnabled (! remote.active);
 
     if (editor)
     {
@@ -2104,7 +2133,8 @@ void StaffPaperEditor::setGridSize (int g)
     staff.setGrid (proc.grid >= 10 ? 11 : proc.grid);
     gridButton.setGrid (proc.grid);
     gridButton.setTooltip ("Grid: " + StaffView::gridName (proc.grid)
-                           + " (what the Select tool and the playheads snap to, and the step of Lengthen and Shorten)");
+                           + (proc.grid == 0 ? " (the insertion bar moves from note to note, the classic way)"
+                                              : " (the insertion bar steps through empty beats by this value; also what the Select tool and the playheads snap to, and the step of Lengthen and Shorten)"));
 }
 
 void StaffPaperEditor::showGridMenu()
@@ -2386,7 +2416,8 @@ void StaffPaperEditor::resized()
         placeR (b, settingsButton, 34, 6);
         placeR (b, commandsButton, 34, 12);
         placeR (b, dragButton, fit (dragButton), 6);
-        placeR (b, exportButton, fit (exportButton), 12);
+        placeR (b, exportButton, fit (exportButton), 0);
+        placeR (b, importButton, fit (importButton), 12);
         placeR (b, hearMoveButton, fit (hearMoveButton), 0);
         placeR (b, hearButton, fit (hearButton), 12);
         placeR (b, redoButton, 32, 0);
@@ -2396,25 +2427,29 @@ void StaffPaperEditor::resized()
         const int titleW = juce::jlimit (120, std::max (120, left.getWidth() - 4 * 36 - 40), wanted);
         title.setBounds (left.removeFromLeft (titleW).withSizeKeepingCentre (titleW, 36));
         left.removeFromLeft (8);
-        placeL (left, newClip, fit (newClip), 4);
+        // Graham's order: New and Delete side by side, a small gap, the three splits (start of the measure,
+        // the insertion bar, end of the measure), a small gap, Duplicate (Loop sits in the transport)
+        placeL (left, newClip, fit (newClip), 0);
+        placeL (left, delClip, 32, 10);
+        placeL (left, splitMeasureClip, 32, 0);
+        placeL (left, splitClip, 32, 0);
+        placeL (left, splitEndClip, 32, 10);
         placeL (left, dupClip, 32, 4);
-        placeL (left, splitClip, 32, 4);
-        placeL (left, splitMeasureClip, 32, 4);
-        placeL (left, loopClip, 32, 4);
-        placeL (left, delClip, 32, 4);
-        left = left.withLeft (delClip.getRight());
-        // transport and sync, centred in the room between the clip buttons and undo: tempo sync, the own
-        // transport (only when not synced), the tempo, the meter sync
-        // (always the same place: the play buttons are greyed while Bitwig drives the playback)
-        std::vector<std::pair<juce::Component*, int>> transport { { &tempoSync, fit (tempoSync) }, { &rewindButton, 32 },
-                                                                  { &playButton, 32 }, { &stopButton, 32 }, { &tempoSlider, 96 },
-                                                                  { &meterSync, fit (meterSync) } };
+        left = left.withLeft (dupClip.getRight());
+        // transport and sync, centred in the room between the clip buttons and undo: tempo sync, start with
+        // Bitwig or cued clips only (when synced), the own transport (only when not synced), loop clip, the tempo,
+        // the meter sync (always the same place: buttons that don't apply are greyed)
+        std::vector<std::pair<juce::Component*, int>> transport { { &tempoSync, fit (tempoSync) }, { &cueButton, 32 },
+                                                                  { &rewindButton, 32 }, { &playButton, 32 }, { &stopButton, 32 },
+                                                                  { &loopClip, 32 }, { &tempoSlider, 96 }, { &meterSync, fit (meterSync) } };
+        // rewind, play and stop touch; the rest sit 6 apart
+        auto gapAfter = [&] (size_t i) { return (i + 1 < transport.size() && (i <= 1 || i >= 4)) ? 6 : 0; };
         int tw = 0;
         for (size_t i = 0; i < transport.size(); ++i)
-            tw += transport[i].second + ((i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
+            tw += transport[i].second + gapAfter (i);
         auto room = left.withTrimmedLeft (12).withRight (undoButton.getX() - 16);
         // short of room: the clip buttons give way first
-        for (auto* c : std::initializer_list<juce::Component*> { &delClip, &loopClip, &splitMeasureClip, &splitClip, &dupClip, &newClip })
+        for (auto* c : std::initializer_list<juce::Component*> { &dupClip, &splitEndClip, &splitClip, &splitMeasureClip, &delClip, &newClip })
             if (room.getWidth() < tw && c->getWidth() > 0)
             {
                 room.setLeft (c->getX());
@@ -2423,7 +2458,7 @@ void StaffPaperEditor::resized()
         const int x0 = room.getX() + std::max (0, (room.getWidth() - tw) / 2);
         auto t = juce::Rectangle<int> (x0, b.getY(), tw, b.getHeight());
         for (size_t i = 0; i < transport.size(); ++i)
-            placeL (t, *transport[i].first, transport[i].second, (i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
+            placeL (t, *transport[i].first, transport[i].second, gapAfter (i));
     }
 
     // launcher row: the clip strip across the whole width
@@ -2603,10 +2638,12 @@ void StaffPaperEditor::updatePlayheads()
     };
     const double own = proc.playheadTick.load(), ownStopped = proc.playheadTickStopped.load();
     const int ownClip = (own >= 0 || ownStopped >= 0) ? proc.playheadClip.load() : -1;
-    add (proc.scoreUid, ownClip, own, ownStopped, proc.project.followHostTempo, accentColour());
+    // each playhead in the opposite numbered colour of its track (the track's number + 12, as green is to red)
+    auto opposite = [] (int number) { return NumberedColours::colour ((number > 0 ? number : 1) + NumberedColours::opposite); };
+    add (proc.scoreUid, ownClip, own, ownStopped, proc.project.followHostTempo, opposite (proc.project.colourNumber));
     for (const auto& p : peerList)
         add (p.uid, p.status.playClip, p.status.playTick, p.status.playTickStopped, p.status.synced,
-             juce::Colour (p.status.colour != 0 ? p.status.colour : NumberedColours::colour (1).getARGB()).withAlpha (1.0f));
+             opposite (NumberedColours::numberOf (p.status.colour)));
     staff.setPlayheads (std::move (out));
 }
 
@@ -3464,14 +3501,14 @@ void StaffPaperEditor::reportImport (int added, int failed, const juce::String& 
 
 // ---------------------------------------------------------------- split clip
 
-void StaffPaperEditor::splitCurrentClip (bool atMeasure)
+void StaffPaperEditor::splitCurrentClip (int measureEdge)
 {
     if (remote.active || ! editor) return; // another track's clips change in its own window
     auto& prj = proc.project;
     const int i = prj.selectedClip;
     Score head, tail;
     std::string why;
-    const Tick at = editor->splitPoint (atMeasure);
+    const Tick at = editor->splitPoint (measureEdge);
     lastKey.clear();
     lastCommand.clear();
     notice.clear();
@@ -3511,17 +3548,14 @@ void StaffPaperEditor::splitCurrentClip (bool atMeasure)
 void StaffPaperEditor::showFileMenu()
 {
     juce::PopupMenu m;
-    m.addSectionHeader ("Import");
-    m.addItem (1, "Import MusicXML or MIDI...");
-    m.addSectionHeader ("Export this clip");
+    m.addSectionHeader ("Export this clip as");
     m.addItem (2, "MusicXML (.musicxml)...");
     m.addItem (3, "Compressed MusicXML (.mxl)...");
     m.addItem (4, "MIDI file (.mid)...");
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&exportButton), [safe] (int r) {
         if (! safe) return;
-        if (r == 1) safe->chooseImport();
-        else if (r == 2 || r == 3) { safe->exportAsMxl = r == 3; safe->exportMusicXml(); }
+        if (r == 2 || r == 3) { safe->exportAsMxl = r == 3; safe->exportMusicXml(); }
         else if (r == 4) safe->exportMidi();
     });
 }
@@ -3594,37 +3628,34 @@ int StaffPaperEditor::addImportedClips (std::vector<Clip> incoming)
     auto& prj = proc.project;
     const int count = (int) incoming.size();
     if (count == 0) return 0;
-    // several parts: the first stays here, each other one goes to a new Bitwig track at the end of the
-    // track list (through the companion extension); without the extension they all become clips here
-    // (only Bitwig has the extension; in other DAWs the parts simply become clips here)
-    const bool bitwig = juce::PluginHostType().isBitwigStudio() || juce::JUCEApplicationBase::isStandaloneApp();
-    if (count > 1 && bitwig)
-    {
-        std::vector<PartHandoff::Part> others;
-        for (size_t i = 1; i < incoming.size(); ++i)
-        {
-            Project one = prj;
-            one.clips = { incoming[i] };
-            one.selectedClip = 0;
-            one.songClip = 0;
-            others.push_back ({ incoming[i].name, std::move (one) });
-        }
-        if (PartHandoff::sendToNewTracks (others))
-        {
-            incoming.resize (1);
-            importNote = "sent " + juce::String (count - 1) + (count == 2 ? " part" : " parts") + " to new tracks at the end";
-        }
-        else
-            importNote = "each part is a clip here (add the Bitwig extension to give each part its own track)";
-    }
-    else if (count > 1)
-        importNote = "each part is a clip here";
+    // several parts: each one is a clip here; a right-click on a clip moves or copies it to another track
+    if (count > 1) importNote = "each part is a clip here (right-click a clip to move it to another track)";
     const int first = (int) prj.clips.size();
     for (auto& c : incoming) prj.clips.push_back (std::move (c));
     selectClip (first);
     proc.projectChanged();
     clips.repaint();
     return (int) incoming.size();
+}
+
+void StaffPaperEditor::sendClipTo (int i, uint64_t uid, bool move)
+{
+    auto& prj = proc.project;
+    if (i < 0 || i >= (int) prj.clips.size()) return;
+    proc.sendClip (uid, prj.clips[(size_t) i]);
+    if (move)
+    {
+        if (prj.clips.size() > 1) clips.deleteClip (i);
+        else
+        {
+            // the last clip: an empty one stays, as a track always has one
+            auto& c = prj.clips[(size_t) i];
+            c.score = Score::makeEmpty (8);
+            c.name = "Clip 1";
+            bindEditor();
+            edited();
+        }
+    }
 }
 
 void StaffPaperEditor::exportMidi()

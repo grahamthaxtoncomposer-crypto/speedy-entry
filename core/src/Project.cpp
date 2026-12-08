@@ -367,10 +367,10 @@ bool scoreFromText (const std::string& text, Score& out, std::string* error)
 std::string Project::toText() const
 {
     Writer w;
-    w.tok ("staffpaper-project").num (6).nl();
+    w.tok ("staffpaper-project").num (7).nl();
     w.tok ("settings").num (selectedClip).num (songClip).num ((int) quantize).num (followHostTempo)
         .num (followHostMeter).real (offsetBars).num (midiThru).nl();
-    w.tok ("settings2").num (audition).num (auditionMove).nl();
+    w.tok ("settings2").num (audition).num (auditionMove).num (cueOnly).nl();
     w.tok ("colours").num (colourNumber).num (selectNumber).nl();
     w.tok ("clips").num ((long long) clips.size()).nl();
     for (const auto& c : clips)
@@ -387,7 +387,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     Project p;
     r.expect ("staffpaper-project");
     const auto pv = r.num();
-    if (pv < 1 || pv > 6) r.fail ("unsupported project version");
+    if (pv < 1 || pv > 7) r.fail ("unsupported project version");
     r.expect ("settings");
     p.selectedClip = (int) r.num();
     p.songClip = (int) r.num();
@@ -406,6 +406,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
         r.expect ("settings2");
         p.audition = r.num() != 0;
         if (pv >= 6) p.auditionMove = r.num() != 0;
+        if (pv >= 7) p.cueOnly = r.num() != 0;
         if (pv < 5) { r.num(); r.num(); } // versions 2-4: Bitwig track colour on/off and an own colour, no longer used
     }
     if (pv == 3 || pv == 4)

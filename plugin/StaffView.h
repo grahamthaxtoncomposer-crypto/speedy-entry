@@ -60,7 +60,7 @@ public:
     Tool getTool() const { return tool; }
 
     // Selection grid: 0 = free, 1..10 = 128th ... double whole, 11 = measure.
-    void setGrid (int g) { grid = juce::jlimit (0, 11, g); }
+    void setGrid (int g);
     int getGrid() const { return grid; }
     static juce::String gridName (int g);
 
