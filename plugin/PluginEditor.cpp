@@ -2188,8 +2188,8 @@ void StaffPaperEditor::buildPalettes()
         { "Transpose", word ("transpose"), {
               pic (C::Transpose, 1, I::WholeStep, "Up a step (in the key)", I::ArrowUp),
               pic (C::Transpose, 2, I::WholeStep, "Down a step (in the key)", I::ArrowDown),
-              x (pic (C::Transpose, 3, I::HalfStep, "Up a half step", I::ArrowUp)),
-              x (pic (C::Transpose, 4, I::HalfStep, "Down a half step", I::ArrowDown)),
+              pic (C::Transpose, 3, I::HalfStep, "Up a half step", I::ArrowUp),
+              pic (C::Transpose, 4, I::HalfStep, "Down a half step", I::ArrowDown),
               pic (C::Transpose, 5, I::OctaveStep, "Up an octave", I::ArrowUp),
               pic (C::Transpose, 6, I::OctaveStep, "Down an octave", I::ArrowDown),
               x (pic (C::MoveToStaffAbove, 0, I::StaffUp, "Move to the staff above (on into the next track's staff)")),
