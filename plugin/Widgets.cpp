@@ -64,30 +64,40 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
         }
         case Icon::Plus: line (8, 3, 8, 13); line (3, 8, 13, 8); strokeIt(); return;
         case Icon::Minus: line (3, 8, 13, 8); strokeIt(); return;
-        case Icon::Custom: // a spanner: "my tools". Round head with an open jaw at the top right, a straight
-        {                  // handle, and a round knob with a hole at the other end, a little wider than the handle
-            // drawn along its own axis (u along the handle, v across), then turned 45 degrees about the centre
+        case Icon::Custom: // a spanner in outline (Graham's reference): "my tools"
+        {
+            // Drawn along its own axis (u along the handle, v across), then turned 45 degrees: a ring with a hole at
+            // the bottom left, a thin straight handle, and a round head with an open jaw at the top right.
             const auto t = juce::AffineTransform::rotation (-juce::MathConstants<float>::pi * 0.25f)
-                               .scaled (s * 1.3f).translated (ox + 8.0f * s, oy + 8.0f * s); // fill the box: the diagonal is long
+                               .scaled (s * 1.12f).translated (ox + 8.0f * s, oy + 8.0f * s);
+            const float knobU = -5.2f, knobR = 2.1f, holeR = 0.8f, h = 0.95f; // ring, hole, handle half-width
+            const float headU = 4.0f, headR = 3.2f, j = 1.15f, jawU = 4.5f;   // head, jaw half-width, jaw bottom
             juce::Path w;
-            w.addRoundedRectangle (-6.45f, -1.25f, 9.7f, 2.5f, 1.25f); // the handle
-            w.addEllipse (3.6f - 3.7f, -3.7f, 7.4f, 7.4f);              // the head
-            w.addEllipse (-5.4f - 2.05f, -2.05f, 4.1f, 4.1f);           // the knob
-            w.applyTransform (t);
-            // cut away: the jaw (a slot with a round bottom) and the hole in the knob
-            auto cutAway = [&] (juce::Path cut) {
-                cut.applyTransform (t);
-                juce::Path keep;
-                keep.addRectangle (box.expanded (8.0f));
-                keep.addPath (cut);
-                keep.setUsingNonZeroWinding (false);
-                g.reduceClipRegion (keep);
+            bool first = true;
+            auto to = [&] (float u, float v) {
+                const auto q = juce::Point<float> (u, v).transformedBy (t);
+                if (first) { w.startNewSubPath (q); first = false; } else w.lineTo (q);
             };
-            juce::Graphics::ScopedSaveState saved (g);
-            { juce::Path c; c.addRectangle (3.4f, -1.35f, 6.0f, 2.7f); cutAway (c); }
-            { juce::Path c; c.addEllipse (3.4f - 1.35f, -1.35f, 2.7f, 2.7f); cutAway (c); }
-            { juce::Path c; c.addEllipse (-5.4f - 0.85f, -0.85f, 1.7f, 1.7f); cutAway (c); }
-            g.fillPath (w);
+            auto arc = [&] (float cu, float cv, float r, float a0, float a1) {
+                const int n = 24;
+                for (int i = 0; i <= n; ++i)
+                {
+                    const float a = a0 + (a1 - a0) * (float) i / (float) n;
+                    to (cu + r * std::cos (a), cv + r * std::sin (a));
+                }
+            };
+            const float pi = juce::MathConstants<float>::pi;
+            const float sa = std::asin (h / knobR), sb = std::asin (h / headR), sj = std::asin (j / headR);
+            arc (knobU, 0, knobR, -sa, -2.0f * pi + sa);       // round the ring, the long way
+            arc (headU, 0, headR, pi - sb, sj);                // along the handle, then round the head's lower side
+            arc (jawU, 0, j, pi * 0.5f, pi * 1.5f);            // into the jaw and round its bottom
+            arc (headU, 0, headR, -sj, -(pi - sb));            // out of the jaw, round the head's upper side
+            w.closeSubPath();                                  // back along the handle to the ring
+            juce::Path hole;
+            hole.addEllipse (knobU - holeR, -holeR, 2 * holeR, 2 * holeR);
+            hole.applyTransform (t);
+            w.addPath (hole);
+            g.strokePath (w, juce::PathStrokeType (stroke * 0.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             return;
         }
         case Icon::Duplicate:
