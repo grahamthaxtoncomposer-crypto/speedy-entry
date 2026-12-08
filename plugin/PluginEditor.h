@@ -241,7 +241,9 @@ private:
     void refreshToolbar();
     void showCommandsWindow();
     void showSettings();
-    void showColourMenu();
+    // A track's colour and selection colour (any track: this window's own or another): uid 0 = the track shown here.
+    void showColourMenu (uint64_t uid = 0, juce::Rectangle<int> screenArea = {});
+    void refreshColourButton(); // the colour button shows the colour of the track shown here
     void showClefMenu();
     void showOverflowWindow();
     void showMoveLayersWindow();

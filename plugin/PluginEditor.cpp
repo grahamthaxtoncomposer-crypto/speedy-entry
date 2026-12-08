@@ -1310,7 +1310,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     zoomIn.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() * 1.15f); proc.zoom = staff.getStaffSpace(); };
     zoomOut.onClick = [this] { staff.setStaffSpace (staff.getStaffSpace() / 1.15f); proc.zoom = staff.getStaffSpace(); };
     themeButton.onClick = [this] { proc.darkMode = ! proc.darkMode; applyTheme(); edited(); };
-    colourButton.setTooltip ("This track's colour and the selection colour, by number (1 to 19)");
+    colourButton.setTooltip ("The colour of the track shown and its selection colour, by number (1 to 19)");
     colourButton.onClick = [this] { showColourMenu(); };
     zoomOut.setConnectedEdges (juce::Button::ConnectedOnRight);
     zoomIn.setConnectedEdges (juce::Button::ConnectedOnLeft);
@@ -1741,14 +1741,14 @@ void StaffPaperEditor::applyTheme()
     clips.setTheme ({ p.panel.darker (dark ? 0.12f : 0.03f), p.soft, p.ink, p.muted, p.line, accent, juce::Colour (0xff3ddc97) });
     themeButton.setIcon (dark ? Icon::Sun : Icon::Moon);
     themeButton.setTooltip (dark ? "Light mode" : "Dark mode");
-    colourButton.setSwatch (accent);
-    colourButton.setText (juce::String (proc.project.colourNumber > 0 ? proc.project.colourNumber : 1));
+    refreshColourButton();
     sendLookAndFeelChange();
     repaint();
 }
 
 void StaffPaperEditor::refreshToolbar()
 {
+    refreshColourButton();
     const bool own = ! proc.project.followHostTempo;
     tempoSync.setToggleState (! own, juce::dontSendNotification);
     tempoSync.setTooltip (own ? "Tempo: own (click to follow Bitwig's transport and tempo)" : "Tempo: Bitwig (click to use your own play buttons and BPM)");
@@ -2733,17 +2733,74 @@ void StaffPaperEditor::showSettings()
     resized();
 }
 
-void StaffPaperEditor::showColourMenu()
+void StaffPaperEditor::refreshColourButton()
 {
+    int n = proc.project.colourNumber > 0 ? proc.project.colourNumber : 1;
+    if (remote.active)
+        for (const auto& p : peerList)
+            if (p.uid == remote.uid && NumberedColours::numberOf (p.status.colour) > 0) n = NumberedColours::numberOf (p.status.colour);
+    colourButton.setSwatch (NumberedColours::colour (n));
+    colourButton.setText (juce::String (n));
+}
+
+void StaffPaperEditor::showColourMenu (uint64_t uid, juce::Rectangle<int> screenArea)
+{
+    if (uid == 0) uid = remote.active ? remote.uid : proc.scoreUid;
+    if (screenArea.isEmpty()) screenArea = colourButton.getScreenBounds();
+    if (uid != proc.scoreUid)
+    {
+        // another track: its colours are picked here and sent to it (every window then shows them)
+        refreshPeers();
+        int colour = 0, select = 0;
+        bool found = false;
+        for (const auto& p : peerList)
+            if (p.uid == uid) { colour = NumberedColours::numberOf (p.status.colour); found = true; }
+        if (! found) return;
+        if (const auto it = peerProjects.find (uid); it != peerProjects.end() && it->second.ok) select = it->second.project.selectNumber;
+        std::vector<std::pair<int, juce::String>> used;
+        if (proc.project.colourNumber > 0) used.push_back ({ proc.project.colourNumber, ownLabel() });
+        for (const auto& p : peerList)
+            if (const int n = NumberedColours::numberOf (p.status.colour); n > 0 && p.uid != uid) used.push_back ({ n, trackLabel (p.uid, p.status.trackName) });
+        auto panel = std::make_unique<ColourPanel>();
+        panel->track.current = colour > 0 ? colour : 1;
+        panel->track.takenBy = [used] (int n) {
+            for (const auto& u : used) if (u.first == n) return u.second;
+            return juce::String();
+        };
+        panel->selection.current = select > 0 ? select : NumberedColours::wrap (panel->track.current + NumberedColours::opposite);
+        panel->sameAsTrack.setToggleState (select == 0, juce::dontSendNotification);
+        juce::Component::SafePointer<StaffPaperEditor> safe (this);
+        panel->track.onPick = [safe, uid] (int n) {
+            if (! safe) return;
+            safe->proc.bus.requestSeek (uid, ClipBus::kSetColour - n);
+        };
+        panel->selection.onPick = [safe, uid, p = panel.get()] (int n) {
+            if (! safe) return;
+            p->sameAsTrack.setToggleState (false, juce::dontSendNotification);
+            safe->proc.bus.requestSeek (uid, ClipBus::kSetSelection - n);
+        };
+        panel->sameAsTrack.onClick = [safe, uid, p = panel.get()] {
+            if (! safe) return;
+            const int n = p->sameAsTrack.getToggleState() ? 0 : NumberedColours::wrap (p->track.current + NumberedColours::opposite);
+            safe->proc.bus.requestSeek (uid, ClipBus::kSetSelection - n);
+            p->selection.current = n > 0 ? n : NumberedColours::wrap (p->track.current + NumberedColours::opposite);
+            p->selection.centreOn (p->selection.current);
+        };
+        panel->track.centreOn (panel->track.current);
+        panel->selection.centreOn (panel->selection.current);
+        panel->setSize (ColourPanel::preferredWidth(), ColourPanel::preferredHeight());
+        juce::CallOutBox::launchAsynchronously (std::move (panel), screenArea, nullptr);
+        return;
+    }
     // two circular strips of numbered swatches: this track's colour (others' colours crossed out) and the selection's
     auto panel = std::make_unique<ColourPanel>();
     auto peers = proc.bus.peers();
     std::vector<std::pair<int, juce::String>> used;
     for (const auto& p : peers)
-        if (const int n = NumberedColours::numberOf (p.status.colour); n > 0) used.push_back ({ n, p.status.trackName });
+        if (const int n = NumberedColours::numberOf (p.status.colour); n > 0) used.push_back ({ n, trackLabel (p.uid, p.status.trackName) });
     panel->track.current = proc.project.colourNumber > 0 ? proc.project.colourNumber : 1;
     panel->track.takenBy = [used] (int n) {
-        for (const auto& u : used) if (u.first == n) return u.second.isNotEmpty() ? u.second : juce::String ("another track");
+        for (const auto& u : used) if (u.first == n) return u.second;
         return juce::String();
     };
     panel->selection.current = proc.project.selectNumber > 0 ? proc.project.selectNumber
@@ -2776,7 +2833,7 @@ void StaffPaperEditor::showColourMenu()
     panel->selection.centreOn (panel->selection.current > 0 ? panel->selection.current
                                                             : NumberedColours::wrap (panel->track.current + NumberedColours::opposite));
     panel->setSize (ColourPanel::preferredWidth(), ColourPanel::preferredHeight());
-    juce::CallOutBox::launchAsynchronously (std::move (panel), colourButton.getScreenBounds(), nullptr);
+    juce::CallOutBox::launchAsynchronously (std::move (panel), screenArea, nullptr);
 }
 
 bool StaffPaperEditor::keyPressed (const juce::KeyPress& k)
@@ -3302,6 +3359,7 @@ void StaffPaperEditor::timerCallback()
         progress = len > 0 ? t / len : 0;
     }
     updateClipStrip();
+    if (timerTicks % 3 == 0) refreshColourButton(); // the track shown may be another one, whose colour can change
     if (clips.showingForeign())
     {
         // the edited track's own launcher state
@@ -3782,8 +3840,9 @@ void StaffPaperEditor::showStaffMenu (uint64_t key, juce::Rectangle<int> area)
     m.addItem (2, "Move up");
     m.addItem (3, "Move down");
     if (! own && ! shownHere) m.addItem (4, "Hide this staff");
+    m.addItem (5, "Colour...");
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (staff.localAreaToGlobal (area)), [safe, key, own] (int r) {
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (staff.localAreaToGlobal (area)), [safe, key, own, area] (int r) {
         if (! safe) return;
         if (r == 1)
         {
@@ -3791,6 +3850,7 @@ void StaffPaperEditor::showStaffMenu (uint64_t key, juce::Rectangle<int> area)
             else if (safe->staff.onOtherClicked) safe->staff.onOtherClicked (key);
         }
         if (r == 2 || r == 3) safe->moveStaff (key, r == 2 ? -1 : 1);
+        if (r == 5) { safe->showColourMenu (key, safe->staff.localAreaToGlobal (area)); return; }
         if (r == 4)
         {
             safe->proc.setStaffHidden (key, true);

@@ -141,6 +141,20 @@ void StaffPaperProcessor::timerCallback()
         else if (t == ClipBus::kStopClips) stopClips();
         else if (t == ClipBus::kCancelCue) cancelCue();
         else if (t == ClipBus::kBackToSong) returnToSong();
+        else if (t <= ClipBus::kSetSelection + 0.5 && t >= ClipBus::kSetSelection - 19.5)
+        {
+            // another window picked this track's selection colour
+            project.selectNumber = (int) std::lround (ClipBus::kSetSelection - t);
+            colourChanged = true;
+            projectChanged();
+        }
+        else if (t <= ClipBus::kSetColour - 0.5 && t >= ClipBus::kSetColour - 19.5)
+        {
+            // another window picked this track's colour
+            project.colourNumber = (int) std::lround (ClipBus::kSetColour - t);
+            colourChanged = true;
+            projectChanged();
+        }
         else if (synced) {}
         else if (t == ClipBus::kToggleAlone) togglePlayAlone();
         else if (t >= 0) seekTo (t);

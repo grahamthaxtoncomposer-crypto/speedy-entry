@@ -70,6 +70,9 @@ public:
     static constexpr double kStopClips = -5.0;  // stop its launched clip (with its launch quantize)
     static constexpr double kCancelCue = -6.0;  // take back its cued clip
     static constexpr double kBackToSong = -7.0; // back to its song clip
+    // its numbered colour (kSetColour - n, n = 1..19) and selection colour (kSetSelection - n, 0 = from the track's)
+    static constexpr double kSetColour = -200.0;
+    static constexpr double kSetSelection = -300.0;
 
     // Notes to sound once on another track (typed on its staff here).
     void requestAudition (uint64_t toUid, const std::vector<int>& notes, int channel);
