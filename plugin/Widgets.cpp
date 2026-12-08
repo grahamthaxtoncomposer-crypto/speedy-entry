@@ -558,6 +558,20 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             strokeIt();
             return;
         case Icon::Cross: line (3, 3, 13, 13); line (13, 3, 3, 13); strokeIt(); return;
+        case Icon::PlayOnce: line (2, 8, 11, 8); arrowHead (11, 8, 1, 0); line (13.5f, 3.5f, 13.5f, 12.5f); strokeIt(); return;
+        case Icon::PlayNext: // an arrow into the next clip (a small filled slot)
+            line (1.5f, 8, 8, 8);
+            arrowHead (8, 8, 1, 0);
+            strokeIt();
+            p.clear();
+            rrect (10, 3.5f, 5, 9, 1.2f);
+            fillIt();
+            return;
+        case Icon::Link:
+            rrect (1.5f, 5.5f, 8, 5, 2.5f);
+            rrect (6.5f, 5.5f, 8, 5, 2.5f);
+            strokeIt();
+            return;
         case Icon::Measure: line (4, 1.5f, 4, 14.5f); line (12, 1.5f, 12, 14.5f); line (4, 8, 12, 8); strokeIt(); return;
     }
 }

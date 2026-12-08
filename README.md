@@ -71,11 +71,18 @@ see `resources/fonts/OFL.txt`).
   Classical-style defaults, adjustable in Settings
 - Hear notes: each note plays once, short, as you enter it
 - Clips in a left-to-right row of small numbered slots like Bitwig's launcher
-  (double-click or click the name at the top to rename), New / Duplicate /
-  Loop / Delete buttons, a song clip that follows Bitwig's timeline, drag-out
-  as MIDI
-- Tempo and meter follow Bitwig, each switchable; own transport and BPM when
-  the tempo is not synced
+  (double-click to rename), New / Duplicate / Delete buttons, a song clip that
+  follows Bitwig's timeline, drag-out as MIDI
+- Each clip plays from its own play button (press again to stop, with the
+  launch quantize). A click on a clip shows it; a click on the clip already
+  shown cues it. Each clip's play mode (the picture at its bottom right, or
+  the right-click menu): Loop, Once, or Next, which goes on to the next clip
+  or to the clips picked in Go to, one per pass, to chain clips into a song.
+  Link starts clips in other tracks together with this one.
+- All play and All stop at the top reach every open track (All stop again:
+  back to the start)
+- Tempo and meter follow Bitwig, each switchable; own BPM when the tempo is
+  not synced
 - Takes the Bitwig track's colour (or your own pick); light and dark modes
 - Export MusicXML (.musicxml or compressed .mxl)
 - Drop MIDI files on the window: each track with notes becomes a new clip.

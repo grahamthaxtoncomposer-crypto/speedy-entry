@@ -1162,9 +1162,9 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     setLookAndFeel (&look);
     setWantsKeyboardFocus (false);
 
-    std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &splitEndClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &importButton, &exportButton,
+    std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &splitEndClip, &delClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &importButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
-                                     &tempoSync, &meterSync, &cueButton, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
+                                     &tempoSync, &meterSync, &cueButton, &playButton, &stopButton, &entryTool, &selectTool, &staffTool,
                                      &insertButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
@@ -1198,8 +1198,6 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearMoveButton.toggleLook = true;
     dupClip.setTooltip ("Duplicate this clip");
     delClip.setTooltip ("Delete this clip");
-    loopClip.setTooltip ("Loop this clip (off: it plays once)");
-    loopClip.toggleLook = true;
     newClip.onClick = [this] { clips.addClip(); staff.grabKeyboardFocus(); };
     dupClip.onClick = [this] { clips.duplicateClip (proc.project.selectedClip); staff.grabKeyboardFocus(); };
     splitClip.setTooltip (tipFor ("Split the clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)", Command::SplitClip));
@@ -1218,7 +1216,6 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
                                                 if (safe && r == 1) safe->clips.deleteClip (i);
                                             }));
     };
-    loopClip.onClick = [this] { clips.toggleLoop (proc.project.selectedClip); refreshToolbar(); staff.grabKeyboardFocus(); };
 
     undoButton.setTooltip (tipFor ("Undo", Command::Undo));
     redoButton.setTooltip (tipFor ("Redo", Command::Redo));
@@ -1268,14 +1265,12 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     redoButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
 
     // transport and sync
-    playButton.setTooltip ("Play (own transport)");
-    stopButton.setTooltip ("Stop (own transport)");
-    rewindButton.setTooltip ("Back to the start");
-    playButton.onClick = [this] { proc.ownPlay(); };
-    stopButton.onClick = [this] { proc.ownStop(); };
-    rewindButton.onClick = [this] { proc.ownRewind(); };
-    rewindButton.setConnectedEdges (juce::Button::ConnectedOnRight);
-    playButton.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+    // All play and All stop reach every open track; each clip has its own play button in the clip strip
+    playButton.setTooltip ("All play: every track starts (a synced track launches the clip it shows)");
+    stopButton.setTooltip ("All stop: every track stops (press again to go back to the start)");
+    playButton.onClick = [this] { proc.allPlay(); staff.grabKeyboardFocus(); };
+    stopButton.onClick = [this] { proc.allStop(); staff.grabKeyboardFocus(); };
+    playButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     stopButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     tempoSlider.setSliderStyle (juce::Slider::LinearBar);
     tempoSlider.setRange (20, 300, 0.1);
@@ -1291,7 +1286,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     meterSync.setStaffLine (0);
     tempoSync.onClick = [this] {
         proc.project.followHostTempo = tempoSync.getToggleState();
-        if (proc.project.followHostTempo) proc.ownStop();
+        if (proc.project.followHostTempo) proc.stopOwnAlone();
         edited();
         refreshToolbar();
     };
@@ -1409,7 +1404,23 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::MoveToStaffAbove || c == Command::MoveToStaffBelow) moveNotesToNextTrack (c == Command::MoveToStaffAbove);
     };
 
-    clips.onLaunch = [this] (int i) { proc.launchClip (i); };
+    clips.onLaunch = [this] (int i, bool start) { proc.launchClip (i, start); };
+    clips.onCancelCue = [this] { proc.cancelCue(); };
+    clips.linkTargets = [this] {
+        // the other open tracks and their clips, top to bottom in this window's order
+        std::vector<ClipView::LinkTrack> out;
+        for (const auto& r : scoreRows())
+        {
+            if (r.key == proc.scoreUid) continue;
+            ClipView::LinkTrack t { r.key, r.label, {} };
+            if (auto it = peerProjects.find (r.key); it != peerProjects.end() && it->second.ok)
+                for (int k = 0; k < (int) it->second.project.clips.size(); ++k)
+                    t.clips.push_back ({ it->second.project.clips[(size_t) k].id,
+                                         juce::String (k + 1) + "  " + ClipView::nameOf (it->second.project, k) });
+            out.push_back (std::move (t));
+        }
+        return out;
+    };
     clips.onStop = [this] { proc.stopClips(); };
     clips.onSong = [this] { proc.returnToSong(); };
     clips.sendTargets = [this] {
@@ -1621,8 +1632,6 @@ void StaffPaperEditor::refreshToolbar()
     tempoSync.setTooltip (own ? "Tempo: own (click to follow Bitwig's transport and tempo)" : "Tempo: Bitwig (click to use your own play buttons and BPM)");
     meterSync.setToggleState (proc.project.followHostMeter, juce::dontSendNotification);
     meterSync.setTooltip (proc.project.followHostMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)");
-    for (auto* b : { &playButton, &stopButton, &rewindButton })
-        b->setEnabled (own);
     cueButton.setToggleState (proc.project.cueOnly, juce::dontSendNotification);
     cueButton.setEnabled (! own);
     cueButton.setTooltip (proc.project.cueOnly ? "Start: cued clips only (Bitwig's Play starts the clips you launched; click to start with Bitwig)"
@@ -1661,11 +1670,7 @@ void StaffPaperEditor::refreshToolbar()
     title.ink = look.palette().ink;
     title.muted = look.palette().muted;
     title.repaint();
-    loopClip.setToggleState (sel >= 0 && sel < (int) prj.clips.size() && prj.clips[(size_t) sel].loop,
-                             juce::dontSendNotification);
     // another track's clips are changed in that track's own window
-    // (the song clip, while it follows Bitwig's timeline, doesn't loop; launched or on the own transport it does)
-    loopClip.setEnabled (! remote.active);
     delClip.setEnabled (! remote.active && prj.clips.size() > 1);
     newClip.setEnabled (! remote.active);
     dupClip.setEnabled (! remote.active);
@@ -2447,13 +2452,13 @@ void StaffPaperEditor::resized()
         placeL (left, dupClip, 32, 4);
         left = left.withLeft (dupClip.getRight());
         // transport and sync, centred in the room between the clip buttons and undo: tempo sync, start with
-        // Bitwig or cued clips only (when synced), the own transport (only when not synced), loop clip, the tempo,
-        // the meter sync (always the same place: buttons that don't apply are greyed)
+        // Bitwig or cued clips only (when synced), All play and All stop, the tempo, the meter sync (always the
+        // same place: buttons that don't apply are greyed). Each clip plays and stops from its own button.
         std::vector<std::pair<juce::Component*, int>> transport { { &tempoSync, fit (tempoSync) }, { &cueButton, 32 },
-                                                                  { &rewindButton, 32 }, { &playButton, 32 }, { &stopButton, 32 },
-                                                                  { &loopClip, 32 }, { &tempoSlider, 96 }, { &meterSync, fit (meterSync) } };
-        // rewind, play and stop touch; the rest sit 6 apart
-        auto gapAfter = [&] (size_t i) { return (i + 1 < transport.size() && (i <= 1 || i >= 4)) ? 6 : 0; };
+                                                                  { &playButton, 32 }, { &stopButton, 32 },
+                                                                  { &tempoSlider, 96 }, { &meterSync, fit (meterSync) } };
+        // All play and All stop touch; the rest sit 6 apart
+        auto gapAfter = [&] (size_t i) { return (i + 1 < transport.size() && i != 2) ? 6 : 0; };
         int tw = 0;
         for (size_t i = 0; i < transport.size(); ++i)
             tw += transport[i].second + gapAfter (i);

@@ -249,6 +249,7 @@ static void testSerialization()
     c2.name = "Clip 2";
     c2.score = Score::makeEmpty (2, true);
     p.clips.push_back (c2);
+    p.fixIds(); // the plug-in gives every clip its id after each edit
 
     const auto text = p.toText();
     Project q;
@@ -1590,8 +1591,52 @@ static void testGridCursor()
     }
 }
 
+static void testClipPlayModes()
+{
+    // play modes, Go to per pass, and links survive saving; ids stay unique
+    Project p = Project::makeDefault();
+    for (int k = 0; k < 3; ++k)
+    {
+        Clip c;
+        c.score = Score::makeEmpty (1);
+        p.clips.push_back (c);
+    }
+    p.clips[3] = p.clips[2]; // a copy keeps its id until fixIds
+    CHECK (p.fixIds());
+    CHECK (p.clips[2].id != p.clips[3].id && p.clips[0].id != 0);
+    CHECK (! p.fixIds());
+
+    p.clips[0].mode = PlayMode::Next;  // 1 goes on to 2
+    p.clips[1].mode = PlayMode::Next;  // 2 goes back to 1 the first time, then on to 4
+    p.clips[1].goTo = { p.clips[0].id, p.clips[3].id };
+    p.clips[2].mode = PlayMode::Once;
+    p.clips[3].mode = PlayMode::Next;  // the last clip: nowhere to go, it stops
+    p.clips[2].links.push_back ({ 0x123456789abcdef0ull, 77 });
+    CHECK (p.nextAfter (0) == 1);
+    CHECK (p.nextAfter (1, 0) == 0 && p.nextAfter (1, 1) == 3 && p.nextAfter (1, 5) == 3);
+    CHECK (p.nextAfter (2) == -1 && p.nextAfter (3) == -1);
+
+    Project q;
+    std::string err;
+    CHECK (Project::fromText (p.toText(), q, &err));
+    CHECK (q.clips.size() == 4 && q.clips[1].goTo.size() == 2 && q.clips[1].goTo[1] == p.clips[3].id);
+    CHECK (q.clips[0].mode == PlayMode::Next && q.clips[2].mode == PlayMode::Once && q.clips[3].mode == PlayMode::Next);
+    CHECK (q.clips[2].links.size() == 1 && q.clips[2].links[0].track == 0x123456789abcdef0ull && q.clips[2].links[0].clip == 77);
+    CHECK (q.clips[1].id == p.clips[1].id);
+    CHECK (q.toText() == p.toText());
+
+    // a version 7 project still reads: loop on and off, and ids are given
+    std::string v7 = p.toText();
+    v7.replace (v7.find ("staffpaper-project 8"), 20, "staffpaper-project 7");
+    for (size_t at; (at = v7.find ("clipplay")) != std::string::npos;)
+        v7.erase (at, v7.find ('\n', at) - at + 1);
+    CHECK (Project::fromText (v7, q, &err));
+    CHECK (q.clips.size() == 4 && q.clips[0].id != 0 && q.clips[1].goTo.empty());
+}
+
 int main()
 {
+    testClipPlayModes();
     testGridCursor();
     testSplitAndDeleteMeasures();
     testMusicXmlImport();

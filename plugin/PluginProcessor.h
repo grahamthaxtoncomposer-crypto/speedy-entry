@@ -64,16 +64,22 @@ public:
     void reloadKeyMap();
     juce::File keyMapFile() const;
 
-    void launchClip (int index); // queue a clip on the launcher
+    // Launch a clip with the launch quantize. start: a clip's play button, which also starts this track's own
+    // transport when it is stopped (unsynced); otherwise a launch while stopped is cued and waits for playback.
+    // Its linked clips in other instances start with it.
+    void launchClip (int index, bool start = false, bool withLinks = true);
+    void cancelCue() { launchRequest.store (-4); } // a cued clip is not launched after all
     void clipMoved (int from, int to) { clipMove.store (from * 65536 + to); } // a clip moved in the strip: what plays follows it
     void stopClips();            // queue stop
     void returnToSong();         // back to the song clip following Bitwig's timeline
 
-    // own transport (sync off)
-    // Play and Stop start and stop every unsynced instance together (each at its own tempo).
-    void ownPlay() { ownTransport (true); }
-    void ownStop() { ownTransport (false); }
+    // All play and All stop act on every open instance: an unsynced one starts or stops its own transport
+    // (each at its own tempo; All stop while stopped goes back to the start), a synced one launches the clip
+    // it shows or stops its launched clips.
+    void allPlay() { allCommand (true); }
+    void allStop() { allCommand (false); }
     void ownRewind() { rewindRequest.store (true); }
+    void stopOwnAlone() { ownPlaying.store (false); } // this track's own transport only (e.g. turning sync on)
     // this track alone starts or stops (the other unsynced tracks don't follow)
     void togglePlayAlone() { ownPlaying.store (! ownPlaying.load()); }
     // Move the own playhead to a performance tick in the clip it is showing (sync off only).
@@ -131,6 +137,7 @@ private:
         std::vector<staffpaper::Sequence> sequences; // one per clip
         std::vector<double> lengthBeats;
         std::vector<bool> loop;
+        std::vector<std::vector<int>> goTo;    // Next: the clip to go to on each pass (empty = no Next)
         int songClip = -1;
         int selectedClip = 0;  // the clip shown: what the own transport plays when nothing is launched
         double offsetBars = 0;
@@ -146,7 +153,10 @@ private:
     double sampleRate = 44100.0;
 
     // launcher state (audio thread)
-    std::atomic<int> launchRequest { -3 }; // -3 none, -2 back to song, -1 stop, >= 0 clip
+    std::atomic<int> launchRequest { -3 }; // -4 cancel a cue, -3 none, -2 back to song, -1 stop, >= 0 clip
+    std::atomic<bool> launchStart { false }; // the launch came from a clip's play button
+    std::array<uint16_t, 1024> passes {};    // how often each clip has ended since it was launched by hand
+    bool autoPending = false;                // the waiting launch is a Next clip going on (or a Once clip stopping)
     std::atomic<int> clipMove { -1 };      // from * 65536 + to, -1 none
     int activeClip = -1;      // -1 = song mode
     bool stopped = false;
@@ -160,7 +170,11 @@ private:
     std::atomic<bool> rewindRequest { false };
     std::atomic<double> seekRequest { -1.0 };
     uint32_t transportGen = 0;
-    void ownTransport (bool play);
+    bool allPlaying = false;   // the last All play / All stop command (published with transportGen)
+    bool genAdopted = false;   // the first look at the board takes its newest command without acting on it
+    void allCommand (bool play);
+    void applyAll (bool play);
+    void launchLinked (int index, bool start);
     double ownBeat = 0;
 
     std::array<std::atomic<uint32_t>, 4> held {};

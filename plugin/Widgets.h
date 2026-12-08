@@ -22,7 +22,9 @@ enum class Icon
     // small corner badges (drawn on top of a picture)
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure,
     Velocity, // three velocity nodes on stems, as in the lane
-    NoteBadge, UpDown // a small note (sounds as entered); an up-and-down arrow (sounds as you move)
+    NoteBadge, UpDown, // a small note (sounds as entered); an up-and-down arrow (sounds as you move)
+    // a clip's play mode: Loop, then Once (an arrow up to a bar) and Next (an arrow into the next clip); clips linked
+    PlayOnce, PlayNext, Link
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).
