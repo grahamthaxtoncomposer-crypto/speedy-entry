@@ -29,6 +29,9 @@ public:
     std::function<void (int)> onSelect;     // show the clip in the staff view
     std::function<void()> onProjectEdited;  // structure changed (add, delete, rename...)
     std::function<void (int, const juce::MouseEvent&)> onDragOut; // drag a clip as MIDI
+    // the other open instances a clip can be sent to (id, name), and sending one (move = take it away here)
+    std::function<std::vector<std::pair<uint64_t, juce::String>>()> sendTargets;
+    std::function<void (int clip, uint64_t toUid, bool move)> onSendTo;
 
     // The colour a clip is drawn in: its own, or the track's when it follows the track.
     juce::Colour clipColour (int i) const;

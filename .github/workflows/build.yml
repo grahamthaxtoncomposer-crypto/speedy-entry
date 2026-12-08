@@ -39,22 +39,6 @@ jobs:
           name: plugin-macOS-apple-silicon
           path: dist
 
-  bitwig-extension:
-    name: Bitwig extension
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Build
-        run: mvn -B -f bitwig-extension/pom.xml package
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bitwig-extension
-          path: bitwig-extension/target/FkYouPianoRoll.bwextension
-
   linux-checks:
     name: Core tests and notation render
     runs-on: ubuntu-24.04

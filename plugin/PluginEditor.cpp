@@ -7,7 +7,6 @@
 #include "staffpaper/MidiImport.h"
 #include "staffpaper/MusicXml.h"
 #include "staffpaper/MusicXmlImport.h"
-#include "PartHandoff.h"
 
 #include <set>
 
@@ -1407,6 +1406,13 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     clips.onLaunch = [this] (int i) { proc.launchClip (i); };
     clips.onStop = [this] { proc.stopClips(); };
     clips.onSong = [this] { proc.returnToSong(); };
+    clips.sendTargets = [this] {
+        std::vector<std::pair<uint64_t, juce::String>> out;
+        for (const auto& r : scoreRows())
+            if (r.key != proc.scoreUid) out.push_back ({ r.key, r.label });
+        return out;
+    };
+    clips.onSendTo = [this] (int i, uint64_t uid, bool move) { sendClipTo (i, uid, move); };
     clips.onSelect = [this] (int i) { selectClip (i); };
     clips.onProjectEdited = [this] { remote.active = false; bindEditor(); edited(); };
     staff.onOtherClicked = [this] (uint64_t key) {
@@ -1426,6 +1432,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         clips.repaint();
         refreshToolbar();
     };
+    proc.onClipReceived = [this] { clips.repaint(); refreshToolbar(); };
     proc.onScoreOrder = [this] { refreshOthers (true); };
     clips.onSelectForeign = [this] (int i) { editTrack (remote.uid, i); };
     clips.onDragOut = [this] (int i, const juce::MouseEvent&) { startMidiDrag (i); };
@@ -1461,6 +1468,7 @@ StaffPaperEditor::~StaffPaperEditor()
     proc.onProjectReplaced = nullptr;
     proc.onTrackInfo = nullptr;
     proc.onRemoteEdit = nullptr;
+    proc.onClipReceived = nullptr;
     proc.onScoreOrder = nullptr;
     staff.setScore (nullptr, nullptr);
     setLookAndFeel (nullptr);
@@ -3619,37 +3627,34 @@ int StaffPaperEditor::addImportedClips (std::vector<Clip> incoming)
     auto& prj = proc.project;
     const int count = (int) incoming.size();
     if (count == 0) return 0;
-    // several parts: the first stays here, each other one goes to a new Bitwig track at the end of the
-    // track list (through the companion extension); without the extension they all become clips here
-    // (only Bitwig has the extension; in other DAWs the parts simply become clips here)
-    const bool bitwig = juce::PluginHostType().isBitwigStudio() || juce::JUCEApplicationBase::isStandaloneApp();
-    if (count > 1 && bitwig)
-    {
-        std::vector<PartHandoff::Part> others;
-        for (size_t i = 1; i < incoming.size(); ++i)
-        {
-            Project one = prj;
-            one.clips = { incoming[i] };
-            one.selectedClip = 0;
-            one.songClip = 0;
-            others.push_back ({ incoming[i].name, std::move (one) });
-        }
-        if (PartHandoff::sendToNewTracks (others))
-        {
-            incoming.resize (1);
-            importNote = "sent " + juce::String (count - 1) + (count == 2 ? " part" : " parts") + " to new tracks at the end";
-        }
-        else
-            importNote = "each part is a clip here (add the Bitwig extension to give each part its own track)";
-    }
-    else if (count > 1)
-        importNote = "each part is a clip here";
+    // several parts: each one is a clip here; a right-click on a clip moves or copies it to another track
+    if (count > 1) importNote = "each part is a clip here (right-click a clip to move it to another track)";
     const int first = (int) prj.clips.size();
     for (auto& c : incoming) prj.clips.push_back (std::move (c));
     selectClip (first);
     proc.projectChanged();
     clips.repaint();
     return (int) incoming.size();
+}
+
+void StaffPaperEditor::sendClipTo (int i, uint64_t uid, bool move)
+{
+    auto& prj = proc.project;
+    if (i < 0 || i >= (int) prj.clips.size()) return;
+    proc.sendClip (uid, prj.clips[(size_t) i]);
+    if (move)
+    {
+        if (prj.clips.size() > 1) clips.deleteClip (i);
+        else
+        {
+            // the last clip: an empty one stays, as a track always has one
+            auto& c = prj.clips[(size_t) i];
+            c.score = Score::makeEmpty (8);
+            c.name = "Clip 1";
+            bindEditor();
+            edited();
+        }
+    }
 }
 
 void StaffPaperEditor::exportMidi()

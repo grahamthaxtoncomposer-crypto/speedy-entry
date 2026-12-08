@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "PartHandoff.h"
 #include "NumberedColours.h"
 #include <limits>
 
@@ -48,23 +47,6 @@ void StaffPaperProcessor::timerCallback()
         buf.clear();
         juce::MidiBuffer m;
         processBlock (buf, m);
-    }
-    // a new instance (put on a new track by the Bitwig extension) takes the next part waiting from an import
-    if (! stateRestored && startTicks < 1000 && ++startTicks == 20)
-    {
-        bool empty = project.clips.size() == 1;
-        for (const auto& st : project.clips.front().score.staves)
-            for (const auto& sm : st.measures)
-                for (const auto& es : sm.layers) empty = empty && es.empty();
-        if (empty)
-            if (auto p = PartHandoff::claimPendingPart())
-            {
-                p->colourNumber = project.colourNumber;
-                p->selectNumber = project.selectNumber;
-                project = std::move (*p);
-                projectChanged();
-                if (onProjectReplaced) onProjectReplaced();
-            }
     }
     // someone may have moved our staff in the score
     const auto shared = bus.sharedRank();
@@ -133,7 +115,33 @@ void StaffPaperProcessor::timerCallback()
     // an edit another window made to one of our clips
     int clip = -1;
     std::string text;
-    if (bus.peekEdit (clip, text))
+    if (bus.peekEdit (clip, text) && clip == kNewClipMail)
+    {
+        // a whole clip sent from another window: "loop colour", the name, then the score
+        staffpaper::Clip c;
+        const auto nl1 = text.find ('\n');
+        const auto nl2 = nl1 == std::string::npos ? std::string::npos : text.find ('\n', nl1 + 1);
+        bool ok = nl2 != std::string::npos;
+        if (ok)
+        {
+            unsigned long colour = 0;
+            int loop = 0;
+            std::sscanf (text.substr (0, nl1).c_str(), "%d %lu", &loop, &colour);
+            c.loop = loop != 0;
+            c.colour = (uint32_t) colour;
+            c.name = text.substr (nl1 + 1, nl2 - nl1 - 1);
+            ok = staffpaper::scoreFromText (text.substr (nl2 + 1), c.score);
+        }
+        if (ok)
+        {
+            project.clips.push_back (std::move (c));
+            projectChanged();
+            publishProject();
+        }
+        bus.finishEdit();
+        if (ok && onClipReceived) onClipReceived();
+    }
+    else if (bus.peekEdit (clip, text))
     {
         staffpaper::Score s;
         const bool ok = clip >= 0 && clip < (int) project.clips.size() && staffpaper::scoreFromText (text, s);
@@ -146,7 +154,24 @@ void StaffPaperProcessor::timerCallback()
         bus.finishEdit(); // after publishing, so the sender never sees the older text as new
         if (ok && onRemoteEdit) onRemoteEdit (clip);
     }
+    // clips on their way to other windows, one per mailbox at a time
+    while (! outbox.empty())
+    {
+        const auto& o = outbox.front();
+        bool alive = false;
+        for (const auto& p : bus.peers()) alive = alive || p.uid == o.uid;
+        if (alive && ! bus.sendEdit (o.uid, kNewClipMail, o.text)) break; // its mailbox is busy: next tick
+        outbox.pop_front();
+    }
     if (projectDirty) publishProject();
+}
+
+void StaffPaperProcessor::sendClip (uint64_t toUid, const staffpaper::Clip& c)
+{
+    std::string name = c.name;
+    for (auto& ch : name) if (ch == '\n' || ch == '\r') ch = ' ';
+    outbox.push_back ({ toUid, std::to_string (c.loop ? 1 : 0) + " " + std::to_string ((unsigned long) c.colour) + "\n" + name + "\n"
+                                   + staffpaper::scoreToText (c.score) });
 }
 
 void StaffPaperProcessor::publishProject()
@@ -308,7 +333,6 @@ void StaffPaperProcessor::applyState (const juce::String& text)
 {
     auto xml = juce::parseXML (text);
     if (! xml || ! xml->hasTagName ("StaffPaper")) return;
-    stateRestored = true;
     Project p;
     std::string err;
     if (auto* pe = xml->getChildByName ("project"))

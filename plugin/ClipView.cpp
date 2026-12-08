@@ -470,6 +470,19 @@ void ClipView::showClipMenu (int i)
         changed();
     });
     m.addItem ("Duplicate", [this, i] { duplicateClip (i); });
+    {
+        // to another open instance: Move takes it away here, Copy leaves it; it arrives there as its last clip
+        const auto targets = sendTargets ? sendTargets() : std::vector<std::pair<uint64_t, juce::String>> {};
+        juce::PopupMenu moveTo, copyTo;
+        for (const auto& t : targets)
+        {
+            const auto uid = t.first;
+            moveTo.addItem (t.second, [this, i, uid] { if (onSendTo) onSendTo (i, uid, true); });
+            copyTo.addItem (t.second, [this, i, uid] { if (onSendTo) onSendTo (i, uid, false); });
+        }
+        m.addSubMenu ("Move to track", moveTo, ! targets.empty());
+        m.addSubMenu ("Copy to track", copyTo, ! targets.empty());
+    }
     m.addItem ("Move left", i > 0, false, [this, i, changed] {
         std::swap (prj->clips[(size_t) i], prj->clips[(size_t) i - 1]);
         if (prj->selectedClip == i) prj->selectedClip--;

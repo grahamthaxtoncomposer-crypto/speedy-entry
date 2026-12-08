@@ -196,6 +196,7 @@ private:
     void exportMusicXml();
     bool exportAsMxl = false;
     void exportMidi();
+    void sendClipTo (int clip, uint64_t toUid, bool move);
     void showFileMenu();
     void splitCurrentClip (int measureEdge); // -1 start of the measure, 0 at the insertion bar, +1 end of the measure
     void chooseImport();

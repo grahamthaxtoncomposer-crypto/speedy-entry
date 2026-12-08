@@ -4,6 +4,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <deque>
+
 #include "ClipBus.h"
 #include "staffpaper/KeyMap.h"
 #include "staffpaper/Playback.h"
@@ -13,6 +15,9 @@
 #include <atomic>
 #include <memory>
 #include <set>
+
+// the mailbox clip index for a whole new clip (not an edit of an existing one)
+constexpr int kNewClipMail = -2;
 
 class StaffPaperProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -56,8 +61,6 @@ public:
     int deleteMode = 0; // staffpaper::Editor::DeleteMode: what deleting music does (0 = ask)
 
     void projectChanged();     // rebuild playback after an edit
-    bool stateRestored = false; // a saved instance; a new one may take a part waiting from an import
-    int startTicks = 0;
     void reloadKeyMap();
     juce::File keyMapFile() const;
 
@@ -109,12 +112,17 @@ public:
     void moveStaff (uint64_t uid, int64_t rank);
     void setStaffHidden (uint64_t uid, bool hidden);
     std::function<void (int clip)> onRemoteEdit; // another window changed one of our clips
+    // Send a copy of a clip to another instance; it arrives there as a new clip at the end.
+    void sendClip (uint64_t toUid, const staffpaper::Clip& clip);
+    std::function<void()> onClipReceived;        // a clip another window sent us was added
     std::function<void()> onScoreOrder;          // another window moved our staff
 
     // Called on the message thread when the host loaded a new state.
     std::function<void()> onProjectReplaced;
 
 private:
+    struct Outgoing { uint64_t uid; std::string text; };
+    std::deque<Outgoing> outbox; // clips waiting for a free mailbox
     struct PlaySet
     {
         std::vector<staffpaper::Sequence> sequences; // one per clip
