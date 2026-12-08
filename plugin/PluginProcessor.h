@@ -83,7 +83,7 @@ public:
     std::atomic<int> playingClip { -1 }; // -1 = song clip (or nothing)
     std::atomic<int> queuedClip { -2 };  // -2 = nothing queued, -1 = stop queued
     std::atomic<double> playheadTick { -1.0 };
-    std::atomic<double> playheadTickStopped { -1.0 }; // own transport stopped: where it waits
+    std::atomic<double> playheadTickStopped { -1.0 }; // stopped: where the playhead waits
     std::atomic<int> playheadClip { -1 };
     std::atomic<bool> silent { false };   // launcher stopped
 
@@ -121,8 +121,10 @@ private:
         std::vector<double> lengthBeats;
         std::vector<bool> loop;
         int songClip = -1;
+        int selectedClip = 0;  // the clip shown: what the own transport plays when nothing is launched
         double offsetBars = 0;
         bool sync = true;
+        bool cueOnly = false;  // synced: Bitwig's Play starts only launched (cued) clips, not the song clip
     };
     std::atomic<PlaySet*> current { nullptr };
     std::array<std::unique_ptr<PlaySet>, 16> keepAlive; // recent sets stay valid for the audio thread
@@ -139,6 +141,8 @@ private:
     double clipStartBeat = 0;
     int pendingClip = -3;
     double pendingAt = 0;
+    bool pendingOnPlay = false; // cued while stopped: starts where playback starts
+    bool wasPlaying = false;
 
     // own transport
     std::atomic<bool> rewindRequest { false };

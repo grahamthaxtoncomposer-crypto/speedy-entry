@@ -58,7 +58,7 @@ private:
     IconButton zoomOut { Icon::ZoomOut }, zoomIn { Icon::ZoomIn }, themeButton { Icon::Sun }, colourButton { Icon::None, "1" };
 
     // launcher row (right side): sync and transport
-    IconButton tempoSync { Icon::Metronome }, meterSync;
+    IconButton tempoSync { Icon::Metronome }, meterSync, cueButton { Icon::Clip };
     IconButton playButton { Icon::Play }, stopButton { Icon::Stop }, rewindButton { Icon::Rewind };
     juce::Slider tempoSlider;
 
