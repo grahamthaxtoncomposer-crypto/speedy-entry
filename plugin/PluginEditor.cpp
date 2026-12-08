@@ -2198,8 +2198,8 @@ void StaffPaperEditor::buildPalettes()
         { "Rhythm", word ("rhythm"), {
               pic (C::DoubleDurations, 0, I::Lengthen, "Lengthen by one grid step (pushes or writes over the music after: see Settings)"),
               pic (C::HalveDurations, 0, I::Shorten, "Shorten by one grid step"),
-              x (pic (C::MoveNoteEarlier, 0, I::MoveEarlier, "Move earlier by one grid step")),
-              x (pic (C::MoveNoteLater, 0, I::MoveLater, "Move later by one grid step (pushes or writes over the music after: see Settings)")) },
+              pic (C::MoveNoteEarlier, 0, I::MoveEarlier, "Move earlier by one grid step"),
+              pic (C::MoveNoteLater, 0, I::MoveLater, "Move later by one grid step (pushes or writes over the music after: see Settings)") },
           selectT },
         // shared by Entry and Selection, always in this order
         { "Accidentals", word ("accidentals"), {
