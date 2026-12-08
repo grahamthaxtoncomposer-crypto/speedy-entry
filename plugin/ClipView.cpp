@@ -405,6 +405,14 @@ void ClipView::mouseDrag (const juce::MouseEvent& e)
     if (onDragOut) onDragOut (dragFrom, e);
 }
 
+void ClipView::mouseUp (const juce::MouseEvent&)
+{
+    // a click on a clip (not a drag) shows it and launches it, with the launch quantize (Graham, Dec 8)
+    if (dragFrom >= 0 && ! dragStarted && dragFrom < (int) prj->clips.size() && onLaunch) onLaunch (dragFrom);
+    dragFrom = -1;
+    dragStarted = false;
+}
+
 void ClipView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int slot = slotAt (e.getPosition());
