@@ -1292,7 +1292,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     dragButton.setTooltip ("MIDI: drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
     dragButton.onStateChange = [this] {
         if (dragButton.isDown() && juce::Desktop::getInstance().getMainMouseSource().isDragging())
-            startMidiDrag (proc.project.selectedClip);
+            startMidiDrag (shownClip());
     };
     commandsButton.setTooltip (tipFor ("Every command and its key", Command::ShowCommands));
     commandsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showCommandsWindow(); };
@@ -3955,33 +3955,66 @@ void StaffPaperEditor::exportMusicXml()
 
 // --------------------------------------------------------------------------- MIDI drag out
 
+staffpaper::Project StaffPaperEditor::shownProject() const
+{
+    if (remote.active)
+        if (const auto it = peerProjects.find (remote.uid); it != peerProjects.end() && it->second.ok)
+        {
+            auto p = it->second.project;
+            if (remote.clip >= 0 && remote.clip < (int) p.clips.size()) p.clips[(size_t) remote.clip].score = remote.score;
+            return p;
+        }
+    return proc.project;
+}
+
+int StaffPaperEditor::shownClip() const { return remote.active ? remote.clip : proc.project.selectedClip; }
+
 juce::File StaffPaperEditor::writeMidiFile (int clipIndex)
 {
-    const auto& clip = proc.project.clips[(size_t) clipIndex];
-    const auto seq = buildSequence (clip.score);
+    // what the plug-in plays when this clip is launched: a Next clip goes on through its route (Go to passes
+    // and Next clips) until a clip stops or loops; repeats and endings in the music are written out too
+    const auto prj = shownProject();
+    if (clipIndex < 0 || clipIndex >= (int) prj.clips.size()) return {};
+    const auto& clip = prj.clips[(size_t) clipIndex];
+    const auto route = clip.mode == PlayMode::Next ? prj.route (clipIndex) : std::vector<int> { clipIndex };
     juce::MidiMessageSequence track;
-    const auto ts = clip.score.timeSig;
     track.addEvent (juce::MidiMessage::textMetaEvent (3, juce::String (clip.name)), 0);
-    track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (ts.num, ts.den), 0);
-    track.addEvent (juce::MidiMessage::keySignatureMetaEvent (clip.score.keyFifths, false), 0);
     track.addEvent (juce::MidiMessage::tempoMetaEvent ((int) (60000000.0 / std::max (1.0, proc.hostTempo.load()))), 0);
-    // later meter and key changes (where the written order is the played order)
-    bool repeats = false;
-    for (const auto& mi : clip.score.measures) repeats = repeats || mi.repeatEnd || mi.endingMask != 0;
-    if (! repeats)
-        for (int m = 1; m < clip.score.numMeasures(); ++m)
-        {
-            const auto& mi = clip.score.measures[(size_t) m];
-            const double at = (double) clip.score.measureStart (m);
-            if (mi.timeSig) track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (mi.timeSig->num, mi.timeSig->den), at);
-            if (mi.keyFifths) track.addEvent (juce::MidiMessage::keySignatureMetaEvent (*mi.keyFifths, false), at);
-        }
-    for (const auto& e : seq.events)
+    double offset = 0;
+    TimeSig meter { 0, 0, {} };
+    int key = 1000;
+    for (const int ci : route)
     {
-        track.addEvent (juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.velocity), (double) e.start);
-        track.addEvent (juce::MidiMessage::noteOff (e.channel, e.note), (double) (e.start + e.length));
+        const auto& sc = prj.clips[(size_t) ci].score;
+        const auto seq = buildSequence (sc);
+        // meter and key in the played order (a jump back can return to an earlier one); only changes are written
+        const auto order = playbackOrder (sc);
+        double at = offset;
+        for (const int m : order)
+        {
+            auto mMeter = sc.timeSig;
+            int mKey = sc.keyFifths;
+            for (int j = 0; j <= m; ++j)
+            {
+                const auto& mj = sc.measures[(size_t) j];
+                if (mj.timeSig) mMeter = *mj.timeSig;
+                if (mj.keyFifths) mKey = *mj.keyFifths;
+            }
+            if (mMeter.num != meter.num || mMeter.den != meter.den)
+                track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (mMeter.num, mMeter.den), at);
+            if (mKey != key) track.addEvent (juce::MidiMessage::keySignatureMetaEvent (mKey, false), at);
+            meter = mMeter;
+            key = mKey;
+            at += (double) sc.measureCapacity (m);
+        }
+        for (const auto& e : seq.events)
+        {
+            track.addEvent (juce::MidiMessage::noteOn (e.channel, e.note, (juce::uint8) e.velocity), offset + (double) e.start);
+            track.addEvent (juce::MidiMessage::noteOff (e.channel, e.note), offset + (double) (e.start + e.length));
+        }
+        offset += (double) seq.length;
     }
-    track.addEvent (juce::MidiMessage::endOfTrack(), (double) seq.length);
+    track.addEvent (juce::MidiMessage::endOfTrack(), offset);
     track.updateMatchedPairs();
     juce::MidiFile mf;
     mf.setTicksPerQuarterNote ((int) PPQ);
@@ -3999,8 +4032,8 @@ juce::File StaffPaperEditor::writeMidiFile (int clipIndex)
 
 void StaffPaperEditor::startMidiDrag (int clipIndex)
 {
-    if (clipIndex < 0 || clipIndex >= (int) proc.project.clips.size()) return;
     const auto f = writeMidiFile (clipIndex);
+    if (! f.existsAsFile()) return;
     juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
 }
 
@@ -4362,7 +4395,9 @@ void StaffPaperEditor::sendClipTo (int i, uint64_t uid, bool move)
 
 void StaffPaperEditor::exportMidi()
 {
-    const auto& clip = proc.project.current();
+    const auto shown = shownProject();
+    const int ci = juce::jlimit (0, (int) shown.clips.size() - 1, shownClip());
+    const auto& clip = shown.clips[(size_t) ci];
     auto name = juce::File::createLegalFileName (juce::String (clip.name));
     if (name.isEmpty()) name = "Clip";
     const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (name + ".mid");
@@ -4375,7 +4410,7 @@ void StaffPaperEditor::exportMidi()
                               auto f = fc.getResult();
                               if (f == juce::File()) return;
                               if (! f.hasFileExtension ("mid;midi")) f = f.withFileExtension ("mid");
-                              const auto tmp = safe->writeMidiFile (safe->proc.project.selectedClip);
+                              const auto tmp = safe->writeMidiFile (safe->shownClip());
                               const bool ok = tmp.existsAsFile() && tmp.copyFileTo (f);
                               safe->reportImport (0, 0, ok ? "Saved " + f.getFileName() : "Could not write " + f.getFileName());
                           });
