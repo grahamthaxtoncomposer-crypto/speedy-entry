@@ -41,6 +41,9 @@ public:
         // the own transports of all unsynced instances start and stop together: the newest command wins
         uint32_t transportGen = 0;
         bool transportPlaying = false;
+        int launchedClip = -1;  // its launcher: the playing clip (-1 none, -2 stopped)
+        int queuedClip = -2;    // the cued clip (-2 none)
+        bool running = false;   // playing: Bitwig's transport (synced) or its own
     };
     void publishStatus (const Status&);          // also the heartbeat; call a few times a second
     void publishProject (const std::string& text);
@@ -64,8 +67,15 @@ public:
     bool takeSeek (double& tick); // a request for this instance since the last call
     // Start or stop another instance's own transport on its own (the others keep going); travels as a seek.
     static constexpr double kToggleAlone = -4.0;
+    static constexpr double kStopClips = -5.0;  // stop its launched clip (with its launch quantize)
+    static constexpr double kCancelCue = -6.0;  // take back its cued clip
+    static constexpr double kBackToSong = -7.0; // back to its song clip
 
-    // Edits for another instance's clip. False when its mailbox is still full.
+    // Notes to sound once on another track (typed on its staff here).
+    void requestAudition (uint64_t toUid, const std::vector<int>& notes, int channel);
+    bool takeAudition (std::vector<int>& notes, int& channel);
+
+    // Edits for another instance's clip (clip >= 0), or the special mails below. False when its mailbox is still full.
     bool sendEdit (uint64_t toUid, int clip, const std::string& scoreText);
     // An edit someone sent us. Call finishEdit() once it is applied and published.
     bool peekEdit (int& clip, std::string& scoreText) const;
@@ -75,6 +85,7 @@ public:
 
 private:
     uint32_t lastSeekGen = 0;
+    uint32_t lastAuditionGen = 0;
     struct Board;
     struct Slot;
     Board* board = nullptr;

@@ -1251,7 +1251,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     dupClip.setTooltip ("Duplicate this clip");
     delClip.setTooltip ("Delete this clip");
     newClip.onClick = [this] { clips.addClip(); staff.grabKeyboardFocus(); };
-    dupClip.onClick = [this] { clips.duplicateClip (proc.project.selectedClip); staff.grabKeyboardFocus(); };
+    dupClip.onClick = [this] { clips.duplicateClip (remote.active ? remote.clip : proc.project.selectedClip); staff.grabKeyboardFocus(); };
     splitClip.setTooltip (tipFor ("Split the clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)", Command::SplitClip));
     splitMeasureClip.setTooltip (tipFor ("Split the clip at the start of this measure", Command::SplitClipAtMeasure));
     splitEndClip.setTooltip (tipFor ("Split the clip at the end of this measure", Command::SplitClipAtMeasureEnd));
@@ -1259,8 +1259,9 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     splitMeasureClip.onClick = [this] { splitCurrentClip (-1); staff.grabKeyboardFocus(); };
     splitEndClip.onClick = [this] { splitCurrentClip (+1); staff.grabKeyboardFocus(); };
     delClip.onClick = [this] {
-        const int i = proc.project.selectedClip;
-        if (proc.project.clips.size() <= 1) return;
+        // the clip shown: this track's, or the other track's being edited here
+        const int i = remote.active ? remote.clip : proc.project.selectedClip;
+        if (! remote.active && proc.project.clips.size() <= 1) return;
         juce::Component::SafePointer<StaffPaperEditor> safe (this);
         juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::NoIcon, "Delete clip",
                                             "Delete \"" + clips.displayName (i) + "\"? This can't be undone.", "Delete", "Cancel", this,
@@ -1484,29 +1485,62 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::MoveToStaffAbove || c == Command::MoveToStaffBelow) moveNotesToNextTrack (c == Command::MoveToStaffAbove);
     };
 
-    clips.onLaunch = [this] (int i, bool start) { proc.launchClip (i, start); };
-    clips.onCancelCue = [this] { proc.cancelCue(); };
+    // the strip shows this track's clips, or the clips of the track being edited here: those are played,
+    // stopped and changed in that track, as if done in its own window
+    auto foreignId = [this] (int i) -> uint32_t {
+        const auto it = peerProjects.find (remote.uid);
+        if (it == peerProjects.end() || i < 0 || i >= (int) it->second.project.clips.size()) return 0;
+        return it->second.project.clips[(size_t) i].id;
+    };
+    clips.onLaunch = [this, foreignId] (int i, bool start) {
+        if (clips.showingForeign()) proc.launchOther (remote.uid, foreignId (i), start);
+        else proc.launchClip (i, start);
+    };
+    clips.onCancelCue = [this] { if (clips.showingForeign()) proc.cancelCueOther (remote.uid); else proc.cancelCue(); };
+    clips.onForeignEdited = [this] (const Project& changed) {
+        if (! remote.active) return;
+        auto& pp = peerProjects[remote.uid];
+        pp.project = changed; // shown here at once; that track's own version follows
+        pp.ok = true;
+        proc.sendClipList (remote.uid, changed);
+        // the clip being edited moved, went, or was renamed
+        if (pendingForeignSelect >= 0 || changed.selectedClip != remote.clip
+            || remote.clip >= (int) changed.clips.size())
+        {
+            const int sel = pendingForeignSelect >= 0 ? pendingForeignSelect : changed.selectedClip;
+            pendingForeignSelect = -1;
+            editTrack (remote.uid, juce::jlimit (0, (int) changed.clips.size() - 1, sel));
+        }
+        else
+        {
+            remote.clipName = juce::String (changed.clips[(size_t) remote.clip].name);
+            refreshToolbar();
+        }
+    };
     clips.linkTargets = [this] {
         // the other open tracks and their clips, top to bottom in this window's order
         std::vector<ClipView::LinkTrack> out;
+        const uint64_t shown = clips.showingForeign() ? remote.uid : proc.scoreUid;
         for (const auto& r : scoreRows())
         {
-            if (r.key == proc.scoreUid) continue;
+            if (r.key == shown) continue;
             ClipView::LinkTrack t { r.key, r.label, {} };
-            if (auto it = peerProjects.find (r.key); it != peerProjects.end() && it->second.ok)
-                for (int k = 0; k < (int) it->second.project.clips.size(); ++k)
-                    t.clips.push_back ({ it->second.project.clips[(size_t) k].id,
-                                         juce::String (k + 1) + "  " + ClipView::nameOf (it->second.project, k) });
+            const Project* prj = r.key == proc.scoreUid ? &proc.project : nullptr;
+            if (auto it = peerProjects.find (r.key); ! prj && it != peerProjects.end() && it->second.ok) prj = &it->second.project;
+            if (prj)
+                for (int k = 0; k < (int) prj->clips.size(); ++k)
+                    t.clips.push_back ({ prj->clips[(size_t) k].id, juce::String (k + 1) + "  " + ClipView::nameOf (*prj, k) });
             out.push_back (std::move (t));
         }
         return out;
     };
-    clips.onStop = [this] { proc.stopClips(); };
-    clips.onSong = [this] { proc.returnToSong(); };
+    clips.onStop = [this] { if (clips.showingForeign()) proc.stopOther (remote.uid); else proc.stopClips(); };
+    clips.onSong = [this] { if (clips.showingForeign()) proc.songOther (remote.uid); else proc.returnToSong(); };
     clips.sendTargets = [this] {
         std::vector<std::pair<uint64_t, juce::String>> out;
+        const uint64_t shown = clips.showingForeign() ? remote.uid : proc.scoreUid;
         for (const auto& r : scoreRows())
-            if (r.key != proc.scoreUid) out.push_back ({ r.key, r.label });
+            if (r.key != shown) out.push_back ({ r.key, r.label });
         return out;
     };
     clips.onSendTo = [this] (int i, uint64_t uid, bool move) { sendClipTo (i, uid, move); };
@@ -1532,7 +1566,11 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     };
     proc.onClipReceived = [this] { clips.repaint(); refreshToolbar(); };
     proc.onScoreOrder = [this] { refreshOthers (true); };
-    clips.onSelectForeign = [this] (int i) { editTrack (remote.uid, i); };
+    clips.onSelectForeign = [this] (int i) {
+        const auto it = peerProjects.find (remote.uid);
+        if (it != peerProjects.end() && i < (int) it->second.project.clips.size()) editTrack (remote.uid, i);
+        else pendingForeignSelect = i; // a clip just added there: shown once the change is sent
+    };
     clips.onDragOut = [this] (int i, const juce::MouseEvent&) { startMidiDrag (i); };
     clips.onClipMoved = [this] (int from, int to) { proc.clipMoved (from, to); };
 
@@ -1603,12 +1641,16 @@ void StaffPaperEditor::bindEditor()
         juce::Component::SafePointer<StaffPaperEditor> safe (this);
         juce::MessageManager::callAsync ([safe] { if (safe) safe->showDeleteWindow(); });
     };
+    // notes sound on the instrument of the track they are written on: another track's on its own instrument
     editor->onAudition = [this] (const std::vector<int>& notes, int channel) {
-        // another track's notes would sound on this track's instrument, so they stay quiet
-        if (proc.project.audition && ! remote.active) proc.audition (notes, channel);
+        if (! proc.project.audition) return;
+        if (remote.active) proc.bus.requestAudition (remote.uid, notes, channel);
+        else proc.audition (notes, channel);
     };
     editor->onCursorPitch = [this] (int midi, int channel) {
-        if (proc.project.auditionMove && ! remote.active) proc.audition ({ midi }, channel);
+        if (! proc.project.auditionMove) return;
+        if (remote.active) proc.bus.requestAudition (remote.uid, { midi }, channel);
+        else proc.audition ({ midi }, channel);
     };
     staff.setScore (&shownScore(), editor.get());
     refreshOthers (true);
@@ -1752,13 +1794,13 @@ void StaffPaperEditor::refreshToolbar()
     title.ink = look.palette().ink;
     title.muted = look.palette().muted;
     title.repaint();
-    // another track's clips are changed in that track's own window
-    delClip.setEnabled (! remote.active && prj.clips.size() > 1);
-    newClip.setEnabled (! remote.active);
-    dupClip.setEnabled (! remote.active);
-    splitClip.setEnabled (! remote.active);
-    splitMeasureClip.setEnabled (! remote.active);
-    splitEndClip.setEnabled (! remote.active);
+    {
+        // every clip button works on the clip shown, also another track's
+        int count = (int) prj.clips.size();
+        if (remote.active)
+            if (const auto it = peerProjects.find (remote.uid); it != peerProjects.end()) count = (int) it->second.project.clips.size();
+        delClip.setEnabled (count > 1);
+    }
 
     if (editor)
     {
@@ -3264,7 +3306,21 @@ void StaffPaperEditor::timerCallback()
     {
         // the edited track's own launcher state
         for (const auto& p : peerList)
-            if (p.uid == remote.uid) clips.setStatus (p.status.playClip, -2, p.status.transportPlaying != 0, 0);
+            if (p.uid == remote.uid)
+            {
+                double prog = 0;
+                const auto it = peerProjects.find (p.uid);
+                const int lc = p.status.launchedClip;
+                if (it != peerProjects.end() && lc >= 0 && lc < (int) it->second.project.clips.size() && p.status.playClip == lc && p.status.playTick >= 0)
+                {
+                    const auto& sc = it->second.project.clips[(size_t) lc].score;
+                    double len = 0;
+                    for (int mi : playbackOrder (sc)) len += (double) sc.measureCapacity (mi);
+                    prog = len > 0 ? p.status.playTick / len : 0;
+                }
+                clips.setStatus (lc, p.status.queuedClip, p.status.running, prog);
+                if (p.status.queuedClip >= 0) clips.repaint(); // blink
+            }
     }
     else
     {
@@ -3492,6 +3548,7 @@ void StaffPaperEditor::editTrack (uint64_t uid, int clip)
     for (const auto& p : peerList)
         if (p.uid == uid) remote.label = trackLabel (p.uid, p.status.trackName);
     bindEditor();
+    updateClipStrip();
     refreshToolbar();
     staff.grabKeyboardFocus();
 }
@@ -3638,6 +3695,7 @@ void StaffPaperEditor::editOwnTrack()
     if (remote.pending) sendRemote();
     remote.active = false;
     bindEditor();
+    updateClipStrip();
     refreshToolbar();
     staff.grabKeyboardFocus();
 }
@@ -3650,6 +3708,7 @@ void StaffPaperEditor::sendRemote()
         remote.pending = false;
         return;
     }
+    if (proc.sendingClipsTo (remote.uid)) return; // its new clip list goes first, so the clip numbers agree
     if (proc.bus.sendEdit (remote.uid, remote.clip, text))
     {
         remote.sent = text;
@@ -4035,7 +4094,41 @@ void StaffPaperEditor::reportImport (int added, int failed, const juce::String& 
 
 void StaffPaperEditor::splitCurrentClip (int measureEdge)
 {
-    if (remote.active || ! editor) return; // another track's clips change in its own window
+    if (! editor) return;
+    if (remote.active)
+    {
+        // another track's clip: split here and sent to that track as its new clip list
+        const auto it = peerProjects.find (remote.uid);
+        if (it == peerProjects.end() || remote.clip >= (int) it->second.project.clips.size()) return;
+        Project p = it->second.project;
+        const int i = remote.clip;
+        Score head, tail;
+        std::string why;
+        if (! splitScore (remote.score, editor->splitPoint (measureEdge), head, tail, why))
+        {
+            notice = juce::String (why);
+            repaint();
+            return;
+        }
+        Clip c = p.clips[(size_t) i];
+        c.score = std::move (tail);
+        c.id = 0;
+        const bool ownName = ClipView::nameOf (p, i) != "Clip " + juce::String (i + 1);
+        c.name = ownName ? c.name + " 2" : "Clip " + std::to_string (i + 2);
+        p.clips[(size_t) i].score = std::move (head);
+        p.clips.insert (p.clips.begin() + i + 1, std::move (c));
+        if (p.songClip > i) p.songClip++;
+        p.fixIds();
+        p.selectedClip = i;
+        remote.pending = false;
+        remote.sent = scoreToText (p.clips[(size_t) i].score);
+        clips.showForeign (&p, i, stripColour);
+        if (clips.onForeignEdited) clips.onForeignEdited (p);
+        editTrack (remote.uid, i);
+        notice = "Split into two clips";
+        repaint();
+        return;
+    }
     auto& prj = proc.project;
     const int i = prj.selectedClip;
     Score head, tail;
@@ -4172,6 +4265,23 @@ int StaffPaperEditor::addImportedClips (std::vector<Clip> incoming)
 
 void StaffPaperEditor::sendClipTo (int i, uint64_t uid, bool move)
 {
+    if (clips.showingForeign())
+    {
+        // a clip of the track being edited here, to another track (or to this window's own)
+        const auto it = peerProjects.find (remote.uid);
+        if (it == peerProjects.end() || i < 0 || i >= (int) it->second.project.clips.size()) return;
+        auto c = it->second.project.clips[(size_t) i];
+        if (uid == proc.scoreUid)
+        {
+            c.id = 0;
+            c.links.clear();
+            proc.project.clips.push_back (std::move (c));
+            proc.projectChanged();
+        }
+        else proc.sendClip (uid, c);
+        if (move) clips.deleteClip (i); // its last clip stays: a track always has one
+        return;
+    }
     auto& prj = proc.project;
     if (i < 0 || i >= (int) prj.clips.size()) return;
     proc.sendClip (uid, prj.clips[(size_t) i]);

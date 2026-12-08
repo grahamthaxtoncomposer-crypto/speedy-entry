@@ -18,6 +18,9 @@
 
 // the mailbox clip index for a whole new clip (not an edit of an existing one)
 constexpr int kNewClipMail = -2;
+// the mailbox clip index for another track's whole clip list, changed in this window
+// (clips added, deleted, renamed, reordered, play modes...): the project text, of which the clips are taken
+constexpr int kClipsMail = -3;
 
 class StaffPaperProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -123,14 +126,27 @@ public:
     std::function<void (int clip)> onRemoteEdit; // another window changed one of our clips
     // Send a copy of a clip to another instance; it arrives there as a new clip at the end.
     void sendClip (uint64_t toUid, const staffpaper::Clip& clip);
-    std::function<void()> onClipReceived;        // a clip another window sent us was added
+    std::function<void()> onClipReceived;        // a clip another window sent us was added (or our clip list changed)
+    // Another track's clip list, changed in this window: it takes these clips (and song clip and launch quantize).
+    void sendClipList (uint64_t toUid, const staffpaper::Project& changed);
+    // Play, stop or take back a cue on another track's clip (by its id), as if pressed in that track's window.
+    void launchOther (uint64_t uid, uint32_t clipId, bool start);
+    void stopOther (uint64_t uid) { bus.requestSeek (uid, ClipBus::kStopClips); }
+    void cancelCueOther (uint64_t uid) { bus.requestSeek (uid, ClipBus::kCancelCue); }
+    void songOther (uint64_t uid) { bus.requestSeek (uid, ClipBus::kBackToSong); }
+    // a clip list for that track is still on its way (its clip edits wait for it, so the clip numbers agree)
+    bool sendingClipsTo (uint64_t uid) const
+    {
+        for (const auto& o : outbox) if (o.uid == uid && o.code == kClipsMail) return true;
+        return false;
+    }
     std::function<void()> onScoreOrder;          // another window moved our staff
 
     // Called on the message thread when the host loaded a new state.
     std::function<void()> onProjectReplaced;
 
 private:
-    struct Outgoing { uint64_t uid; std::string text; };
+    struct Outgoing { uint64_t uid; int code; std::string text; };
     std::deque<Outgoing> outbox; // clips waiting for a free mailbox
     struct PlaySet
     {

@@ -1,5 +1,6 @@
 #include "ClipBus.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -18,11 +19,11 @@ namespace
 {
 constexpr int kSlots = 32;
 constexpr size_t kData = 160 * 1024; // compressed project text
-constexpr size_t kMail = 96 * 1024;  // one edited clip
+constexpr size_t kMail = 160 * 1024; // one edited clip, or a whole clip list (compressed)
 constexpr size_t kName = 64;
 constexpr int64_t kAliveMs = 4000;   // no heartbeat for this long = gone
 constexpr uint32_t kMagic = 0x46594b50; // "FYKP"
-const char* kShmName = "/fkypr.clipbus.2"; // .2: transport and seek fields
+const char* kShmName = "/fkypr.clipbus.3"; // .2: transport and seek fields; .3: compressed mail, audition
 
 static_assert (std::atomic<uint64_t>::is_always_lock_free, "shared atomics must be lock free");
 static_assert (std::atomic<int64_t>::is_always_lock_free, "shared atomics must be lock free");
@@ -87,10 +88,19 @@ struct ClipBus::Slot
     double playTickStopped;
     uint32_t transportGen;
     uint8_t synced, transportPlaying;
+    int32_t launchedClip, queuedClip; // the launcher: playing clip (-1 none, -2 stopped) and cued clip (-2 none)
+    uint8_t ownRunning;               // its own transport is running
 
     // a seek request from anyone: the tick is written, then the count moves on
     std::atomic<uint32_t> seekGen;
     std::atomic<double> seekTick;
+
+    // notes to sound once on this track (typed on its staff in another window)
+    std::atomic<uint32_t> auditionSeq;
+    uint32_t auditionGen;
+    int32_t auditionChannel;
+    int32_t auditionCount;
+    int32_t auditionNotes[16];
 
     std::atomic<uint32_t> dataSeq;
     uint32_t gen;
@@ -204,8 +214,9 @@ void ClipBus::claim()
         s.mailState.store (0);
         seqWrite (s.statusSeq, [&] {
             s.name[0] = 0; s.colour = 0; s.playClip = -1; s.playTick = -1; s.playTickStopped = -1;
-            s.transportGen = 0; s.synced = 1; s.transportPlaying = 0; });
+            s.transportGen = 0; s.synced = 1; s.transportPlaying = 0; s.launchedClip = -1; s.queuedClip = -2; s.ownRunning = 0; });
         lastSeekGen = s.seekGen.load(); // old requests were for the slot's last owner
+        lastAuditionGen = s.auditionGen;
         seqWrite (s.dataSeq, [&] { s.gen = ++myGen; s.dataLen = 0; });
         return;
     }
@@ -262,6 +273,9 @@ void ClipBus::publishStatus (const Status& st)
         s->transportGen = st.transportGen;
         s->synced = st.synced ? 1 : 0;
         s->transportPlaying = st.transportPlaying ? 1 : 0;
+        s->launchedClip = st.launchedClip;
+        s->queuedClip = st.queuedClip;
+        s->ownRunning = st.running ? 1 : 0;
     });
 }
 
@@ -319,15 +333,20 @@ std::vector<ClipBus::Peer> ClipBus::peers() const
         int32_t clip = -1;
         double tick = -1, stoppedTick = -1;
         uint32_t tgen = 0;
-        uint8_t synced = 1, tplaying = 0;
+        uint8_t synced = 1, tplaying = 0, running = 0;
+        int32_t launched = -1, queued = -2;
         if (! seqRead (s.statusSeq, [&] {
                 std::memcpy (name, s.name, kName); colour = s.colour; clip = s.playClip; tick = s.playTick;
-                stoppedTick = s.playTickStopped; tgen = s.transportGen; synced = s.synced; tplaying = s.transportPlaying; }))
+                stoppedTick = s.playTickStopped; tgen = s.transportGen; synced = s.synced; tplaying = s.transportPlaying;
+                launched = s.launchedClip; queued = s.queuedClip; running = s.ownRunning; }))
             continue;
         p.status.playTickStopped = stoppedTick;
         p.status.transportGen = tgen;
         p.status.synced = synced != 0;
         p.status.transportPlaying = tplaying != 0;
+        p.status.launchedClip = launched;
+        p.status.queuedClip = queued;
+        p.status.running = running != 0;
         name[kName - 1] = 0;
         p.status.trackName = juce::String::fromUTF8 (name);
         p.status.colour = colour;
@@ -375,12 +394,14 @@ int64_t ClipBus::sharedRank() const
 bool ClipBus::sendEdit (uint64_t toUid, int clip, const std::string& scoreText)
 {
     auto* s = const_cast<Slot*> (find (toUid));
-    if (! s || scoreText.size() > kMail) return false;
+    if (! s) return false;
+    const auto z = gzip (scoreText);
+    if (z.size() > kMail) return true; // far too big: dropped rather than retried forever
     uint32_t empty = 0;
     if (! s->mailState.compare_exchange_strong (empty, 1)) return false;
     s->mailClip = clip;
-    s->mailLen = (uint32_t) scoreText.size();
-    std::memcpy (s->mail, scoreText.data(), scoreText.size());
+    s->mailLen = (uint32_t) z.size();
+    std::memcpy (s->mail, z.data(), z.size());
     s->mailState.store (2, std::memory_order_release);
     return true;
 }
@@ -390,8 +411,38 @@ bool ClipBus::peekEdit (int& clip, std::string& scoreText) const
     auto* s = mine();
     if (! s || s->mailState.load (std::memory_order_acquire) != 2) return false;
     clip = s->mailClip;
-    scoreText.assign (s->mail, std::min<size_t> (s->mailLen, kMail));
+    scoreText = gunzip (s->mail, std::min<size_t> (s->mailLen, kMail));
     return true;
+}
+
+void ClipBus::requestAudition (uint64_t toUid, const std::vector<int>& notes, int channel)
+{
+    auto* s = const_cast<Slot*> (find (toUid));
+    if (! s || notes.empty()) return;
+    seqWrite (s->auditionSeq, [&] {
+        s->auditionChannel = channel;
+        s->auditionCount = (int32_t) std::min<size_t> (notes.size(), 16);
+        for (int i = 0; i < s->auditionCount; ++i) s->auditionNotes[i] = notes[(size_t) i];
+        s->auditionGen++;
+    });
+}
+
+bool ClipBus::takeAudition (std::vector<int>& notes, int& channel)
+{
+    auto* s = mine();
+    if (! s) return false;
+    uint32_t gen = 0;
+    int32_t count = 0, ch = 1;
+    int32_t n[16] {};
+    if (! seqRead (s->auditionSeq, [&] {
+            gen = s->auditionGen; ch = s->auditionChannel; count = std::clamp (s->auditionCount, 0, 16);
+            std::memcpy (n, s->auditionNotes, sizeof (n)); }))
+        return false;
+    if (gen == lastAuditionGen) return false;
+    lastAuditionGen = gen;
+    notes.assign (n, n + count);
+    channel = ch;
+    return count > 0;
 }
 
 void ClipBus::finishEdit()

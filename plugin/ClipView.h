@@ -51,6 +51,7 @@ public:
     void showForeign (const staffpaper::Project* p, int selected, juce::Colour trackColour);
     bool showingForeign() const { return foreign; }
     std::function<void (int)> onSelectForeign; // a click on one of those clips
+    std::function<void (const staffpaper::Project&)> onForeignEdited; // those clips were changed here
     int rightReserve = 0; // room on the right for the window's own buttons
 
     // clip actions (also used by the window's buttons)
@@ -112,6 +113,8 @@ private:
     void showClipMenu (int i);
     void showQuantizeMenu();
     void finishRename (bool keep);
+    void changed();        // the clips shown were changed: tell their track
+    void selectSlot (int); // show a clip (ours, or the other track's)
     void textEditorReturnKeyPressed (juce::TextEditor&) override { finishRename (true); }
     void textEditorEscapeKeyPressed (juce::TextEditor&) override { finishRename (false); }
     void textEditorFocusLost (juce::TextEditor&) override { finishRename (true); }

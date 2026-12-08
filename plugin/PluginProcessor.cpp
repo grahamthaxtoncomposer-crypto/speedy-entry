@@ -62,7 +62,7 @@ void StaffPaperProcessor::launchLinked (int index, bool start)
     if (index < 0 || index >= (int) project.clips.size()) return;
     for (const auto& l : project.clips[(size_t) index].links)
         if (l.track != scoreUid && l.clip != 0)
-            bus.requestSeek (l.track, kLaunchMail - ((double) l.clip * 2.0 + (start ? 1.0 : 0.0)));
+            bus.requestSeek (l.track, kLaunchMail - ((double) l.clip * 4.0 + (start ? 1.0 : 0.0)));
 }
 
 void StaffPaperProcessor::timerCallback()
@@ -132,15 +132,23 @@ void StaffPaperProcessor::timerCallback()
     {
         if (t <= kLaunchMail)
         {
-            // a clip in another window that is linked to one of ours was launched
+            // one of our clips launched from another window, or by a clip linked to it there
+            // (a linked launch is not passed on, so links never go round in a circle)
             const auto code = (uint64_t) std::llround (kLaunchMail - t);
-            const int index = project.indexOfId ((uint32_t) (code / 2));
-            if (index >= 0) launchClip (index, (code & 1) != 0, false); // not passed on, so links never go round in a circle
+            const int index = project.indexOfId ((uint32_t) (code / 4));
+            if (index >= 0) launchClip (index, (code & 1) != 0, (code & 2) != 0);
         }
+        else if (t == ClipBus::kStopClips) stopClips();
+        else if (t == ClipBus::kCancelCue) cancelCue();
+        else if (t == ClipBus::kBackToSong) returnToSong();
         else if (synced) {}
         else if (t == ClipBus::kToggleAlone) togglePlayAlone();
         else if (t >= 0) seekTo (t);
     }
+
+    // notes typed on our staff in another window sound here, on our instrument
+    if (std::vector<int> notes; true)
+        if (int ch = 1; bus.takeAudition (notes, ch)) audition (notes, ch); // that window's own hear settings decided
 
     ClipBus::Status st;
     st.trackName = trackName; // empty: each window names it "Track n" by track order
@@ -152,6 +160,9 @@ void StaffPaperProcessor::timerCallback()
     st.synced = synced;
     st.transportGen = transportGen;
     st.transportPlaying = allPlaying;
+    st.launchedClip = playingClip.load();
+    st.queuedClip = queuedClip.load();
+    st.running = hostPlaying.load();
     bus.publishStatus (st);
 
     // an edit another window made to one of our clips
@@ -183,6 +194,34 @@ void StaffPaperProcessor::timerCallback()
         bus.finishEdit();
         if (ok && onClipReceived) onClipReceived();
     }
+    else if (bus.peekEdit (clip, text) && clip == kClipsMail)
+    {
+        // our clip list, changed in another window: take its clips, song clip and launch quantize
+        staffpaper::Project p;
+        const bool ok = staffpaper::Project::fromText (text, p);
+        if (ok)
+        {
+            // what plays and what shows follow their clip (by id) to its new place
+            const int playing = playingClip.load();
+            const uint32_t playingId = playing >= 0 && playing < (int) project.clips.size() ? project.clips[(size_t) playing].id : 0;
+            const uint32_t shownId = project.current().id;
+            project.clips = std::move (p.clips);
+            project.songClip = p.songClip;
+            project.quantize = p.quantize;
+            const int shown = project.indexOfId (shownId);
+            project.selectedClip = shown >= 0 ? shown : std::clamp (project.selectedClip, 0, (int) project.clips.size() - 1);
+            if (playingId != 0)
+            {
+                const int now = project.indexOfId (playingId);
+                if (now < 0) stopClips();
+                else if (now != playing) clipMoved (playing, now);
+            }
+            projectChanged();
+            publishProject();
+        }
+        bus.finishEdit();
+        if (ok && onClipReceived) onClipReceived();
+    }
     else if (bus.peekEdit (clip, text))
     {
         staffpaper::Score s;
@@ -202,17 +241,32 @@ void StaffPaperProcessor::timerCallback()
         const auto& o = outbox.front();
         bool alive = false;
         for (const auto& p : bus.peers()) alive = alive || p.uid == o.uid;
-        if (alive && ! bus.sendEdit (o.uid, kNewClipMail, o.text)) break; // its mailbox is busy: next tick
+        if (alive && ! bus.sendEdit (o.uid, o.code, o.text)) break; // its mailbox is busy: next tick
         outbox.pop_front();
     }
     if (projectDirty) publishProject();
+}
+
+void StaffPaperProcessor::sendClipList (uint64_t toUid, const staffpaper::Project& changed)
+{
+    // only the newest list for a track is worth sending
+    for (auto it = outbox.begin(); it != outbox.end();)
+        it = (it->uid == toUid && it->code == kClipsMail) ? outbox.erase (it) : std::next (it);
+    outbox.push_back ({ toUid, kClipsMail, changed.toText() });
+}
+
+void StaffPaperProcessor::launchOther (uint64_t uid, uint32_t clipId, bool start)
+{
+    if (clipId == 0) return;
+    // as if pressed in its own window: its links start with it
+    bus.requestSeek (uid, kLaunchMail - ((double) clipId * 4.0 + (start ? 1.0 : 0.0) + 2.0));
 }
 
 void StaffPaperProcessor::sendClip (uint64_t toUid, const staffpaper::Clip& c)
 {
     std::string name = c.name;
     for (auto& ch : name) if (ch == '\n' || ch == '\r') ch = ' ';
-    outbox.push_back ({ toUid, std::to_string ((int) c.mode) + " " + std::to_string ((unsigned long) c.colour) + "\n" + name + "\n"
+    outbox.push_back ({ toUid, kNewClipMail, std::to_string ((int) c.mode) + " " + std::to_string ((unsigned long) c.colour) + "\n" + name + "\n"
                                    + staffpaper::scoreToText (c.score) });
 }
 

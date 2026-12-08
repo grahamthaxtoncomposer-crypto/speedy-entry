@@ -35,7 +35,11 @@ see `resources/fonts/OFL.txt`).
 - Full score: every copy of the plug-in shows the other tracks that use it as
   staves, like a score (oldest track on top). The Tracks button and the staff
   names hide, show and reorder them. Click another track's staff to edit its
-  clip from this window; the changes go straight to that track. Copies find
+  clip from this window; the changes go straight to that track. The clip
+  strip then shows that track's clips and everything works on them as in
+  its own window (play, stop, cue, play modes, rename, New, Delete,
+  Duplicate, Split...), and the notes you type sound on its instrument.
+  Copies find
   each other through a small block of shared memory, also across separate
   plug-in processes and between the CLAP and VST3 builds.
 - Delete keys: forward delete turns a note into a rest; back delete removes it

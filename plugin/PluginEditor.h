@@ -213,6 +213,7 @@ private:
     int stripClip = -1;
     juce::Colour stripColour;
     int timerTicks = 0;
+    int pendingForeignSelect = -1; // a clip added to the other track's strip, to show once its list is sent
 
     staffpaper::Score& shownScore();
     juce::String ownLabel() const;

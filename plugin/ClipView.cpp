@@ -28,6 +28,19 @@ ClipView::ClipView (Project& p) : ownProject (p), prj (&p)
     nameEditor.setIndents (4, 2);
 }
 
+void ClipView::changed()
+{
+    // another track's clips go back to that track (every window then shows the change)
+    if (foreign) { if (onForeignEdited) onForeignEdited (foreignCopy); }
+    else if (onProjectEdited) onProjectEdited();
+}
+
+void ClipView::selectSlot (int i)
+{
+    if (foreign) { foreignCopy.selectedClip = i; if (onSelectForeign) onSelectForeign (i); }
+    else if (onSelect) onSelect (i);
+}
+
 void ClipView::setStatus (int p, int q, bool hp, double prog)
 {
     if (p == playing && q == queued && hp == hostPlaying && std::abs (prog - progress) < 0.004) return;
@@ -49,10 +62,9 @@ void ClipView::showForeign (const Project* p, int selected, juce::Colour trackCo
         foreignCopy.selectedClip = juce::jlimit (0, std::max (0, (int) foreignCopy.clips.size() - 1), selected);
         foreignColour = trackColour;
         prj = &foreignCopy;
-        finishRename (false);
+        if (! was) finishRename (false);
     }
     else prj = &ownProject;
-    for (auto* b : { &song, &quantize }) b->setEnabled (! foreign);
     if (was != foreign) scrollToSelected();
     repaint();
 }
@@ -183,7 +195,7 @@ void ClipView::paint (juce::Graphics& g)
             g.fillRoundedRectangle (r, 5.0f);
             g.setColour (theme.line.withAlpha (hot ? 1.0f : 0.6f));
             g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.0f);
-            if (! foreign && (i == n || hot))
+            if (i == n || hot)
             {
                 g.setColour (hot ? theme.text : theme.dim);
                 drawIcon (g, Icon::Plus, r.withSizeKeepingCentre (14, 14), 1.6f);
@@ -327,7 +339,6 @@ void ClipView::paint (juce::Graphics& g)
 
 void ClipView::addClip()
 {
-    if (foreign) return; // another track's clips change in its own window
     const int n = (int) prj->clips.size();
     Clip c;
     c.name = "Clip " + std::to_string (n + 1);
@@ -348,42 +359,39 @@ void ClipView::addClip()
         c.score.playback = prev.playback;
     }
     prj->clips.push_back (c);
-    if (onSelect) onSelect (n);
-    if (onProjectEdited) onProjectEdited();
+    selectSlot (n);
+    changed();
     scrollToSelected();
 }
 
 void ClipView::duplicateClip (int i)
 {
-    if (foreign) return; // another track's clips change in its own window
     if (i < 0 || i >= (int) prj->clips.size()) return;
     auto c = prj->clips[(size_t) i];
     if (hasOwnName (i)) c.name += " copy";
     else c.name = "Clip " + std::to_string (i + 2);
     prj->clips.insert (prj->clips.begin() + i + 1, c);
     if (prj->songClip > i) prj->songClip++;
-    if (onSelect) onSelect (i + 1);
-    if (onProjectEdited) onProjectEdited();
+    selectSlot (i + 1);
+    changed();
     scrollToSelected();
     repaint();
 }
 
 void ClipView::deleteClip (int i)
 {
-    if (foreign) return; // another track's clips change in its own window
     if (i < 0 || i >= (int) prj->clips.size() || prj->clips.size() <= 1) return;
     prj->clips.erase (prj->clips.begin() + i);
     if (prj->songClip == i) prj->songClip = -1;
     else if (prj->songClip > i) prj->songClip--;
     prj->selectedClip = std::min (std::max (0, i - (i == (int) prj->clips.size() ? 1 : 0)), (int) prj->clips.size() - 1);
-    if (onSelect) onSelect (prj->selectedClip);
-    if (onProjectEdited) onProjectEdited();
+    selectSlot (prj->selectedClip);
+    changed();
     repaint();
 }
 
 void ClipView::moveClip (int from, int to)
 {
-    if (foreign) return; // another track's clips change in its own window
     const int n = (int) prj->clips.size();
     if (from < 0 || from >= n || to < 0 || to >= n || from == to) return;
     auto c = std::move (prj->clips[(size_t) from]);
@@ -401,9 +409,9 @@ void ClipView::moveClip (int from, int to)
     playing = follow (playing);
     queued = follow (queued);
     if (onClipMoved) onClipMoved (from, to);
-    if (onSelect) onSelect (to);
+    selectSlot (to);
     prj->selectedClip = to;
-    if (onProjectEdited) onProjectEdited();
+    changed();
     scrollToSelected();
     repaint();
 }
@@ -423,10 +431,9 @@ void ClipView::toggleLoop (int i)
 
 void ClipView::setMode (int i, PlayMode m)
 {
-    if (foreign) return; // another track's clips change in its own window
     if (i < 0 || i >= (int) prj->clips.size()) return;
     prj->clips[(size_t) i].mode = m;
-    if (onProjectEdited) onProjectEdited();
+    changed();
     repaint();
 }
 
@@ -439,7 +446,6 @@ void ClipView::cycleMode (int i)
 
 void ClipView::showQuantizeMenu()
 {
-    if (foreign) return; // another track's clips change in its own window
     juce::PopupMenu m;
     // the grid's pictures, and the clip (when the playing clip ends)
     for (int q = 0; q < (int) LaunchQuantize::Count; ++q)
@@ -450,7 +456,7 @@ void ClipView::showQuantizeMenu()
         it.customComponent = new GridMenuItem (q, prj->quantize == (LaunchQuantize) q);
         it.action = [this, q] {
             prj->quantize = (LaunchQuantize) q;
-            if (onProjectEdited) onProjectEdited();
+            changed();
             repaint();
         };
         m.addItem (std::move (it));
@@ -462,7 +468,7 @@ void ClipView::mouseMove (const juce::MouseEvent& e)
 {
     const int h = slotAt (e.getPosition());
     const bool onPlay = h >= 0 && launchButton (h).contains (e.getPosition());
-    const bool onMode = h >= 0 && h < (int) prj->clips.size() && ! foreign && modeButton (h).contains (e.getPosition());
+    const bool onMode = h >= 0 && h < (int) prj->clips.size() && modeButton (h).contains (e.getPosition());
     if (onPlay != hoverPlay || onMode != hoverMode)
     {
         hoverPlay = onPlay;
@@ -492,12 +498,6 @@ void ClipView::mouseDown (const juce::MouseEvent& e)
     const int n = (int) prj->clips.size();
     const int slot = slotAt (pos);
     if (slot < 0) return;
-    if (foreign)
-    {
-        // another track's clips: open one to edit; launching and changing them stay with that track
-        if (slot < n && ! e.mods.isPopupMenu() && onSelectForeign) onSelectForeign (slot);
-        return;
-    }
     if (slot >= n)
     {
         if (! e.mods.isPopupMenu()) addClip();
@@ -516,7 +516,7 @@ void ClipView::mouseDown (const juce::MouseEvent& e)
     if (modeButton (slot).contains (pos)) { cycleMode (slot); return; }
     // a click on a clip shows it; a click on the clip already shown cues it (on mouse up, so a hold-drag only moves it)
     wasShown = prj->selectedClip == slot;
-    if (! wasShown && onSelect) onSelect (slot);
+    if (! wasShown) selectSlot (slot);
     dragFrom = slot;
     repaint();
 }
@@ -578,7 +578,7 @@ void ClipView::mouseUp (const juce::MouseEvent& e)
 void ClipView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int slot = slotAt (e.getPosition());
-    if (! foreign && slot >= 0 && slot < (int) prj->clips.size() && ! launchButton (slot).contains (e.getPosition())
+    if (slot >= 0 && slot < (int) prj->clips.size() && ! launchButton (slot).contains (e.getPosition())
         && ! modeButton (slot).contains (e.getPosition()))
     {
         // the first click of the double-click cued it: take that back
@@ -598,7 +598,6 @@ void ClipView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDe
 
 void ClipView::startRename (int i)
 {
-    if (foreign) return; // another track's clips change in its own window
     if (i < 0 || i >= (int) prj->clips.size()) return;
     prj->selectedClip = i;
     scrollToSelected();
@@ -624,17 +623,16 @@ void ClipView::finishRename (bool keep)
     {
         auto t = nameEditor.getText().trim();
         prj->clips[(size_t) i].name = (t.isEmpty() ? "Clip " + juce::String (i + 1) : t).toStdString();
-        if (onProjectEdited) onProjectEdited();
+        changed();
     }
-    if (onSelect) onSelect (prj->selectedClip);
+    selectSlot (prj->selectedClip);
     repaint();
 }
 
 void ClipView::showClipMenu (int i)
 {
-    if (foreign) return; // another track's clips change in its own window
     juce::PopupMenu m;
-    auto changed = [this] { if (onProjectEdited) onProjectEdited(); repaint(); };
+    auto changed = [this] { this->changed(); repaint(); };
     m.addItem (playing == i ? "Stop" : "Play", [this, i] {
         if (playing == i) { if (onStop) onStop(); }
         else if (onLaunch) onLaunch (i, true);
@@ -778,7 +776,7 @@ void ClipView::showClipMenu (int i)
                      [safe, i] (int r) {
                          if (! safe || r < 2000) return;
                          safe->prj->clips[(size_t) i].colour = kClipColours[(size_t) (r - 2000)];
-                         if (safe->onProjectEdited) safe->onProjectEdited();
+                         safe->changed();
                          safe->repaint();
                      });
 }
