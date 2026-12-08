@@ -50,10 +50,10 @@ private:
         void mouseUp (const juce::MouseEvent&) override { if (onClick) onClick(); }
     } title;
     IconButton newClip { Icon::Plus }, dupClip { Icon::Duplicate }, delClip { Icon::Trash }, loopClip { Icon::Loop };
-    IconButton splitClip { Icon::SplitClip }, splitMeasureClip { Icon::SplitClip };
+    IconButton splitMeasureClip { Icon::SplitStart }, splitClip { Icon::SplitClip }, splitEndClip { Icon::SplitEnd };
     IconButton undoButton { Icon::Undo }, redoButton { Icon::Redo };
     IconButton hearButton { Icon::Speaker }, hearMoveButton { Icon::Speaker };
-    IconButton exportButton { Icon::Export }, dragButton { Icon::Drag };
+    IconButton importButton { Icon::Import }, exportButton { Icon::Export }, dragButton { Icon::Drag };
     IconButton commandsButton { Icon::Keyboard }, settingsButton { Icon::Sliders };
     IconButton zoomOut { Icon::ZoomOut }, zoomIn { Icon::ZoomIn }, themeButton { Icon::Sun }, colourButton { Icon::None, "1" };
 
@@ -197,7 +197,7 @@ private:
     bool exportAsMxl = false;
     void exportMidi();
     void showFileMenu();
-    void splitCurrentClip (bool atMeasure);
+    void splitCurrentClip (int measureEdge); // -1 start of the measure, 0 at the insertion bar, +1 end of the measure
     void chooseImport();
     int importMusicXmlFile (const juce::File&); // clips added
     int addImportedClips (std::vector<staffpaper::Clip>); // clips added here

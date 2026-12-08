@@ -69,6 +69,7 @@ juce::String describeCommand (Command c, int arg)
         case Command::DeleteMeasures: return "Delete measure (the selected measures, or this one; the music after it moves up)";
         case Command::SplitClip: return "Split clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)";
         case Command::SplitClipAtMeasure: return "Split clip at the start of this measure";
+        case Command::SplitClipAtMeasureEnd: return "Split clip at the end of this measure";
         case Command::MeterDialog: return "Time signature... (type any meter: 7/8, (2+3)/8, 2/8+3/8)";
         case Command::SetKey:
         {
@@ -1162,7 +1163,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     setLookAndFeel (&look);
     setWantsKeyboardFocus (false);
 
-    std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &exportButton,
+    std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &splitEndClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &importButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
                                      &tempoSync, &meterSync, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
                                      &insertButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
@@ -1203,9 +1204,10 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     dupClip.onClick = [this] { clips.duplicateClip (proc.project.selectedClip); staff.grabKeyboardFocus(); };
     splitClip.setTooltip (tipFor ("Split the clip at the insertion bar (a cut inside a measure gives each half a fitting time signature)", Command::SplitClip));
     splitMeasureClip.setTooltip (tipFor ("Split the clip at the start of this measure", Command::SplitClipAtMeasure));
-    splitMeasureClip.setBadge (Icon::Measure);
-    splitClip.onClick = [this] { splitCurrentClip (false); staff.grabKeyboardFocus(); };
-    splitMeasureClip.onClick = [this] { splitCurrentClip (true); staff.grabKeyboardFocus(); };
+    splitEndClip.setTooltip (tipFor ("Split the clip at the end of this measure", Command::SplitClipAtMeasureEnd));
+    splitClip.onClick = [this] { splitCurrentClip (0); staff.grabKeyboardFocus(); };
+    splitMeasureClip.onClick = [this] { splitCurrentClip (-1); staff.grabKeyboardFocus(); };
+    splitEndClip.onClick = [this] { splitCurrentClip (+1); staff.grabKeyboardFocus(); };
     delClip.onClick = [this] {
         const int i = proc.project.selectedClip;
         if (proc.project.clips.size() <= 1) return;
@@ -1233,7 +1235,9 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     hearMoveButton.onClick = [this] { proc.project.auditionMove = hearMoveButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
     hearButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     hearMoveButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    exportButton.setTooltip ("Import or export: MusicXML and MIDI, for Dorico, Sibelius, MuseScore and other apps");
+    importButton.setTooltip ("Import a MusicXML or MIDI file (from Dorico, Sibelius, MuseScore, Finale...)");
+    importButton.onClick = [this] { chooseImport(); };
+    exportButton.setTooltip ("Export this clip as MusicXML, compressed MusicXML or MIDI");
     exportButton.onClick = [this] { showFileMenu(); };
     dragButton.setTooltip ("MIDI: drag this onto a Bitwig track or clip slot to copy the clip as MIDI");
     dragButton.onStateChange = [this] {
@@ -1386,7 +1390,8 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
         if (c == Command::KeyMenu) showKeyMenu();
         if (c == Command::MoveLayers) showMoveLayersWindow();
         if (c == Command::MeterDialog) showMeterWindow();
-        if (c == Command::SplitClip || c == Command::SplitClipAtMeasure) splitCurrentClip (c == Command::SplitClipAtMeasure);
+        if (c == Command::SplitClip || c == Command::SplitClipAtMeasure || c == Command::SplitClipAtMeasureEnd)
+            splitCurrentClip (c == Command::SplitClipAtMeasure ? -1 : c == Command::SplitClipAtMeasureEnd ? 1 : 0);
         if (c == Command::StaffUp || c == Command::StaffDown) moveToNextTrack (c == Command::StaffUp);
         if (c == Command::MoveToStaffAbove || c == Command::MoveToStaffBelow) moveNotesToNextTrack (c == Command::MoveToStaffAbove);
     };
@@ -1633,6 +1638,7 @@ void StaffPaperEditor::refreshToolbar()
     dupClip.setEnabled (! remote.active);
     splitClip.setEnabled (! remote.active);
     splitMeasureClip.setEnabled (! remote.active);
+    splitEndClip.setEnabled (! remote.active);
 
     if (editor)
     {
@@ -2104,7 +2110,8 @@ void StaffPaperEditor::setGridSize (int g)
     staff.setGrid (proc.grid >= 10 ? 11 : proc.grid);
     gridButton.setGrid (proc.grid);
     gridButton.setTooltip ("Grid: " + StaffView::gridName (proc.grid)
-                           + " (what the Select tool and the playheads snap to, and the step of Lengthen and Shorten)");
+                           + (proc.grid == 0 ? " (the insertion bar moves from note to note, the classic way)"
+                                              : " (the insertion bar steps through empty beats by this value; also what the Select tool and the playheads snap to, and the step of Lengthen and Shorten)"));
 }
 
 void StaffPaperEditor::showGridMenu()
@@ -2386,7 +2393,8 @@ void StaffPaperEditor::resized()
         placeR (b, settingsButton, 34, 6);
         placeR (b, commandsButton, 34, 12);
         placeR (b, dragButton, fit (dragButton), 6);
-        placeR (b, exportButton, fit (exportButton), 12);
+        placeR (b, exportButton, fit (exportButton), 0);
+        placeR (b, importButton, fit (importButton), 12);
         placeR (b, hearMoveButton, fit (hearMoveButton), 0);
         placeR (b, hearButton, fit (hearButton), 12);
         placeR (b, redoButton, 32, 0);
@@ -2396,13 +2404,16 @@ void StaffPaperEditor::resized()
         const int titleW = juce::jlimit (120, std::max (120, left.getWidth() - 4 * 36 - 40), wanted);
         title.setBounds (left.removeFromLeft (titleW).withSizeKeepingCentre (titleW, 36));
         left.removeFromLeft (8);
-        placeL (left, newClip, fit (newClip), 4);
+        // Graham's order: New and Delete side by side, a small gap, the three splits (start of the measure,
+        // the insertion bar, end of the measure), a small gap, Duplicate and Loop
+        placeL (left, newClip, fit (newClip), 0);
+        placeL (left, delClip, 32, 10);
+        placeL (left, splitMeasureClip, 32, 0);
+        placeL (left, splitClip, 32, 0);
+        placeL (left, splitEndClip, 32, 10);
         placeL (left, dupClip, 32, 4);
-        placeL (left, splitClip, 32, 4);
-        placeL (left, splitMeasureClip, 32, 4);
         placeL (left, loopClip, 32, 4);
-        placeL (left, delClip, 32, 4);
-        left = left.withLeft (delClip.getRight());
+        left = left.withLeft (loopClip.getRight());
         // transport and sync, centred in the room between the clip buttons and undo: tempo sync, the own
         // transport (only when not synced), the tempo, the meter sync
         // (always the same place: the play buttons are greyed while Bitwig drives the playback)
@@ -2414,7 +2425,7 @@ void StaffPaperEditor::resized()
             tw += transport[i].second + ((i + 1 < transport.size() && (i == 0 || i >= 3)) ? 6 : 0);
         auto room = left.withTrimmedLeft (12).withRight (undoButton.getX() - 16);
         // short of room: the clip buttons give way first
-        for (auto* c : std::initializer_list<juce::Component*> { &delClip, &loopClip, &splitMeasureClip, &splitClip, &dupClip, &newClip })
+        for (auto* c : std::initializer_list<juce::Component*> { &loopClip, &dupClip, &splitEndClip, &splitClip, &splitMeasureClip, &delClip, &newClip })
             if (room.getWidth() < tw && c->getWidth() > 0)
             {
                 room.setLeft (c->getX());
@@ -3464,14 +3475,14 @@ void StaffPaperEditor::reportImport (int added, int failed, const juce::String& 
 
 // ---------------------------------------------------------------- split clip
 
-void StaffPaperEditor::splitCurrentClip (bool atMeasure)
+void StaffPaperEditor::splitCurrentClip (int measureEdge)
 {
     if (remote.active || ! editor) return; // another track's clips change in its own window
     auto& prj = proc.project;
     const int i = prj.selectedClip;
     Score head, tail;
     std::string why;
-    const Tick at = editor->splitPoint (atMeasure);
+    const Tick at = editor->splitPoint (measureEdge);
     lastKey.clear();
     lastCommand.clear();
     notice.clear();
@@ -3511,17 +3522,14 @@ void StaffPaperEditor::splitCurrentClip (bool atMeasure)
 void StaffPaperEditor::showFileMenu()
 {
     juce::PopupMenu m;
-    m.addSectionHeader ("Import");
-    m.addItem (1, "Import MusicXML or MIDI...");
-    m.addSectionHeader ("Export this clip");
+    m.addSectionHeader ("Export this clip as");
     m.addItem (2, "MusicXML (.musicxml)...");
     m.addItem (3, "Compressed MusicXML (.mxl)...");
     m.addItem (4, "MIDI file (.mid)...");
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&exportButton), [safe] (int r) {
         if (! safe) return;
-        if (r == 1) safe->chooseImport();
-        else if (r == 2 || r == 3) { safe->exportAsMxl = r == 3; safe->exportMusicXml(); }
+        if (r == 2 || r == 3) { safe->exportAsMxl = r == 3; safe->exportMusicXml(); }
         else if (r == 4) safe->exportMidi();
     });
 }

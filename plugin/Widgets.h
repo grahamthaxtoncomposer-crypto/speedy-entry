@@ -7,7 +7,7 @@ enum class Icon
 {
     None,
     Play, Stop, Rewind, Undo, Redo, Plus, Minus, Duplicate, Trash, Loop, Sliders, Keyboard,
-    Export, Drag, Sun, Moon, Speaker, Pencil, Arrow, Insert, StaffUp, StaffDown, Rename,
+    Import, Export, Drag, Sun, Moon, Speaker, Pencil, Arrow, Insert, StaffUp, StaffDown, Rename,
     Copy, Cut, Paste, Erase, Bars, Menu, Staff,
     // notation pictures
     Tie, SlurStart, SlurEnd, Beam, BeamBreak, BeamFlat, StemFlip, Hide, SelectBox, SelectAll, SelectMeasure,
@@ -18,7 +18,7 @@ enum class Icon
     GridValue,  // the grid size: a small grid and the value it snaps to (IconButton::setGrid)
     Lengthen, Shorten, // a quarter note, a plus or minus, and a grid marked x
     MoveEarlier, MoveLater, // a quarter note, an arrow, and a grid marked x
-    SplitClip, // a clip cut in two halves
+    SplitStart, SplitClip, SplitEnd, // a measure cut at its start, in its middle (the insertion bar), at its end
     // small corner badges (drawn on top of a picture)
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Lock, Swap, Auto, Cross, Measure,
     Velocity, // three velocity nodes on stems, as in the lane

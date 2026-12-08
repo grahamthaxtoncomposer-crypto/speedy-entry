@@ -111,6 +111,7 @@ enum class Command
     DeleteMeasures,     // delete the selected measures (or the insertion bar's) and pull the music after them together
     SplitClip,          // split the clip in two at the insertion bar (or the selection's start) (handled by the UI)
     SplitClipAtMeasure, // split the clip in two at the start of that measure (handled by the UI)
+    SplitClipAtMeasureEnd, // split the clip in two at the end of that measure (handled by the UI)
     Count
 };
 
