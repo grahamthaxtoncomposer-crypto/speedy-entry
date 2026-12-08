@@ -110,6 +110,13 @@ public:
     std::function<void (int kind)> onEditSignature;
     // the measure of a picked mark of this kind (7 time signature, 8 key signature), -1 if none is picked
     int pickedMeasure (int kind) const { return picked.active && picked.kind == kind ? picked.span.m0 : -1; }
+    // the picked clef, if one is picked: its staff, layer, measure and entry (-1 = at the start of the measure)
+    bool pickedClef (int& staff, int& layer, int& measure, int& entry) const
+    {
+        if (! (picked.active && picked.kind == 6)) return false;
+        staff = picked.staff; layer = picked.layer; measure = picked.span.m0; entry = picked.span.i0;
+        return true;
+    }
     // Called for commands the window handles (show commands).
     std::function<void (staffpaper::Command)> onWindowCommand;
 
@@ -278,6 +285,7 @@ private:
     float laneHeight() const { return showLane ? 120.0f : 0.0f; }
     juce::Rectangle<float> laneArea() const;
     void computeStems (int staff, int m, int layer);
+    bool separateLayers (int staff, int m);
     void ensureCursorVisible();
     bool layerDimmed (int layer) const;
 

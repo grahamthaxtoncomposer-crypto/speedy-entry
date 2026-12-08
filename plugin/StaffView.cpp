@@ -722,8 +722,60 @@ void StaffView::computeLayoutInner()
     velocities = computeVelocities (*score);
     for (int m = 0; m < (int) geo.measures.size(); ++m)
         for (int s = 0; s < nStaves; ++s)
+        {
             for (int l = 0; l < kLayers; ++l)
                 computeStems (s, m, l);
+            // layers that meet on one note or a step apart: the stem-up note moves to the right
+            if (separateLayers (s, m))
+                for (int l = 0; l < kLayers; ++l)
+                    computeStems (s, m, l);
+        }
+}
+
+// Notes of two layers at the same time on one staff, the classical way: a unison of the same notehead
+// (and dots) shares one head with a stem each way; a unison of different noteheads or dots, a whole-note
+// unison, a second, or voices that cross put the stem-up note just to the right. True if anything moved.
+bool StaffView::separateLayers (int s, int m)
+{
+    const auto& sm = score->staves[(size_t) s].measures[(size_t) m];
+    if (! sm.multiLayer()) return false;
+    auto& egs = geo.measures[(size_t) m].entries[(size_t) s];
+    const float hw = headWidth();
+    bool moved = false;
+    for (int a = 0; a < kLayers; ++a)
+        for (int b = 0; b < kLayers; ++b)
+        {
+            if (a == b) continue;
+            const auto& ea = sm.layers[(size_t) a];
+            const auto& eb = sm.layers[(size_t) b];
+            Tick ta = 0;
+            for (int i = 0; i < (int) ea.size(); ta += ea[(size_t) i].duration(), ++i)
+            {
+                const auto& up = ea[(size_t) i];
+                auto& gu = egs[(size_t) a][(size_t) i];
+                if (up.rest || up.grace || up.notes.empty() || ! gu.stemUp) continue;
+                Tick tb = 0;
+                for (int j = 0; j < (int) eb.size(); tb += eb[(size_t) j].duration(), ++j)
+                {
+                    if (tb < ta) continue;
+                    if (tb > ta) break;
+                    const auto& dn = eb[(size_t) j];
+                    const auto& gd = egs[(size_t) b][(size_t) j];
+                    if (dn.rest || dn.grace || dn.notes.empty() || gd.stemUp || std::abs (gd.x - gu.x) > 0.5f) continue;
+                    const auto& low = up.notes.front().pitch;  // the stem-up note nearest the other layer
+                    const auto& high = dn.notes.back().pitch;  // and the stem-down one
+                    const int gap = low.dia - high.dia;
+                    if (gap > 1) continue; // a third or more apart: no clash
+                    const bool shareHead = gap == 0 && low.alter == high.alter && up.value < 7 && dn.value < 7
+                                           && headGlyph (up.value) == headGlyph (dn.value) && up.dots == dn.dots
+                                           && up.notes.size() == 1 && dn.notes.size() == 1;
+                    if (shareHead) continue;
+                    gu.x += hw * (gap == 0 && (up.value >= 7 || dn.value >= 7) ? 1.05f : 1.0f);
+                    moved = true;
+                }
+            }
+        }
+    return moved;
 }
 
 void StaffView::computeStems (int s, int m, int l)
@@ -1154,7 +1206,7 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
     bool clefHere = sysStart;
     for (int s = 0; s < nStaves; ++s)
         if (score->staves[(size_t) s].measures[(size_t) m].clefChange) clefHere = true;
-    // clef changes, key and time signatures can be picked (and deleted); the opening ones can't
+    // clef changes, key and time signatures can be picked (and deleted); the opening clefs can be picked to change them
     auto staffBox = [this] (int s, float x, float w) {
         return juce::Rectangle<float> (x - space * 0.3f, yForPos (s, 4) - space * 1.2f, w + space * 0.6f, space * 6.4f);
     };
@@ -1169,9 +1221,11 @@ void StaffView::drawMeasure (juce::Graphics& g, int m)
             if (sysStart || score->staves[(size_t) s].measures[(size_t) m].clefChange)
             {
                 const bool change = score->staves[(size_t) s].measures[(size_t) m].clefChange.has_value();
-                g.setColour (change && isPicked (6, s, 0, m, -1) ? theme.selection() : staffInk (s));
+                // the opening clef of each staff can be picked too (to change it, not to delete it)
+                const bool pickable = (change && m > 0) || m == 0;
+                g.setColour (pickable && isPicked (6, s, 0, m, -1) ? theme.selection() : staffInk (s));
                 drawClef (g, score->clefAt (s, m), s, hx, ! sysStart);
-                if (change && m > 0) headerHit (6, s, staffBox (s, hx, w - space * 0.6f));
+                if (pickable) headerHit (6, s, staffBox (s, hx, w - space * 0.6f));
             }
         hx += w;
     }
@@ -2404,6 +2458,15 @@ bool StaffView::runCommand (Command cmd, int arg)
         default: break;
     }
     if (traitsOf (cmd).changesLayout) spacingDirty = true;
+    // a picked clef (on either staff of a grand staff) is changed in place
+    if (cmd == Command::SetClef && picked.active && picked.kind == 6)
+    {
+        static const Clef clefs[] = { Clef::Treble, Clef::Bass, Clef::Alto, Clef::Tenor,
+                                      Clef::Treble8vb, Clef::Treble8va, Clef::Bass8vb, Clef::Bass8va };
+        const bool done = editor->setClefAt (picked.staff, picked.layer, picked.span.m0, picked.span.i0, clefs[juce::jlimit (1, 8, arg) - 1]);
+        repaint();
+        return done;
+    }
     // Lengthen/Shorten step by the grid: free counts as a 16th, the measure grid as a whole measure
     if (cmd == Command::DoubleDurations || cmd == Command::HalveDurations)
         editor->setLengthStep (grid <= 0 ? PPQ / 4 : grid >= 10 ? 0 : gridTicks (0));

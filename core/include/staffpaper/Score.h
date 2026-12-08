@@ -274,6 +274,17 @@ struct Score
     std::vector<Staff> staves;
     PlaybackSettings playback;
     std::string title;
+    // What the lower staff of a grand staff looked like when the grand staff was turned off, so turning
+    // it on again puts each layer back on its staff with its clefs (kept while open, not saved).
+    struct LowerStaffMemo
+    {
+        bool valid = false;
+        Clef clef = Clef::Bass;
+        int midiChannel = 1;
+        std::vector<std::optional<Clef>> clefChanges;              // per measure
+        std::array<std::vector<std::vector<std::optional<Clef>>>, kLayers> clefBefore; // [lower layer][measure][entry]
+        std::array<int, kLayers> fromLower { -1, -1, -1, -1 };     // top layer -> the lower layer it came from
+    } lowerMemo;
 
     static Score makeEmpty (int numMeasures = 4, bool grandStaff = false);
 

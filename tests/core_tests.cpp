@@ -512,6 +512,69 @@ static void testGrandStaffSplitAndMove()
     CHECK (s.staves[0].measures[1].clefChange == Clef::Treble);
 }
 
+static void testGrandStaffClefs()
+{
+    Score s = Score::makeEmpty (3, true);
+    Editor ed (s);
+    // a note on the lower staff, then give that staff a treble clef: the note still sounds the same
+    ed.setCursor ({ 1, 0, 0, 24 });
+    ed.perform (Command::EnterValue, 5);
+    const auto before = buildSequence (s).events;
+    ed.setCursor ({ 1, 0, 0, 24 });
+    CHECK (ed.perform (Command::SetClef, 1));
+    CHECK (s.staves[1].clef == Clef::Treble && s.staves[0].clef == Clef::Treble);
+    CHECK (buildSequence (s).events.size() == before.size());
+    CHECK (s.staves[1].measures[0].layers[0][0].notes[0].pitch.dia == 24);
+    // the upper staff can be a bass clef too, and each staff keeps its own changes
+    ed.setCursor ({ 0, 0, 0, 30 });
+    CHECK (ed.perform (Command::SetClef, 2));
+    CHECK (s.staves[0].clef == Clef::Bass && s.staves[1].clef == Clef::Treble);
+    ed.setCursor ({ 1, 1, 0, 24 });
+    CHECK (ed.perform (Command::SetClef, 3));
+    CHECK (s.staves[1].measures[1].clefChange == Clef::Alto && ! s.staves[0].measures[1].clefChange);
+    // a clef picked on the staff is changed in place
+    CHECK (ed.setClefAt (1, 0, 1, -1, Clef::Tenor));
+    CHECK (s.staves[1].measures[1].clefChange == Clef::Tenor);
+    CHECK (ed.setClefAt (1, 0, 0, -1, Clef::Bass));
+    CHECK (s.staves[1].clef == Clef::Bass);
+    // with a selection over both staves, both get the clef where it starts
+    ed.setSelection ({ true, 0, 1, s.measureStart (2), s.measureStart (3) });
+    CHECK (ed.perform (Command::SetClef, 1));
+    CHECK (s.staves[0].measures[2].clefChange == Clef::Treble && s.staves[1].measures[2].clefChange == Clef::Treble);
+    // with the lower staff selected only the lower staff changes
+    ed.setSelection ({ true, 1, 1, s.measureStart (2), s.measureStart (3) });
+    CHECK (ed.perform (Command::SetClef, 2));
+    CHECK (s.staves[0].measures[2].clefChange == Clef::Treble && s.staves[1].measures[2].clefChange == Clef::Bass);
+}
+
+static void testGrandStaffOffAndOn()
+{
+    Score s = Score::makeEmpty (2, true);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    for (int i = 0; i < 4; ++i) ed.perform (Command::EnterValue, 5);
+    ed.setCursor ({ 1, 0, 0, 30 }); // the same pitch below: a unison, kept as its own part
+    ed.perform (Command::EnterValue, 7);
+    ed.setCursor ({ 1, 0, 0, 30 });
+    ed.perform (Command::SetClef, 1);
+    ed.setCursor ({ 1, 1, 0, 30 });
+    ed.perform (Command::SetClef, 3);
+    const auto played = buildSequence (s).events.size();
+    CHECK (ed.perform (Command::GrandStaff));
+    CHECK (! s.isGrandStaff());
+    // the lower staff's whole note sits in its own layer, not merged into the quarter notes
+    CHECK (s.staves[0].measures[0].layers[0].size() == 4 && s.staves[0].measures[0].layers[0][0].notes.size() == 1);
+    CHECK (s.staves[0].measures[0].layers[1].size() == 1 && s.staves[0].measures[0].layers[1][0].value == 7);
+    CHECK (buildSequence (s).events.size() == played);
+    // and back: each staff as it was, clefs too
+    CHECK (ed.perform (Command::GrandStaff));
+    CHECK (s.isGrandStaff());
+    CHECK (s.staves[0].measures[0].layers[0].size() == 4 && s.staves[0].measures[0].layers[1].empty());
+    CHECK (s.staves[1].measures[0].layers[0].size() == 1 && s.staves[1].measures[0].layers[0][0].notes[0].pitch.dia == 30);
+    CHECK (s.staves[1].clef == Clef::Treble && s.staves[1].measures[1].clefChange == Clef::Alto);
+    CHECK (buildSequence (s).events.size() == played);
+}
+
 static void testChordAndDeleteKeys()
 {
     Score s = Score::makeEmpty (2);
@@ -1697,6 +1760,8 @@ int main()
     testDynamics();
     testLayerSerializationAndXml();
     testGrandStaffSplitAndMove();
+    testGrandStaffClefs();
+    testGrandStaffOffAndOn();
     testChordAndDeleteKeys();
     testOverflowChoices();
     testDynamicsSetStartingVelocity();
