@@ -73,6 +73,31 @@ int Project::indexOfId (uint32_t id) const
     return -1;
 }
 
+std::vector<int> Project::route (int start) const
+{
+    std::vector<int> out;
+    if (start < 0 || start >= (int) clips.size()) return out;
+    std::vector<int> passes (clips.size(), 0);
+    // the clip and every clip's pass (held at its last one): the same again = round for ever
+    std::vector<std::pair<int, std::vector<int>>> seen;
+    int cur = start;
+    while (cur >= 0 && out.size() < 4096)
+    {
+        const auto& c = clips[(size_t) cur];
+        std::vector<int> held (clips.size());
+        for (size_t k = 0; k < clips.size(); ++k) held[k] = std::min (passes[k], std::max (0, (int) clips[k].goTo.size() - 1));
+        auto state = std::make_pair (cur, std::move (held));
+        if (std::find (seen.begin(), seen.end(), state) != seen.end()) break;
+        seen.push_back (std::move (state));
+        out.push_back (cur);
+        if (c.mode != PlayMode::Next) break;
+        const int next = nextAfter (cur, passes[(size_t) cur]);
+        passes[(size_t) cur]++;
+        cur = next;
+    }
+    return out;
+}
+
 int Project::nextAfter (int clip, int pass) const
 {
     if (clip < 0 || clip >= (int) clips.size()) return -1;

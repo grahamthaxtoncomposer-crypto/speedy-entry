@@ -271,7 +271,9 @@ private:
     juce::String importNote;
     void reportImport (int added, int failed, const juce::String& extra = {});
     void startMidiDrag (int clipIndex);
-    juce::File writeMidiFile (int clipIndex);
+    juce::File writeMidiFile (int clipIndex); // a clip of the track shown here (ours, or the one edited here)
+    staffpaper::Project shownProject() const; // the clips of the track shown here, with the edits made here
+    int shownClip() const;
     void timerCallback() override;
     double writtenTickFromPerformance (int clip, double tick) const;
     static double writtenTick (const staffpaper::Score&, double tick);

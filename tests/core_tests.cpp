@@ -1641,6 +1641,16 @@ static void testClipPlayModes()
         CHECK (Project::fromText (p.toText(), r, &e2) && r.clips[0].goTo.size() == 3 && r.clips[0].goTo[1] == Clip::kGoNext);
     }
     p.clips[0].goTo.clear();
+    // Graham's example: 1 goes to 2; 2 goes back to 1, then on to 3 (index 2, which plays once)
+    {
+        Project r = p;
+        r.clips[1].goTo = { r.clips[0].id, r.clips[2].id };
+        CHECK ((r.route (0) == std::vector<int> { 0, 1, 0, 1, 2 }));
+        CHECK ((r.route (2) == std::vector<int> { 2 }));
+        // a route that goes round for ever is written once round
+        r.clips[1].goTo = { r.clips[0].id };
+        CHECK ((r.route (0) == std::vector<int> { 0, 1 }));
+    }
 
     Project q;
     std::string err;

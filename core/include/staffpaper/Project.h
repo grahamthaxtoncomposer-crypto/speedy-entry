@@ -80,6 +80,9 @@ struct Project
     int indexOfId (uint32_t id) const; // -1 = none
     // The clip a Next clip goes to when it ends for the (pass + 1)th time (-1 = none: it stops).
     int nextAfter (int clip, int pass = 0) const;
+    // The clips in the order they play when this one is launched: through its Next clips and Go to passes until
+    // one stops (or loops: it is in once). A route that would go round for ever is written once round.
+    std::vector<int> route (int start) const;
 
     std::string toText() const;
     static bool fromText (const std::string& text, Project& out, std::string* error = nullptr);
