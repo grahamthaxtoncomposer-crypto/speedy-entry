@@ -169,6 +169,7 @@ public:
     // Put a clef on one staff: at the start of measure m (entry -1; measure 0 = the opening clef),
     // or just before entry i of the layer. Each staff of a grand staff has its own clefs.
     bool setClefAt (int staff, int layer, int m, int i, Clef c);
+    bool restoreLowerStaff();
 
     // Octave lines over the selection, or the line (or note) at the insertion bar:
     // kind 1 8va, 2 8vb, 3 15ma, 4 15mb, 0 remove (written at concert pitch), 5 automatic.

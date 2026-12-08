@@ -1924,7 +1924,11 @@ bool Editor::setGrandStaff (bool on)
     if (on == score.isGrandStaff()) return false;
     checkpoint();
     constexpr int middleC = 28; // C4: it and everything above stay on the top staff
-    if (on)
+    if (on && restoreLowerStaff())
+    {
+        message = "Grand staff: each staff as it was";
+    }
+    else if (on)
     {
         score.setGrandStaff (true);
         if (score.staves[0].clef == Clef::Bass) score.staves[0].clef = Clef::Treble;
@@ -1976,18 +1980,54 @@ bool Editor::setGrandStaff (bool on)
     }
     else
     {
-        // bring the lower staves' notes up into the top staff
-        for (int st = 1; st < (int) score.staves.size(); ++st)
-            for (int m = 0; m < score.numMeasures(); ++m)
-                for (int l = 0; l < kLayers; ++l)
+        // the lower staff's layers go into free layers of the top staff (so its notes don't merge into
+        // the top staff's chords); only when no layer is free are they written into the top staff's layers
+        auto& memo = score.lowerMemo;
+        memo = {};
+        const auto& low = score.staves[1];
+        memo.valid = true;
+        memo.clef = low.clef;
+        memo.midiChannel = low.midiChannel;
+        for (const auto& sm : low.measures) memo.clefChanges.push_back (sm.clefChange);
+        auto layerUsed = [this] (int st, int l) {
+            for (const auto& sm : score.staves[(size_t) st].measures)
+                for (const auto& e : sm.layers[(size_t) l])
+                    if (! e.rest) return true;
+            return false;
+        };
+        std::array<bool, kLayers> taken {};
+        for (int l = 0; l < kLayers; ++l) taken[(size_t) l] = layerUsed (0, l);
+        for (int l = 0; l < kLayers; ++l)
+        {
+            if (! layerUsed (1, l)) continue;
+            int t = -1;
+            for (int k = 0; k < kLayers && t < 0; ++k)
+                if (! taken[(size_t) k]) t = k;
+            auto& keep = memo.clefBefore[(size_t) l];
+            if (t >= 0)
+            {
+                taken[(size_t) t] = true;
+                memo.fromLower[(size_t) t] = l;
+                for (int m = 0; m < score.numMeasures(); ++m)
                 {
-                    Tick t = score.measureStart (m);
-                    for (const auto& e : score.staves[(size_t) st].measures[(size_t) m].layers[(size_t) l])
-                    {
-                        if (! e.rest && ! e.grace) placeNotes (0, l, t, e, e.notes);
-                        t += e.duration();
-                    }
+                    auto es = score.staves[1].measures[(size_t) m].layers[(size_t) l];
+                    keep.emplace_back();
+                    for (auto& e : es) { keep.back().push_back (e.clefBefore); e.clefBefore.reset(); }
+                    score.staves[0].measures[(size_t) m].layers[(size_t) t] = std::move (es);
                 }
+                continue;
+            }
+            Tick t0 = 0;
+            for (int m = 0; m < score.numMeasures(); ++m)
+            {
+                t0 = score.measureStart (m);
+                for (const auto& e : score.staves[1].measures[(size_t) m].layers[(size_t) l])
+                {
+                    if (! e.rest && ! e.grace) placeNotes (0, l, t0, e, e.notes);
+                    t0 += e.duration();
+                }
+            }
+        }
         score.setGrandStaff (false);
         cur.staff = 0;
         message = "Single staff";
@@ -1995,6 +2035,47 @@ bool Editor::setGrandStaff (bool on)
     sel.active = false;
     last.valid = false;
     changed();
+    return true;
+}
+
+// Turning the grand staff on again: the layers that came from the lower staff go back down with
+// its clefs. False when there is nothing to put back (then the music is split at middle C).
+bool Editor::restoreLowerStaff()
+{
+    auto memo = score.lowerMemo;
+    if (! memo.valid || std::all_of (memo.fromLower.begin(), memo.fromLower.end(), [] (int l) { return l < 0; })) return false;
+    score.lowerMemo = {};
+    score.setGrandStaff (true);
+    auto& low = score.staves[1];
+    low.clef = memo.clef;
+    low.midiChannel = memo.midiChannel;
+    for (int m = 0; m < score.numMeasures() && m < (int) memo.clefChanges.size(); ++m)
+        low.measures[(size_t) m].clefChange = memo.clefChanges[(size_t) m];
+    for (int t = 0; t < kLayers; ++t)
+    {
+        const int l = memo.fromLower[(size_t) t];
+        if (l < 0) continue;
+        const auto& keep = memo.clefBefore[(size_t) l];
+        for (int m = 0; m < score.numMeasures(); ++m)
+        {
+            auto& from = score.staves[0].measures[(size_t) m].layers[(size_t) t];
+            auto& to = low.measures[(size_t) m].layers[(size_t) l];
+            to = std::move (from);
+            from.clear();
+            if (m < (int) keep.size())
+                for (int i = 0; i < (int) to.size() && i < (int) keep[(size_t) m].size(); ++i)
+                    if (keep[(size_t) m][(size_t) i]) to[(size_t) i].clefBefore = keep[(size_t) m][(size_t) i];
+        }
+    }
+    // a staff whose first layer went down keeps a layer of rests
+    for (int m = 0; m < score.numMeasures(); ++m)
+        for (int st = 0; st < 2; ++st)
+        {
+            auto& sm = score.staves[(size_t) st].measures[(size_t) m];
+            if (sm.layers[0].empty())
+                for (int l = 1; l < kLayers; ++l)
+                    if (! sm.layers[(size_t) l].empty()) { sm.layers[0] = sm.layers[(size_t) l]; for (auto& e : sm.layers[0]) { makeRest (e); e.dynamic.reset(); e.clefBefore.reset(); } break; }
+        }
     return true;
 }
 

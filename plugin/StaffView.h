@@ -285,6 +285,7 @@ private:
     float laneHeight() const { return showLane ? 120.0f : 0.0f; }
     juce::Rectangle<float> laneArea() const;
     void computeStems (int staff, int m, int layer);
+    bool separateLayers (int staff, int m);
     void ensureCursorVisible();
     bool layerDimmed (int layer) const;
 

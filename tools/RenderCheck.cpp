@@ -101,6 +101,33 @@ int main (int argc, char** argv)
     view.setStaffSpace (14.0f);
     shoot ("zoomed.png", 1600, 700);
 
+    // unisons and seconds between layers on one staff (layer 1 stems up, layer 2 stems down)
+    {
+        Score u = Score::makeEmpty (4);
+        Editor ue (u);
+        auto put = [&] (int m, int layer, int dia, std::initializer_list<int> values, bool dot = false) {
+            ue.setCursor ({ 0, m, 0, dia, layer });
+            for (int v : values) { ue.perform (Command::EnterValue, v); if (dot) ue.perform (Command::Dot); }
+        };
+        put (0, 0, 30, { 5, 5, 5, 5 });  put (0, 1, 30, { 5, 5, 6 });      // same values; quarter against half
+        put (1, 0, 30, { 7 });           put (1, 1, 30, { 7 });            // whole against whole
+        put (2, 0, 30, { 5, 5, 5, 5 });  put (2, 1, 29, { 5, 5 });  ue.setCursor ({ 0, 2, 2, 31, 1 }); ue.perform (Command::EnterValue, 5); ue.perform (Command::EnterValue, 5); // seconds both ways
+        put (3, 0, 30, { 5 }, true);     ue.setCursor ({ 0, 3, 1, 30, 0 }); ue.perform (Command::EnterValue, 4); ue.perform (Command::EnterValue, 6);
+        put (3, 1, 30, { 6, 6 });        // dotted quarter against half
+        ue.setFrameActive (false);
+        StaffView uv;
+        uv.setScore (&u, &ue);
+        uv.setTheme (StaffView::Theme::light (lime));
+        uv.setStaffSpace (14.0f);
+        uv.setSize (1400, 300);
+        auto img = uv.createComponentSnapshot (uv.getLocalBounds(), true, 2.0f);
+        auto f = outDir.getChildFile ("unisons.png");
+        f.deleteFile();
+        juce::FileOutputStream os (f);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        std::printf ("wrote %s\n", f.getFullPathName().toRawUTF8());
+    }
+
     // key translation sanity checks
     int bad = 0;
     auto expect = [&] (juce::KeyPress kp, const char* want) {
