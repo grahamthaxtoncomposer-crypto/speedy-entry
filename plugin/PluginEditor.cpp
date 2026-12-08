@@ -2629,10 +2629,12 @@ void StaffPaperEditor::updatePlayheads()
     };
     const double own = proc.playheadTick.load(), ownStopped = proc.playheadTickStopped.load();
     const int ownClip = (own >= 0 || ownStopped >= 0) ? proc.playheadClip.load() : -1;
-    add (proc.scoreUid, ownClip, own, ownStopped, proc.project.followHostTempo, accentColour());
+    // each playhead in the opposite numbered colour of its track (the track's number + 12, as green is to red)
+    auto opposite = [] (int number) { return NumberedColours::colour ((number > 0 ? number : 1) + NumberedColours::opposite); };
+    add (proc.scoreUid, ownClip, own, ownStopped, proc.project.followHostTempo, opposite (proc.project.colourNumber));
     for (const auto& p : peerList)
         add (p.uid, p.status.playClip, p.status.playTick, p.status.playTickStopped, p.status.synced,
-             juce::Colour (p.status.colour != 0 ? p.status.colour : NumberedColours::colour (1).getARGB()).withAlpha (1.0f));
+             opposite (NumberedColours::numberOf (p.status.colour)));
     staff.setPlayheads (std::move (out));
 }
 

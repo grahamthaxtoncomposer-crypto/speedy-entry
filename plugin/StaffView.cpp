@@ -2530,7 +2530,10 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             const auto span = playheadSpan (p);
             if (! p.draggable || p.tick < 0 || span.isEmpty()) continue;
             const float x = playheadX (p.tick);
-            if (juce::Rectangle<float> (x - 8.0f, span.getY() - 14.0f, 16.0f, 18.0f).contains (c))
+            // the handle in any tool; with the Select tool also the line itself
+            const bool onHandle = juce::Rectangle<float> (x - 8.0f, span.getY() - 14.0f, 16.0f, 18.0f).contains (c);
+            const bool onLine = tool == Tool::Select && std::abs (c.x - x) <= 5.0f && c.y >= span.getY() && c.y <= span.getBottom();
+            if (onHandle || onLine)
             {
                 draggedPlayhead = i;
                 draggedPlayheadTick = p.tick;
