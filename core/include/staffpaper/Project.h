@@ -22,12 +22,36 @@ enum class LaunchQuantize
 };
 const char* launchQuantizeName (LaunchQuantize);
 
+// What a clip does when it gets to its end: starts again, stops, or goes on to another clip
+// (the next one in the list, or the one picked in "Go to"), which chains clips into a song.
+enum class PlayMode
+{
+    Once,
+    Loop,
+    Next,
+    Count
+};
+
+// A clip in another instance that starts when this one is launched.
+struct ClipLink
+{
+    uint64_t track = 0; // the other instance's id on the clip board
+    uint32_t clip = 0;  // that clip's id
+};
+
 struct Clip
 {
     std::string name = "Clip";
     uint32_t colour = 0; // 0 = the track's colour
-    bool loop = true;
+    PlayMode mode = PlayMode::Loop;
+    uint32_t id = 0;     // lasting id (0 = not given yet; Project::fixIds gives one)
+    // Next: the ids of the clips to go to, one per pass (the first time it ends, the second...);
+    // past the last pass the last one holds. Empty = the next one in the list.
+    std::vector<uint32_t> goTo;
+    std::vector<ClipLink> links;
     Score score;
+
+    bool loops() const { return mode == PlayMode::Loop; }
 };
 
 struct Project
@@ -48,6 +72,12 @@ struct Project
 
     static Project makeDefault();
     Clip& current() { return clips[(size_t) selectedClip]; }
+    // Every clip gets a lasting id that no other clip here has (new, copied or imported clips).
+    // True when one changed.
+    bool fixIds();
+    int indexOfId (uint32_t id) const; // -1 = none
+    // The clip a Next clip goes to when it ends for the (pass + 1)th time (-1 = none: it stops).
+    int nextAfter (int clip, int pass = 0) const;
 
     std::string toText() const;
     static bool fromText (const std::string& text, Project& out, std::string* error = nullptr);

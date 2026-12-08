@@ -1,5 +1,7 @@
 #include "staffpaper/Project.h"
 
+#include <chrono>
+
 #include <algorithm>
 #include <cctype>
 #include <sstream>
@@ -32,10 +34,53 @@ Project Project::makeDefault()
     Project p;
     Clip c;
     c.name = "Clip 1";
-    c.loop = false;
+    c.mode = PlayMode::Once;
     c.score = Score::makeEmpty (8);
     p.clips.push_back (c);
+    p.fixIds();
     return p;
+}
+
+bool Project::fixIds()
+{
+    bool changed = false;
+    std::vector<uint32_t> seen;
+    static uint32_t counter = 0;
+    for (auto& c : clips)
+    {
+        if (c.id == 0 || std::find (seen.begin(), seen.end(), c.id) != seen.end())
+        {
+            // ids only need to differ within one project; mix the time and a counter so they rarely repeat
+            uint32_t id;
+            do
+            {
+                const auto t = (uint64_t) std::chrono::steady_clock::now().time_since_epoch().count();
+                id = (uint32_t) ((t ^ (t >> 29) ^ (++counter * 2654435761u)) & 0x7fffffffu);
+            } while (id == 0 || std::find (seen.begin(), seen.end(), id) != seen.end());
+            c.id = id;
+            changed = true;
+        }
+        seen.push_back (c.id);
+    }
+    return changed;
+}
+
+int Project::indexOfId (uint32_t id) const
+{
+    if (id == 0) return -1;
+    for (size_t i = 0; i < clips.size(); ++i)
+        if (clips[i].id == id) return (int) i;
+    return -1;
+}
+
+int Project::nextAfter (int clip, int pass) const
+{
+    if (clip < 0 || clip >= (int) clips.size()) return -1;
+    const auto& c = clips[(size_t) clip];
+    if (c.mode != PlayMode::Next) return -1;
+    if (! c.goTo.empty()) // a clip that was deleted: it stops
+        return indexOfId (c.goTo[(size_t) std::clamp (pass, 0, (int) c.goTo.size() - 1)]);
+    return clip + 1 < (int) clips.size() ? clip + 1 : -1;
 }
 
 // ---------------------------------------------------------------- token I/O
@@ -367,7 +412,7 @@ bool scoreFromText (const std::string& text, Score& out, std::string* error)
 std::string Project::toText() const
 {
     Writer w;
-    w.tok ("staffpaper-project").num (7).nl();
+    w.tok ("staffpaper-project").num (8).nl();
     w.tok ("settings").num (selectedClip).num (songClip).num ((int) quantize).num (followHostTempo)
         .num (followHostMeter).real (offsetBars).num (midiThru).nl();
     w.tok ("settings2").num (audition).num (auditionMove).num (cueOnly).nl();
@@ -375,7 +420,13 @@ std::string Project::toText() const
     w.tok ("clips").num ((long long) clips.size()).nl();
     for (const auto& c : clips)
     {
-        w.tok ("clip").str (c.name).num (c.colour).num (c.loop).nl();
+        w.tok ("clip").str (c.name).num (c.colour).num ((int) c.mode).nl();
+        // version 8: the clip's id, where Next goes, and the clips in other instances it starts
+        w.tok ("clipplay").num (c.id).num ((long long) c.goTo.size());
+        for (auto g : c.goTo) w.num (g);
+        w.num ((long long) c.links.size());
+        for (const auto& l : c.links) w.tok (std::to_string (l.track)).num (l.clip);
+        w.nl();
         writeScore (w, c.score);
     }
     return w.o.str();
@@ -387,7 +438,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     Project p;
     r.expect ("staffpaper-project");
     const auto pv = r.num();
-    if (pv < 1 || pv > 7) r.fail ("unsupported project version");
+    if (pv < 1 || pv > 8) r.fail ("unsupported project version");
     r.expect ("settings");
     p.selectedClip = (int) r.num();
     p.songClip = (int) r.num();
@@ -429,7 +480,27 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
         Clip c;
         c.name = r.str();
         c.colour = (uint32_t) r.num();
-        c.loop = r.num() != 0;
+        // 0 once, 1 loop (and from version 8, 2 next)
+        c.mode = clampEnum (r.num(), PlayMode::Count);
+        if (pv >= 8)
+        {
+            r.expect ("clipplay");
+            c.id = (uint32_t) r.num();
+            const auto ng = r.num();
+            if (ng < 0 || ng > 4096) r.fail ("bad pass count");
+            for (long long k = 0; k < ng && r.ok; ++k) c.goTo.push_back ((uint32_t) r.num());
+            const auto nl = r.num();
+            if (nl < 0 || nl > 4096) r.fail ("bad link count");
+            for (long long k = 0; k < nl && r.ok; ++k)
+            {
+                ClipLink l;
+                const auto t = r.tok();
+                try { l.track = (uint64_t) std::stoull (t); }
+                catch (...) { r.fail ("bad track id"); }
+                l.clip = (uint32_t) r.num();
+                c.links.push_back (l);
+            }
+        }
         readScore (r, c.score);
         p.clips.push_back (c);
     }
@@ -440,6 +511,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     }
     p.selectedClip = std::clamp (p.selectedClip, 0, (int) p.clips.size() - 1);
     if (p.songClip >= (int) p.clips.size()) p.songClip = -1;
+    p.fixIds();
     out = std::move (p);
     return true;
 }

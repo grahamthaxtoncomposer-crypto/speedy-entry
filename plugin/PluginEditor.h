@@ -51,7 +51,7 @@ private:
         void paint (juce::Graphics&) override;
         void mouseUp (const juce::MouseEvent&) override { if (onClick) onClick(); }
     } title;
-    IconButton newClip { Icon::Plus }, dupClip { Icon::Duplicate }, delClip { Icon::Trash }, loopClip { Icon::Loop };
+    IconButton newClip { Icon::Plus }, dupClip { Icon::Duplicate }, delClip { Icon::Trash };
     IconButton splitMeasureClip { Icon::SplitStart }, splitClip { Icon::SplitClip }, splitEndClip { Icon::SplitEnd };
     IconButton undoButton { Icon::Undo }, redoButton { Icon::Redo };
     IconButton hearButton { Icon::Speaker }, hearMoveButton { Icon::Speaker };
@@ -61,7 +61,7 @@ private:
 
     // launcher row (right side): sync and transport
     IconButton tempoSync { Icon::Metronome }, meterSync, cueButton { Icon::Clip };
-    IconButton playButton { Icon::Play }, stopButton { Icon::Stop }, rewindButton { Icon::Rewind };
+    IconButton playButton { Icon::Play }, stopButton { Icon::Stop };
     juce::Slider tempoSlider;
 
     // main toolbar

@@ -24,7 +24,9 @@ enum class Icon
     Velocity, // three velocity nodes on stems, as in the lane
     NoteBadge, UpDown, // a small note (sounds as entered); an up-and-down arrow (sounds as you move)
     Unlock, // an open padlock (the My tools bar can be dragged sideways)
-    Custom // the custom bar: four small button tiles, one of them a plus (build your own bar)
+    Custom, // a wrench: the My tools bars
+    // a clip's play mode: Loop, then Once (an arrow up to a bar) and Next (an arrow into the next clip); clips linked
+    PlayOnce, PlayNext, Link
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).

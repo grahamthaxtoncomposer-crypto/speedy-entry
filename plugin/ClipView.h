@@ -23,8 +23,9 @@ public:
     void setTheme (const Theme& t) { theme = t; repaint(); }
     void setStatus (int playing, int queued, bool hostPlaying, double playingProgress);
 
-    std::function<void (int)> onLaunch;     // clip index
-    std::function<void()> onStop;
+    std::function<void (int, bool start)> onLaunch; // clip index; start = its play button (starts a stopped track)
+    std::function<void()> onStop;           // stop the launched clip
+    std::function<void()> onCancelCue;      // a cued clip is not launched after all
     std::function<void()> onSong;
     std::function<void (int)> onSelect;     // show the clip in the staff view
     std::function<void()> onProjectEdited;  // structure changed (add, delete, rename...)
@@ -33,6 +34,15 @@ public:
     // the other open instances a clip can be sent to (id, name), and sending one (move = take it away here)
     std::function<std::vector<std::pair<uint64_t, juce::String>>()> sendTargets;
     std::function<void (int clip, uint64_t toUid, bool move)> onSendTo;
+    // the clips of the other open instances that a clip can be linked to
+    struct LinkTrack
+    {
+        uint64_t uid;
+        juce::String name;
+        std::vector<std::pair<uint32_t, juce::String>> clips; // id, name
+    };
+    std::function<std::vector<LinkTrack>()> linkTargets;
+    static juce::String nameOf (const staffpaper::Project&, int i); // the clip's own name, or "Clip n"
 
     // The colour a clip is drawn in: its own, or the track's when it follows the track.
     juce::Colour clipColour (int i) const;
@@ -49,6 +59,8 @@ public:
     void deleteClip (int i);
     void moveClip (int from, int to); // to = its index afterwards
     void toggleLoop (int i);
+    void setMode (int i, staffpaper::PlayMode);
+    void cycleMode (int i); // Loop, Once, Next
     void startRename (int i);
     // The name to show: the clip's own, or "Clip n".
     juce::String displayName (int i) const;
@@ -76,6 +88,8 @@ private:
     double progress = 0;
     int dragFrom = -1;
     bool dragStarted = false; // dragged out of the strip as MIDI
+    bool wasShown = false;    // the clip pressed was already the one shown: a click cues it
+    int cuedByClick = -1;     // the clip the last click cued (a double-click to rename takes it back)
     bool reordering = false;  // dragged along the strip: dropAt = the gap it goes into (0..size)
     int dropAt = -1, dragX = 0;
     int gapAt (int x) const;
@@ -83,14 +97,16 @@ private:
     float scroll = 0;
 
     int hover = -1;
+    bool hoverPlay = false, hoverMode = false; // the mouse is on the hovered clip's play button / play mode
     int renaming = -1;
-    IconButton stopAll { Icon::Stop }, song { Icon::None, "SONG" }, quantize { Icon::GridValue, "Q" };
+    IconButton song { Icon::None, "SONG" }, quantize { Icon::GridValue, "Q" };
     juce::TextEditor nameEditor;
 
     static constexpr int kSlot = 58, kGap = 4, kPad = 6;
     juce::Rectangle<int> slotsArea() const;
     juce::Rectangle<int> slotArea (int i) const; // i >= size() are empty slots
     juce::Rectangle<int> launchButton (int i) const;
+    juce::Rectangle<int> modeButton (int i) const;   // the play mode picture, bottom right
     int slotAt (juce::Point<int>) const; // -1 = none; >= size() = an empty slot
     int visibleSlots() const;
     void showClipMenu (int i);

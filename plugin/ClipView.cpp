@@ -17,13 +17,11 @@ ClipView::ClipView (Project& p) : ownProject (p), prj (&p)
 {
     theme = { juce::Colour (0xff20231f), juce::Colour (0xff2a2d28), juce::Colour (0xfff2f0e9), juce::Colour (0xffa4a69c),
               juce::Colour (0xff41443d), juce::Colour (0xffccff66), juce::Colour (0xff3ddc97) };
-    stopAll.setTooltip ("Stop the launched clips");
     song.setTooltip ("Back to the song clip, which follows Bitwig's timeline");
     song.toggleLook = true;
-    stopAll.onClick = [this] { if (onStop) onStop(); };
     song.onClick = [this] { if (onSong) onSong(); };
     quantize.onClick = [this] { showQuantizeMenu(); };
-    for (auto* b : { &stopAll, &song, &quantize }) addAndMakeVisible (*b);
+    for (auto* b : { &song, &quantize }) addAndMakeVisible (*b);
     addChildComponent (nameEditor);
     nameEditor.addListener (this);
     nameEditor.setJustification (juce::Justification::centredLeft);
@@ -54,7 +52,7 @@ void ClipView::showForeign (const Project* p, int selected, juce::Colour trackCo
         finishRename (false);
     }
     else prj = &ownProject;
-    for (auto* b : { &stopAll, &song, &quantize }) b->setEnabled (! foreign);
+    for (auto* b : { &song, &quantize }) b->setEnabled (! foreign);
     if (was != foreign) scrollToSelected();
     repaint();
 }
@@ -67,28 +65,33 @@ juce::Colour ClipView::clipColour (int i) const
     return c == 0 ? track : juce::Colour (c);
 }
 
-juce::String ClipView::displayName (int i) const
+namespace
 {
-    if (i < 0 || i >= (int) prj->clips.size()) return {};
-    const juce::String n (prj->clips[(size_t) i].name);
-    return hasOwnName (i) ? n : "Clip " + juce::String (i + 1);
-}
-
-bool ClipView::hasOwnName (int i) const
+bool ownName (const Project& p, int i)
 {
-    if (i < 0 || i >= (int) prj->clips.size()) return false;
-    const juce::String n = juce::String (prj->clips[(size_t) i].name).trim();
+    if (i < 0 || i >= (int) p.clips.size()) return false;
+    const juce::String n = juce::String (p.clips[(size_t) i].name).trim();
     if (n.isEmpty() || n == "Clip") return false;
     // "Clip 3" and the like are the automatic names
     return ! (n.startsWith ("Clip ") && n.substring (5).containsOnly ("0123456789"));
 }
+}
+
+juce::String ClipView::nameOf (const Project& p, int i)
+{
+    if (i < 0 || i >= (int) p.clips.size()) return {};
+    return ownName (p, i) ? juce::String (p.clips[(size_t) i].name) : "Clip " + juce::String (i + 1);
+}
+
+juce::String ClipView::displayName (int i) const { return nameOf (*prj, i); }
+
+bool ClipView::hasOwnName (int i) const { return ownName (*prj, i); }
 
 void ClipView::resized()
 {
     const int h = getHeight() - 14;
     const int y = 7;
-    stopAll.setBounds (8, y, 30, h);
-    song.setBounds (42, y, 54, h);
+    song.setBounds (8, y, 54, h);
     quantize.setBounds (getWidth() - rightReserve - 112, y + (h - 28) / 2, 104, 28);
     nameEditor.setVisible (false);
     renaming = -1;
@@ -96,7 +99,7 @@ void ClipView::resized()
 
 juce::Rectangle<int> ClipView::slotsArea() const
 {
-    return { 106, 0, juce::jmax (0, getWidth() - 106 - 120 - rightReserve), getHeight() };
+    return { 70, 0, juce::jmax (0, getWidth() - 70 - 120 - rightReserve), getHeight() };
 }
 
 juce::Rectangle<int> ClipView::slotArea (int i) const
@@ -109,6 +112,12 @@ juce::Rectangle<int> ClipView::slotArea (int i) const
 juce::Rectangle<int> ClipView::launchButton (int i) const
 {
     return slotArea (i).withSize (22, 22);
+}
+
+juce::Rectangle<int> ClipView::modeButton (int i) const
+{
+    const auto r = slotArea (i);
+    return { r.getRight() - 20, r.getBottom() - 22, 18, 16 };
 }
 
 int ClipView::visibleSlots() const
@@ -221,10 +230,12 @@ void ClipView::paint (juce::Graphics& g)
         tri.addTriangle (b.getX(), b.getY(), b.getX(), b.getBottom(), b.getRight(), b.getCentreY());
         if (isPlaying)
         {
+            // playing: a green dot; pointing at it shows the stop it will do
             g.setColour (theme.playing);
             g.fillEllipse (lb.withSizeKeepingCentre (16, 16));
             g.setColour (juce::Colour (0xff171916));
-            g.fillPath (tri);
+            if (hot && hoverPlay) g.fillRect (lb.withSizeKeepingCentre (7, 7));
+            else g.fillPath (tri);
         }
         else if (isQueued)
         {
@@ -243,11 +254,36 @@ void ClipView::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (HouseLook::uiFontName(), 12.0f, juce::Font::bold));
         g.drawText (juce::String (i + 1), r.withTrimmedRight (6).withHeight (22), juce::Justification::centredRight);
 
-        // own name along the bottom, then small marks for song / one-shot
-        auto textArea = r.reduced (5, 0).withTrimmedTop (21).withTrimmedBottom (isPlaying ? 7 : 3);
+        // the play mode, bottom right: Loop, Once or Next (a click changes it); linked clips show a link
+        {
+            const auto mb = modeButton (i).toFloat();
+            const bool hotMode = hot && hoverMode;
+            if (hotMode)
+            {
+                g.setColour (ink.withAlpha (0.18f));
+                g.fillRoundedRectangle (mb, 3.0f);
+            }
+            g.setColour (ink.withAlpha (hotMode ? 1.0f : 0.75f));
+            const auto icon = c.mode == PlayMode::Loop ? Icon::Loop : c.mode == PlayMode::Once ? Icon::PlayOnce : Icon::PlayNext;
+            drawIcon (g, icon, mb.withSizeKeepingCentre (13, 13), 1.3f);
+            if (! c.links.empty())
+            {
+                g.setColour (ink.withAlpha (0.75f));
+                drawIcon (g, Icon::Link, mb.translated (-15, 0).withSizeKeepingCentre (12, 12), 1.2f);
+            }
+        }
+
+        // own name along the bottom, then small marks for song and where a Next clip goes
+        auto textArea = r.reduced (5, 0).withTrimmedTop (21).withTrimmedBottom (isPlaying ? 7 : 3)
+                            .withTrimmedRight (c.links.empty() ? 16 : 31);
         juce::String marks;
         if (prj->songClip == i) marks << "song";
-        else if (! c.loop) marks << "once";
+        else if (c.mode == PlayMode::Next && ! c.goTo.empty())
+        {
+            const int to = prj->indexOfId (c.goTo.front());
+            marks << "to " << (to >= 0 ? juce::String (to + 1) : juce::String ("-"));
+            if (c.goTo.size() > 1) marks << "+";
+        }
         if (hasOwnName (i))
         {
             g.setColour (ink);
@@ -381,11 +417,24 @@ int ClipView::gapAt (int x) const
 
 void ClipView::toggleLoop (int i)
 {
+    if (i < 0 || i >= (int) prj->clips.size()) return;
+    setMode (i, prj->clips[(size_t) i].loops() ? PlayMode::Once : PlayMode::Loop);
+}
+
+void ClipView::setMode (int i, PlayMode m)
+{
     if (foreign) return; // another track's clips change in its own window
     if (i < 0 || i >= (int) prj->clips.size()) return;
-    prj->clips[(size_t) i].loop = ! prj->clips[(size_t) i].loop;
+    prj->clips[(size_t) i].mode = m;
     if (onProjectEdited) onProjectEdited();
     repaint();
+}
+
+void ClipView::cycleMode (int i)
+{
+    if (i < 0 || i >= (int) prj->clips.size()) return;
+    const auto m = prj->clips[(size_t) i].mode;
+    setMode (i, m == PlayMode::Loop ? PlayMode::Once : m == PlayMode::Once ? PlayMode::Next : PlayMode::Loop);
 }
 
 void ClipView::showQuantizeMenu()
@@ -412,6 +461,14 @@ void ClipView::showQuantizeMenu()
 void ClipView::mouseMove (const juce::MouseEvent& e)
 {
     const int h = slotAt (e.getPosition());
+    const bool onPlay = h >= 0 && launchButton (h).contains (e.getPosition());
+    const bool onMode = h >= 0 && h < (int) prj->clips.size() && ! foreign && modeButton (h).contains (e.getPosition());
+    if (onPlay != hoverPlay || onMode != hoverMode)
+    {
+        hoverPlay = onPlay;
+        hoverMode = onMode;
+        repaint();
+    }
     if (h != hover)
     {
         hover = h;
@@ -422,11 +479,13 @@ void ClipView::mouseMove (const juce::MouseEvent& e)
 
 void ClipView::mouseExit (const juce::MouseEvent&)
 {
+    hoverPlay = hoverMode = false;
     if (hover != -1) { hover = -1; repaint(); }
 }
 
 void ClipView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.getNumberOfClicks() == 1) cuedByClick = -1;
     dragFrom = -1;
     dragStarted = false;
     const auto pos = e.getPosition();
@@ -445,8 +504,19 @@ void ClipView::mouseDown (const juce::MouseEvent& e)
         return;
     }
     if (e.mods.isPopupMenu()) { showClipMenu (slot); return; }
-    if (launchButton (slot).contains (pos)) { if (onLaunch) onLaunch (slot); return; }
-    if (onSelect) onSelect (slot);
+    if (launchButton (slot).contains (pos))
+    {
+        // the clip's play button: starts it (with the launch quantize); on a playing clip it stops it,
+        // on a cued one it takes the cue back
+        if (playing == slot) { if (onStop) onStop(); }
+        else if (queued == slot) { if (onCancelCue) onCancelCue(); }
+        else if (onLaunch) onLaunch (slot, true);
+        return;
+    }
+    if (modeButton (slot).contains (pos)) { cycleMode (slot); return; }
+    // a click on a clip shows it; a click on the clip already shown cues it (on mouse up, so a hold-drag only moves it)
+    wasShown = prj->selectedClip == slot;
+    if (! wasShown && onSelect) onSelect (slot);
     dragFrom = slot;
     repaint();
 }
@@ -488,9 +558,15 @@ void ClipView::mouseUp (const juce::MouseEvent& e)
         reordering = false;
         if (to != dragFrom) moveClip (dragFrom, to);
     }
-    // a click on a clip (not a hold-drag or a drag out) shows it and launches it, with the launch quantize (Graham, Dec 8)
-    else if (dragFrom >= 0 && ! dragStarted && e.getDistanceFromDragStart() < 8 && dragFrom < (int) prj->clips.size() && onLaunch)
-        onLaunch (dragFrom);
+    // a click on the clip already shown (not a hold-drag or a drag out) cues it: it launches with the launch quantize,
+    // or, while stopped, waits for playback to start (Graham, Dec 8). A double-click renames instead.
+    else if (dragFrom >= 0 && wasShown && ! dragStarted && e.getDistanceFromDragStart() < 8 && e.getNumberOfClicks() == 1
+             && dragFrom < (int) prj->clips.size() && onLaunch)
+    {
+        cuedByClick = queued == dragFrom ? -1 : dragFrom;
+        onLaunch (dragFrom, false);
+    }
+    wasShown = false;
     reordering = false;
     dropAt = -1;
     dragFrom = -1;
@@ -502,8 +578,14 @@ void ClipView::mouseUp (const juce::MouseEvent& e)
 void ClipView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int slot = slotAt (e.getPosition());
-    if (! foreign && slot >= 0 && slot < (int) prj->clips.size() && ! launchButton (slot).contains (e.getPosition()))
+    if (! foreign && slot >= 0 && slot < (int) prj->clips.size() && ! launchButton (slot).contains (e.getPosition())
+        && ! modeButton (slot).contains (e.getPosition()))
+    {
+        // the first click of the double-click cued it: take that back
+        if (cuedByClick == slot && onCancelCue) onCancelCue();
+        cuedByClick = -1;
         startRename (slot);
+    }
 }
 
 void ClipView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
@@ -553,12 +635,101 @@ void ClipView::showClipMenu (int i)
     if (foreign) return; // another track's clips change in its own window
     juce::PopupMenu m;
     auto changed = [this] { if (onProjectEdited) onProjectEdited(); repaint(); };
-    m.addItem ("Launch", [this, i] { if (onLaunch) onLaunch (i); });
-    m.addItem ("Rename", [this, i] { startRename (i); });
-    m.addItem ("Loop", true, prj->clips[(size_t) i].loop, [this, i, changed] {
-        prj->clips[(size_t) i].loop = ! prj->clips[(size_t) i].loop;
-        changed();
+    m.addItem (playing == i ? "Stop" : "Play", [this, i] {
+        if (playing == i) { if (onStop) onStop(); }
+        else if (onLaunch) onLaunch (i, true);
     });
+    m.addItem ("Rename", [this, i] { startRename (i); });
+    m.addSeparator();
+    // what the clip does at its end
+    const auto mode = prj->clips[(size_t) i].mode;
+    m.addItem ("Loop", true, mode == PlayMode::Loop, [this, i] { setMode (i, PlayMode::Loop); });
+    m.addItem ("Once (plays, then stops)", true, mode == PlayMode::Once, [this, i] { setMode (i, PlayMode::Once); });
+    m.addItem ("Next (goes on to another clip)", true, mode == PlayMode::Next, [this, i] { setMode (i, PlayMode::Next); });
+    {
+        // Go to: where a Next clip goes, one choice per pass (the first time it ends, the second...);
+        // after the last pass the last choice holds, so a pass to another clip ends a repeat
+        juce::PopupMenu go;
+        auto& goTo = prj->clips[(size_t) i].goTo;
+        const int n = (int) prj->clips.size();
+        go.addItem ("The next clip in the list", true, goTo.empty(), [this, i, changed] {
+            prj->clips[(size_t) i].goTo.clear();
+            prj->clips[(size_t) i].mode = PlayMode::Next;
+            changed();
+        });
+        auto clipList = [this, i, n, changed] (int pass) {
+            juce::PopupMenu list;
+            const auto& g = prj->clips[(size_t) i].goTo;
+            for (int k = 0; k < n; ++k)
+            {
+                const auto id = prj->clips[(size_t) k].id;
+                const bool ticked = pass < (int) g.size() && g[(size_t) pass] == id;
+                list.addItem (juce::String (k + 1) + "  " + nameOf (*prj, k) + (k == i ? " (again)" : ""), true, ticked,
+                              [this, i, pass, id, changed] {
+                                  auto& gg = prj->clips[(size_t) i].goTo;
+                                  if (pass < (int) gg.size()) gg[(size_t) pass] = id;
+                                  else gg.push_back (id);
+                                  prj->clips[(size_t) i].mode = PlayMode::Next;
+                                  changed();
+                              });
+            }
+            return list;
+        };
+        if (! goTo.empty()) go.addSeparator();
+        for (int pass = 0; pass < (int) goTo.size(); ++pass)
+        {
+            const int to = prj->indexOfId (goTo[(size_t) pass]);
+            auto sub = clipList (pass);
+            sub.addSeparator();
+            sub.addItem ("Remove this pass", [this, i, pass, changed] {
+                auto& gg = prj->clips[(size_t) i].goTo;
+                if (pass < (int) gg.size()) gg.erase (gg.begin() + pass);
+                changed();
+            });
+            go.addSubMenu ("Pass " + juce::String (pass + 1) + ":  " + (to >= 0 ? nameOf (*prj, to) : juce::String ("(deleted clip: stops)")), sub);
+        }
+        go.addSeparator();
+        go.addSubMenu (goTo.empty() ? "Go to clip" : "Add pass " + juce::String ((int) goTo.size() + 1), clipList ((int) goTo.size()));
+        m.addSubMenu ("Go to", go);
+    }
+    {
+        // Link: launching this clip also starts the picked clips in other tracks (and they start with it)
+        const auto tracks = linkTargets ? linkTargets() : std::vector<LinkTrack> {};
+        juce::PopupMenu link;
+        for (const auto& t : tracks)
+        {
+            juce::PopupMenu sub;
+            const auto uid = t.uid;
+            for (const auto& [id, name] : t.clips)
+            {
+                const auto cid = id;
+                auto& links = prj->clips[(size_t) i].links;
+                const bool on = std::any_of (links.begin(), links.end(), [&] (const ClipLink& l) { return l.track == uid && l.clip == cid; });
+                sub.addItem (name, true, on, [this, i, uid, cid, changed] {
+                    auto& ls = prj->clips[(size_t) i].links;
+                    auto it = std::find_if (ls.begin(), ls.end(), [&] (const ClipLink& l) { return l.track == uid && l.clip == cid; });
+                    if (it != ls.end()) ls.erase (it);
+                    else
+                    {
+                        // one clip per track: a track plays one clip at a time
+                        ls.erase (std::remove_if (ls.begin(), ls.end(), [&] (const ClipLink& l) { return l.track == uid; }), ls.end());
+                        ls.push_back ({ uid, cid });
+                    }
+                    changed();
+                });
+            }
+            const bool any = std::any_of (prj->clips[(size_t) i].links.begin(), prj->clips[(size_t) i].links.end(),
+                                          [&] (const ClipLink& l) { return l.track == uid; });
+            link.addSubMenu (t.name, sub, ! t.clips.empty(), nullptr, any);
+        }
+        if (! prj->clips[(size_t) i].links.empty())
+        {
+            link.addSeparator();
+            link.addItem ("Unlink all", [this, i, changed] { prj->clips[(size_t) i].links.clear(); changed(); });
+        }
+        m.addSubMenu ("Link", link, ! tracks.empty() || ! prj->clips[(size_t) i].links.empty());
+    }
+    m.addSeparator();
     m.addItem ("Song clip (follows Bitwig's timeline)", true, prj->songClip == i, [this, i, changed] {
         prj->songClip = prj->songClip == i ? -1 : i;
         changed();
