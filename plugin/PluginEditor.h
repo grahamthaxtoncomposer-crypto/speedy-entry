@@ -12,6 +12,7 @@
 #include "Widgets.h"
 
 #include <map>
+#include <set>
 #include <memory>
 
 class StaffPaperEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
@@ -66,6 +67,7 @@ private:
     // main toolbar
     IconButton entryTool { Icon::Pencil }, selectTool { Icon::Arrow }, staffTool { Icon::Staff };
     IconButton insertButton { Icon::Insert };
+    IconButton frameButton { Icon::None, "esc" }; // leave the entry frame, or go back into the last measure
     IconButton layerButtons[staffpaper::kLayers];
     juce::Label layerCaption;
     IconButton clefButton, grandStaffButton { Icon::GrandStaff };
@@ -91,6 +93,8 @@ private:
         juce::String tip;
         Icon badge = Icon::None;
         int staffLine = -1; // glyph drawn on five staff lines (clefs, time signatures)
+        juce::String restGlyph; // a duration: the rest picture shown while the rest switch is on
+        bool restSwitch = false; // the rest switch itself (durations then enter rests)
     };
     struct Palette
     {
@@ -106,6 +110,28 @@ private:
     std::vector<Palette> palettes;
     std::vector<std::unique_ptr<IconButton>> paletteTabs, paletteButtons;
     int openPalette = 0;
+    bool restEntry = false; // the notes palette's rest switch: the duration buttons enter rests
+
+    // Every button there is, with the palette it lives in. Palette buttons show unless hidden; spare buttons
+    // (commands with a picture but no palette of their own) show in "my buttons" once added. The choices are
+    // made in the shortcut list and shared by every instance (a file beside the key map).
+    struct CatalogueItem { PaletteItem item; int home; bool spare; };
+    std::vector<CatalogueItem> catalogue;
+    std::set<juce::String> buttonsHidden, buttonsAdded;
+    int customPalette = -1;
+    juce::int64 buttonsFileTime = 0;
+public:
+    static juce::String buttonKey (staffpaper::Command, int arg);
+    const CatalogueItem* catalogueItem (staffpaper::Command, int arg) const;
+    bool buttonShown (const CatalogueItem&) const;
+    void toggleButton (staffpaper::Command, int arg);
+    std::vector<int> pictureArgs (staffpaper::Command) const;
+    std::unique_ptr<IconButton> pictureFor (staffpaper::Command, int arg) const;
+private:
+    juce::File buttonsFile() const;
+    void loadButtonChoices();
+    void saveButtonChoices();
+    bool paletteHasButtons (int index) const;
     std::vector<int> separators; // x positions of the group lines in the toolbars
 
     // status bar

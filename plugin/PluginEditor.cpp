@@ -20,7 +20,7 @@ const char* kGroups[][2] = {
     { "Ties, beams, stems", "TieNext TiePrevious BreakJoinBeam ResetBeams FlatBeam FreezeStem AutoStem HideEntry" },
     { "Layers (voices)", "ToggleVoice SetLayer MoveLayers" },
     { "Articulations, slurs, dynamics (these change playback)", "Staccato Tenuto Accent SlurStart SlurEnd DynamicsMenu SetDynamic" },
-    { "Staves, clefs, keys, time signatures", "GrandStaff SetClef KeyMenu SetKey SetMeter MeterDialog MoveToStaffAbove MoveToStaffBelow" },
+    { "Staves, clefs, keys, time signatures", "OctaveLine GrandStaff SetClef KeyMenu SetKey SetMeter MeterDialog MoveToStaffAbove MoveToStaffBelow" },
     { "Moving around", "CursorUp CursorDown OctaveUp OctaveDown PrevEntry NextEntry PrevMeasure NextMeasure StaffUp StaffDown ToggleFrame PrevClip NextClip" },
     { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste CopyVelocities PasteVelocities ClearSelection DeleteMusic DeleteMeasures Transpose DoubleDurations HalveDurations MoveNoteEarlier MoveNoteLater" },
     { "General", "Undo Redo MeasureMenu ShowCommands" },
@@ -98,6 +98,11 @@ juce::String describeCommand (Command c, int arg)
             return juce::String (a[juce::jlimit (1, 5, arg) - 1]) + " (again: back to the key)";
         }
         case Command::Enharmonic: return "Enharmonic spelling (also the whole selection)";
+        case Command::OctaveLine:
+        {
+            static const char* o[] = { "No octave line", "8va line", "8vb line", "15ma line", "15mb line", "Automatic octave lines" };
+            return o[juce::jlimit (0, 5, arg)];
+        }
         case Command::FreezeStem: return "Flip stem (with the notes beamed to it; the whole selection in Select)";
         case Command::MoveLayers: return "Move layers... (move or copy the selection's layers to other layers)";
         case Command::HalveDurations: return "Shorten by one grid step";
@@ -182,7 +187,7 @@ struct KeysPanel : public Panel
 
     StaffPaperProcessor& proc;
     juce::TextEditor search;
-    juce::TextButton clearAll { "Clear all" }, resetAll { "Reset to defaults" }, yes { "Replace" }, no { "Cancel" };
+    juce::TextButton clearAll { "Clear all" }, resetAll { "Reset shortcuts" }, resetButtons { "Reset palettes" }, yes { "Replace" }, no { "Cancel" };
     juce::Viewport view;
     List list { *this };
     std::vector<Row> rows, shown;
@@ -190,7 +195,13 @@ struct KeysPanel : public Panel
     juce::String question;       // the confirm bar's question, empty when none
     std::function<void()> onYes; // what the confirm bar's Replace / OK does
     std::function<void()> onKeysChanged;
-    static constexpr int kRowH = 28, kHeaderH = 34;
+    // palette buttons: a command's picture sits at the start of its row; a click adds or removes it in the palettes
+    std::function<std::unique_ptr<IconButton> (staffpaper::Command, int)> pictureFor;
+    std::function<std::vector<int> (staffpaper::Command)> pictureArgs;
+    std::function<void (staffpaper::Command, int)> togglePicture;
+    std::function<void()> resetPictures;
+    std::vector<std::unique_ptr<IconButton>> pictures;
+    static constexpr int kRowH = 34, kHeaderH = 34, kPicW = 44;
 
     KeysPanel (StaffPaperProcessor& p, juce::Colour b, juce::Colour f) : Panel ("Commands and shortcuts", b, f), proc (p)
     {
@@ -202,13 +213,20 @@ struct KeysPanel : public Panel
         search.onTextChange = [this] { capturing = -1; filter(); };
         search.onEscapeKey = [this] { if (search.isEmpty()) { if (onClose) onClose(); } else search.clear(); filter(); };
         addAndMakeVisible (search);
-        for (auto* btn : { &clearAll, &resetAll, &yes, &no })
+        for (auto* btn : { &clearAll, &resetAll, &resetButtons, &yes, &no })
         {
             btn->setWantsKeyboardFocus (false);
             addChildComponent (*btn);
         }
         clearAll.setVisible (true);
         resetAll.setVisible (true);
+        resetButtons.setVisible (true);
+        resetButtons.onClick = [this] {
+            ask ("Put the palettes back to the factory buttons, in every instance? Your shortcuts stay as they are.", "Reset", [this] {
+                if (resetPictures) resetPictures();
+                build();
+            });
+        };
         clearAll.onClick = [this] {
             ask ("Remove every shortcut, to start from scratch? (Reset to defaults brings them back.)", "Clear all", [this] {
                 proc.keyMap.clear();
@@ -258,6 +276,8 @@ struct KeysPanel : public Panel
                 const auto cmd = commandFromName (name.toStdString());
                 if (cmd == Command::None) continue;
                 auto args = argsOf (cmd);
+                if (pictureArgs)
+                    for (int a : pictureArgs (cmd)) args.insert (a);
                 if (args.empty()) args.insert (0);
                 for (int a : args)
                     if (seen.insert ({ (int) cmd, a }).second)
@@ -266,8 +286,8 @@ struct KeysPanel : public Panel
         }
         rows.push_back ({ Row::Header, "Mouse", {}, 0 });
         for (const char* t : { "Entry tool: click a measure to put the insertion bar there and open the entry frame.",
-                               "Select tool: drag over music to select it (snaps to the grid), click a note, Shift-click to add.",
-                               "Select tool: Delete or Backspace asks how to delete.",
+                               "Selection tool: drag over music to select it (snaps to the grid), click a note, Shift-click to add.",
+                               "Selection tool: Delete or Backspace asks how to delete.",
                                "Click a slur, tie, dynamic, articulation, octave line, clef, key or time signature to select it; Delete removes it.",
                                "Velocity lane: drag a dot up or down; double-click resets it.",
                                "Cmd + mouse wheel zooms. Option + mouse wheel spaces the notes. Space goes to Bitwig (play / stop)." })
@@ -305,6 +325,30 @@ struct KeysPanel : public Panel
         int h = 4;
         for (const auto& r : shown) h += r.kind == Row::Header ? kHeaderH : kRowH;
         list.setSize (std::max (100, view.getWidth() - view.getScrollBarThickness()), h + 8);
+        // the pictures: lit when the button is in the palettes, a click adds or removes it
+        pictures.clear();
+        float y = 4.0f;
+        for (const auto& r : shown)
+        {
+            if (r.kind == Row::Command && pictureFor)
+                if (auto b = pictureFor (r.cmd, r.arg))
+                {
+                    b->setWantsKeyboardFocus (false);
+                    b->setMouseClickGrabsKeyboardFocus (false);
+                    b->setBounds (6, juce::roundToInt (y) + 2, kPicW - 6, kRowH - 4);
+                    b->setTooltip ("Click to add this button to the palettes, or take it out");
+                    const auto cmd = r.cmd;
+                    const int arg = r.arg;
+                    b->onClick = [this, cmd, arg] {
+                        if (togglePicture) togglePicture (cmd, arg);
+                        juce::Component::SafePointer<KeysPanel> safe (this);
+                        juce::MessageManager::callAsync ([safe] { if (safe) safe->layoutList(); });
+                    };
+                    list.addAndMakeVisible (*b);
+                    pictures.push_back (std::move (b));
+                }
+            y += r.kind == Row::Header ? kHeaderH : kRowH;
+        }
         list.repaint();
     }
 
@@ -335,7 +379,8 @@ struct KeysPanel : public Panel
             }
             g.setColour (r.kind == Row::Text ? fg.withAlpha (0.7f) : fg);
             g.setFont (HouseLook::uiFont (13.0f, false));
-            g.drawText (r.title, row.withTrimmedLeft (10).withRight (r.kind == Row::Text ? w - 8 : keysX - 8), juce::Justification::centredLeft, true);
+            g.drawText (r.title, row.withTrimmedLeft (r.kind == Row::Command ? (float) kPicW + 8 : 10.0f).withRight (r.kind == Row::Text ? w - 8 : keysX - 8),
+                        juce::Justification::centredLeft, true);
             if (r.kind == Row::Command)
             {
                 float x = keysX;
@@ -480,7 +525,9 @@ struct KeysPanel : public Panel
         Panel::resized();
         auto r = content();
         auto top = r.removeFromTop (34);
-        resetAll.setBounds (top.removeFromRight (150).reduced (0, 2));
+        resetButtons.setBounds (top.removeFromRight (130).reduced (0, 2));
+        top.removeFromRight (8);
+        resetAll.setBounds (top.removeFromRight (130).reduced (0, 2));
         top.removeFromRight (8);
         clearAll.setBounds (top.removeFromRight (100).reduced (0, 2));
         top.removeFromRight (16);
@@ -1165,7 +1212,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     std::vector<juce::Button*> all { &newClip, &dupClip, &splitClip, &splitMeasureClip, &splitEndClip, &delClip, &loopClip, &undoButton, &redoButton, &hearButton, &hearMoveButton, &importButton, &exportButton,
                                      &dragButton, &commandsButton, &settingsButton, &zoomOut, &zoomIn, &themeButton, &colourButton,
                                      &tempoSync, &meterSync, &cueButton, &playButton, &stopButton, &rewindButton, &entryTool, &selectTool, &staffTool,
-                                     &insertButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
+                                     &insertButton, &frameButton, &gridButton, &clefButton, &tonicButton, &grandStaffButton, &scoreButton, &staffUpButton, &staffDownButton };
     for (int l = 0; l < kLayers; ++l) all.push_back (&layerButtons[l]);
     for (auto* b : all)
     {
@@ -1316,18 +1363,20 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     entryTool.setConnectedEdges (juce::Button::ConnectedOnRight);
     selectTool.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     staffTool.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    staffTool.setTooltip ("Staff tool: clefs, key and time signatures, grand staff, at the measure you click");
+    staffTool.setTooltip ("Staff properties tool: clefs, key and time signatures, grand staff, at the measure you click");
     staffTool.onClick = [this] { setTool (2); };
     keySync.setEnabled (false);
     keySync.setTooltip ("Key sync: when on, the key comes from Bitwig (any of its scales) and the Tonic and Scale menus are locked. "
                         "Bitwig doesn't pass its key to plug-ins yet, so for now you choose the key here.");
     entryTool.setTooltip ("Entry tool: click a measure and type (Esc leaves or re-enters the frame)");
-    selectTool.setTooltip ("Select tool: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
+    selectTool.setTooltip ("Selection tool: click or drag over music, then copy, paste, delete, transpose... (its own palettes)");
     entryTool.onClick = [this] { setTool (0); };
     selectTool.onClick = [this] { setTool (1); };
     insertButton.setClickingTogglesState (true);
     insertButton.setTooltip (tipFor ("Insert mode: new notes push the music after them along", Command::ToggleInsertMode));
     insertButton.onClick = [this] { if (editor) editor->setInsertMode (insertButton.getToggleState()); staff.grabKeyboardFocus(); };
+    frameButton.setTooltip (tipFor ("Leave the entry frame, or go back into the last measure", Command::ToggleFrame));
+    frameButton.onClick = [this] { runCommand (Command::ToggleFrame, 0); };
     for (int l = 0; l < kLayers; ++l)
     {
         auto& b = layerButtons[l];
@@ -1639,6 +1688,7 @@ void StaffPaperEditor::refreshToolbar()
         const int t = proc.tool;
         const bool changed = insertButton.isVisible() != (t == 0) || tonicButton.isVisible() != (t == 2);
         insertButton.setVisible (t == 0);
+        frameButton.setVisible (t == 0);
         for (juce::Component* b : { (juce::Component*) &clefButton, (juce::Component*) &tonicButton, (juce::Component*) &scaleBox,
                                     (juce::Component*) &grandStaffButton })
             b->setVisible (t == 2);
@@ -2014,11 +2064,11 @@ void StaffPaperEditor::buildPalettes()
     const juce::juce_wchar ottava = 0xE510, ottavaAlta = 0xE511, ottavaBassaVb = 0xE51C, quindicesimaAlta = 0xE515,
                            quindicesimaBassaMb = 0xE51D, tripletDigit = 0xE883;
     static const char* valueNames[] = { "", "64th", "32nd", "16th", "Eighth", "Quarter", "Half", "Whole", "Double whole" };
-    std::vector<PaletteItem> noteValues, restValues, dynamics;
+    std::vector<PaletteItem> noteValues, dynamics;
     for (int v = 8; v >= 1; --v)
     {
         noteValues.push_back (sym (C::EnterValue, v, str ({ notes[v] }), 22, juce::String (valueNames[v]) + " note"));
-        restValues.push_back (sym (C::EnterRestValue, v, str ({ rests[v] }), 22, juce::String (valueNames[v]) + " rest"));
+        noteValues.back().restGlyph = str ({ rests[v] });
     }
     for (int d = 0; d < (int) Dynamic::Count; ++d)
         dynamics.push_back (sym (C::SetDynamic, d + 1, str ({ Glyph::dynamics[d] }), 24,
@@ -2027,14 +2077,16 @@ void StaffPaperEditor::buildPalettes()
     const auto sharp = str ({ Glyph::sharp }), flat = str ({ Glyph::flat });
 
     palettes = {
+        // one notes palette (Graham, Dec 8): durations with a rest switch (Dorico-style), dot, ties, tuplets, graces
         { "Notes", word ("notes"), join (noteValues, {
               sym (C::Dot, 0, str ({ Glyph::augmentationDot }), 30, "Dot (add or remove)"),
+              [&] { auto it = sym (C::None, 0, str ({ Glyph::restQuarter }), 22, "Rest switch: while on, the duration buttons enter rests (the keys stay as they are)"); it.restSwitch = true; return it; }(),
+              pic (C::TieNext, 0, I::Tie, "Tie to the next note", I::ArrowRight),
+              pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft),
               sym (C::StartTuplet, 3, str ({ tripletDigit }), 22, "Triplet"),
               [&] { auto it = pic (C::TupletDialog, 0, I::Tuplet, "Tuplet with any ratio (5:4, 7:8...)"); it.text = "x:y"; return it; }(),
               sym (C::GraceNote, 0, str ({ 0xE562 }), 22, "Grace note"),
-              sym (C::SlashGraceNote, 0, str ({ 0xE560 }), 22, "Slashed grace note") }),
-          entryT },
-        { "Rests", word ("rests"), join (restValues, {
+              sym (C::SlashGraceNote, 0, str ({ 0xE560 }), 22, "Slashed grace note"),
               sym (C::ToggleRest, 0, str ({ Glyph::restQuarter }), 22, "Note or rest (turn one into the other)", I::Swap),
               pic (C::ClearToRest, 0, I::Erase, "Turn into a rest of the same length (nothing moves)") }),
           entryT },
@@ -2046,10 +2098,6 @@ void StaffPaperEditor::buildPalettes()
               sym (C::SetAccidental, 1, str ({ Glyph::doubleFlat }), 22, "Double flat (again: back to the key)"),
               pic (C::Enharmonic, 0, I::Enharmonic, u ("Enharmonic spelling (cycles C\xe2\x99\xaf, D\xe2\x99\xad, B\xf0\x9d\x84\xaa)")) },
           bothT },
-        { "Ties", word ("ties"), {
-              pic (C::TieNext, 0, I::Tie, "Tie to the next note", I::ArrowRight),
-              pic (C::TiePrevious, 0, I::Tie, "Tie to the previous note", I::ArrowLeft) },
-          entryT },
         { "Select", word ("select"), {
               pic (C::SelectPrev, 0, I::SelectBox, "Extend the selection left", I::ArrowLeft),
               pic (C::SelectNext, 0, I::SelectBox, "Extend the selection right", I::ArrowRight),
@@ -2109,18 +2157,38 @@ void StaffPaperEditor::buildPalettes()
               pic (C::MeasureMenu, 0, I::StaffMeasure, u ("Measure\xe2\x80\xa6 (barlines, repeats, endings and every measure setting)"), I::Menu),
               [&] { auto it = pic (C::MeterDialog, 0, I::None, u ("Time signature\xe2\x80\xa6 (type any meter: 7/8, (2+3)/8, 2/8+3/8...)")); it.glyph = str ({ (juce::juce_wchar) 0xE084 }) + "\n" + str ({ (juce::juce_wchar) 0xE088 }); it.staffLine = 0; return it; }() },
           staffT },
-        { "Move", word ("move"), {
-              [&] { auto it = pic (C::ToggleFrame, 0, I::None, "Leave the entry frame, or go back into the last measure"); it.text = "esc"; return it; }(),
-              sym (C::OctaveUp, 0, str ({ ottava }), 18, "Insertion bar up an octave", I::ArrowUp),
-              sym (C::OctaveDown, 0, str ({ ottava }), 18, "Insertion bar down an octave", I::ArrowDown),
-              sym (C::PrevEntry, 0, str ({ quarter }), 22, "Previous note", I::ArrowLeft),
-              sym (C::NextEntry, 0, str ({ quarter }), 22, "Next note", I::ArrowRight),
-              pic (C::PrevMeasure, 0, I::StaffMeasure, "Previous measure", I::ArrowLeft),
-              pic (C::NextMeasure, 0, I::StaffMeasure, "Next measure", I::ArrowRight),
-              pic (C::PrevClip, 0, I::Clip, "Previous clip", I::ArrowLeft),
-              pic (C::NextClip, 0, I::Clip, "Next clip", I::ArrowRight) },
-          allT },
     };
+
+    // "my buttons": spare buttons Graham adds from the shortcut list (in every tool; hidden while empty)
+    customPalette = (int) palettes.size();
+    palettes.push_back ({ "My buttons", word ("my buttons"), {}, allT });
+    const std::vector<PaletteItem> spares {
+        sym (C::OctaveUp, 0, str ({ ottava }), 18, "Insertion bar up an octave", I::ArrowUp),
+        sym (C::OctaveDown, 0, str ({ ottava }), 18, "Insertion bar down an octave", I::ArrowDown),
+        sym (C::CursorUp, 0, str ({ head }), 22, "Insertion bar up a step", I::ArrowUp),
+        sym (C::CursorDown, 0, str ({ head }), 22, "Insertion bar down a step", I::ArrowDown),
+        sym (C::PrevEntry, 0, str ({ quarter }), 22, "Previous note", I::ArrowLeft),
+        sym (C::NextEntry, 0, str ({ quarter }), 22, "Next note", I::ArrowRight),
+        pic (C::PrevMeasure, 0, I::StaffMeasure, "Previous measure", I::ArrowLeft),
+        pic (C::NextMeasure, 0, I::StaffMeasure, "Next measure", I::ArrowRight),
+        pic (C::StaffUp, 0, I::Staff, "Insertion bar to the staff above", I::ArrowUp),
+        pic (C::StaffDown, 0, I::Staff, "Insertion bar to the staff below", I::ArrowDown),
+        pic (C::PrevClip, 0, I::Clip, "Previous clip", I::ArrowLeft),
+        pic (C::NextClip, 0, I::Clip, "Next clip", I::ArrowRight),
+        pic (C::RaiseHalfStep, 0, I::HalfStep, "Raise a half step", I::ArrowUp),
+        pic (C::LowerHalfStep, 0, I::HalfStep, "Lower a half step", I::ArrowDown),
+        sym (C::AddChordNote, 0, str ({ head }), 22, "Add a chord note", I::Plus),
+        sym (C::RemoveChordNote, 0, str ({ head }), 22, "Remove a chord note", I::Minus),
+        [&] { auto it = pic (C::ToggleFrame, 0, I::None, "Leave the entry frame, or go back into the last measure"); it.text = "esc"; return it; }(),
+    };
+    catalogue.clear();
+    for (int i = 0; i < (int) palettes.size(); ++i)
+        for (const auto& it : palettes[(size_t) i].items)
+            catalogue.push_back ({ it, i, false });
+    for (const auto& it : spares)
+        if (catalogueItem (it.cmd, it.arg) == nullptr)
+            catalogue.push_back ({ it, customPalette, true });
+    loadButtonChoices();
 
     for (int i = 0; i < (int) palettes.size(); ++i)
     {
@@ -2144,7 +2212,7 @@ void StaffPaperEditor::setGridSize (int g)
     gridButton.setGrid (proc.grid);
     gridButton.setTooltip ("Grid: " + StaffView::gridName (proc.grid)
                            + (proc.grid == 0 ? " (the insertion bar moves from note to note, the classic way)"
-                                              : " (the insertion bar steps through empty beats by this value; also what the Select tool and the playheads snap to, and the step of Lengthen and Shorten)"));
+                                              : " (the insertion bar steps through empty beats by this value; also what the Selection tool and the playheads snap to, and the step of Lengthen and Shorten)"));
 }
 
 void StaffPaperEditor::showGridMenu()
@@ -2178,14 +2246,103 @@ std::unique_ptr<IconButton> StaffPaperEditor::makeButton (const PaletteItem& it)
 int StaffPaperEditor::firstPaletteFor (int tool) const
 {
     for (int i = 0; i < (int) palettes.size(); ++i)
-        if (palettes[(size_t) i].tools & (1 << tool)) return i;
+        if ((palettes[(size_t) i].tools & (1 << tool)) && paletteHasButtons (i)) return i;
     return 0;
 }
 
 bool StaffPaperEditor::paletteForTool (int index) const
 {
     if (index < 0 || index >= (int) palettes.size()) return false;
-    return (palettes[(size_t) index].tools & (1 << proc.tool)) != 0;
+    return (palettes[(size_t) index].tools & (1 << proc.tool)) != 0 && paletteHasButtons (index);
+}
+
+bool StaffPaperEditor::paletteHasButtons (int index) const
+{
+    for (const auto& c : catalogue)
+        if (c.home == index && buttonShown (c)) return true;
+    return false;
+}
+
+juce::String StaffPaperEditor::buttonKey (Command c, int arg)
+{
+    return juce::String (commandName (c)) + " " + juce::String (arg);
+}
+
+const StaffPaperEditor::CatalogueItem* StaffPaperEditor::catalogueItem (Command c, int arg) const
+{
+    for (const auto& it : catalogue)
+        if (it.item.cmd == c && it.item.arg == arg && ! it.item.restSwitch) return &it;
+    return nullptr;
+}
+
+bool StaffPaperEditor::buttonShown (const CatalogueItem& c) const
+{
+    const auto k = c.item.restSwitch ? juce::String ("RestSwitch 0") : buttonKey (c.item.cmd, c.item.arg);
+    return c.spare ? buttonsAdded.count (k) > 0 : buttonsHidden.count (k) == 0;
+}
+
+std::vector<int> StaffPaperEditor::pictureArgs (Command c) const
+{
+    std::vector<int> args;
+    for (const auto& it : catalogue)
+        if (it.item.cmd == c && ! it.item.restSwitch) args.push_back (it.item.arg);
+    return args;
+}
+
+std::unique_ptr<IconButton> StaffPaperEditor::pictureFor (Command c, int arg) const
+{
+    const auto* it = catalogueItem (c, arg);
+    if (it == nullptr) return nullptr;
+    auto b = makeButton (it->item);
+    b->toggleLook = true;
+    b->setToggleState (buttonShown (*it), juce::dontSendNotification);
+    return b;
+}
+
+void StaffPaperEditor::toggleButton (Command c, int arg)
+{
+    const auto* it = catalogueItem (c, arg);
+    if (it == nullptr) return;
+    const auto k = buttonKey (c, arg);
+    auto& set = it->spare ? buttonsAdded : buttonsHidden;
+    if (set.count (k)) set.erase (k);
+    else set.insert (k);
+    saveButtonChoices();
+    showPalette (paletteForTool (openPalette) ? openPalette : firstPaletteFor (proc.tool));
+}
+
+juce::File StaffPaperEditor::buttonsFile() const
+{
+    return proc.keyMapFile().getSiblingFile ("palette-buttons.txt");
+}
+
+// one line per choice that differs from the plain palettes: "hide <Command> <arg>" or "add <Command> <arg>"
+void StaffPaperEditor::loadButtonChoices()
+{
+    buttonsHidden.clear();
+    buttonsAdded.clear();
+    const auto f = buttonsFile();
+    buttonsFileTime = f.existsAsFile() ? f.getLastModificationTime().toMilliseconds() : 0;
+    if (! f.existsAsFile()) return;
+    for (const auto& line : juce::StringArray::fromLines (f.loadFileAsString()))
+    {
+        const auto t = juce::StringArray::fromTokens (line.trim(), " ", "");
+        if (t.size() != 3) continue;
+        const auto k = t[1] + " " + juce::String (t[2].getIntValue());
+        if (t[0] == "hide") buttonsHidden.insert (k);
+        else if (t[0] == "add") buttonsAdded.insert (k);
+    }
+}
+
+void StaffPaperEditor::saveButtonChoices()
+{
+    juce::String out ("# Palette buttons: changes from the plain palettes, made in the shortcut list (shared by every instance)\n");
+    for (const auto& k : buttonsHidden) out << "hide " << k << "\n";
+    for (const auto& k : buttonsAdded) out << "add " << k << "\n";
+    auto f = buttonsFile();
+    f.getParentDirectory().createDirectory();
+    f.replaceWithText (out);
+    buttonsFileTime = f.getLastModificationTime().toMilliseconds();
 }
 
 void StaffPaperEditor::showPalette (int index)
@@ -2195,11 +2352,30 @@ void StaffPaperEditor::showPalette (int index)
     for (int i = 0; i < (int) paletteTabs.size(); ++i)
         paletteTabs[(size_t) i]->setToggleState (i == index, juce::dontSendNotification);
     paletteButtons.clear();
-    for (const auto& it : palettes[(size_t) index].items)
+    for (const auto& entry : catalogue)
     {
+        if (entry.home != index || ! buttonShown (entry)) continue;
+        auto it = entry.item;
+        // with the rest switch on, the durations show and enter rests
+        if (restEntry && it.restGlyph.isNotEmpty())
+        {
+            it.cmd = Command::EnterRestValue;
+            it.glyph = it.restGlyph;
+            it.tip = it.tip.upToLastOccurrenceOf (" note", false, false) + " rest";
+        }
         auto b = makeButton (it);
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
+        if (it.restSwitch)
+        {
+            b->toggleLook = true;
+            b->setToggleState (restEntry, juce::dontSendNotification);
+            b->setTooltip (it.tip);
+            b->onClick = [this] { restEntry = ! restEntry; showPalette (openPalette); };
+            addAndMakeVisible (*b);
+            paletteButtons.push_back (std::move (b));
+            continue;
+        }
         b->setTooltip (tipFor (it.tip, it.cmd, it.arg));
         const auto cmd = it.cmd;
         const int arg = it.arg;
@@ -2219,6 +2395,16 @@ void StaffPaperEditor::showCommandsWindow()
     auto panel = std::make_unique<KeysPanel> (proc, p.panel, p.ink);
     panel->onClose = [this] { overlay.reset(); staff.grabKeyboardFocus(); };
     panel->onKeysChanged = [this] { showPalette (openPalette); refreshToolbar(); };
+    panel->pictureFor = [this] (Command c, int a) { return pictureFor (c, a); };
+    panel->pictureArgs = [this] (Command c) { return pictureArgs (c); };
+    panel->togglePicture = [this] (Command c, int a) { toggleButton (c, a); };
+    panel->resetPictures = [this] {
+        buttonsHidden.clear();
+        buttonsAdded.clear();
+        saveButtonChoices();
+        showPalette (paletteForTool (openPalette) ? openPalette : firstPaletteFor (proc.tool));
+    };
+    panel->build();
     auto* searchBox = &panel->search;
     overlay = std::move (panel);
     addAndMakeVisible (*overlay);
@@ -2555,7 +2741,11 @@ void StaffPaperEditor::resized()
             lead.push_back ({ &scaleBox, 150, 8 });
             lead.push_back ({ &grandStaffButton, fit (grandStaffButton), 0 });
         }
-        else if (proc.tool == 0) lead.push_back ({ &insertButton, fit (insertButton), 0 });
+        else if (proc.tool == 0)
+        {
+            lead.push_back ({ &insertButton, fit (insertButton), 6 });
+            lead.push_back ({ &frameButton, fit (frameButton), 0 });
+        }
         // then only the palettes this tool uses
         std::vector<Item> tabs;
         std::vector<size_t> shownTabs;
@@ -2732,6 +2922,16 @@ void StaffPaperEditor::updateTrackStrip()
 
 void StaffPaperEditor::timerCallback()
 {
+    // another instance changed the palette buttons: follow it
+    {
+        const auto f = buttonsFile();
+        const juce::int64 t = f.existsAsFile() ? f.getLastModificationTime().toMilliseconds() : 0;
+        if (t != buttonsFileTime)
+        {
+            loadButtonChoices();
+            showPalette (paletteForTool (openPalette) ? openPalette : firstPaletteFor (proc.tool));
+        }
+    }
     updateHint();
     updateTrackStrip();
     // follow Bitwig's meter (independently of the tempo sync)
