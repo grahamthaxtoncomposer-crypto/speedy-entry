@@ -266,6 +266,25 @@ void ClipView::paint (juce::Graphics& g)
             g.setColour (dark ? juce::Colours::white : juce::Colour (0xff171916));
             g.drawRoundedRectangle (r.expanded (1.5f), 6.5f, 2.0f);
         }
+        // being dragged to another place: it fades where it was
+        if (reordering && i == dragFrom)
+        {
+            g.setColour (theme.bg.withAlpha (0.6f));
+            g.fillRoundedRectangle (r.expanded (2.0f), 6.5f);
+        }
+    }
+    if (reordering && dropAt >= 0)
+    {
+        // where it will go: a bar in the gap, and the clip itself under the mouse
+        const auto from = slotArea (dragFrom).toFloat();
+        const float gx = (float) slotArea (dropAt).getX() - (float) kGap * 0.5f;
+        g.setColour (theme.text);
+        g.fillRoundedRectangle (gx - 1.5f, from.getY() - 2.0f, 3.0f, from.getHeight() + 4.0f, 1.5f);
+        auto ghost = from.withCentre ({ (float) dragX, from.getCentreY() });
+        g.setColour (clipColour (dragFrom).withAlpha (0.55f));
+        g.fillRoundedRectangle (ghost, 5.0f);
+        g.setColour (theme.text);
+        g.drawRoundedRectangle (ghost.reduced (0.5f), 5.0f, 1.5f);
     }
     g.restoreState();
 }
@@ -324,6 +343,40 @@ void ClipView::deleteClip (int i)
     if (onSelect) onSelect (prj->selectedClip);
     if (onProjectEdited) onProjectEdited();
     repaint();
+}
+
+void ClipView::moveClip (int from, int to)
+{
+    if (foreign) return; // another track's clips change in its own window
+    const int n = (int) prj->clips.size();
+    if (from < 0 || from >= n || to < 0 || to >= n || from == to) return;
+    auto c = std::move (prj->clips[(size_t) from]);
+    prj->clips.erase (prj->clips.begin() + from);
+    prj->clips.insert (prj->clips.begin() + to, std::move (c));
+    // every index that points at a clip follows it
+    auto follow = [from, to] (int i) {
+        if (i < 0) return i;
+        if (i == from) return to;
+        if (from < to && i > from && i <= to) return i - 1;
+        if (from > to && i >= to && i < from) return i + 1;
+        return i;
+    };
+    prj->songClip = follow (prj->songClip);
+    playing = follow (playing);
+    queued = follow (queued);
+    if (onClipMoved) onClipMoved (from, to);
+    if (onSelect) onSelect (to);
+    prj->selectedClip = to;
+    if (onProjectEdited) onProjectEdited();
+    scrollToSelected();
+    repaint();
+}
+
+int ClipView::gapAt (int x) const
+{
+    // the gap between slots nearest to x: 0 = before the first clip, size() = after the last
+    const float rel = (float) (x - slotsArea().getX() - kPad) + scroll;
+    return juce::jlimit (0, (int) prj->clips.size(), juce::roundToInt (rel / (float) (kSlot + kGap)));
 }
 
 void ClipView::toggleLoop (int i)
@@ -401,8 +454,45 @@ void ClipView::mouseDown (const juce::MouseEvent& e)
 void ClipView::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragFrom < 0 || dragStarted || e.getDistanceFromDragStart() < 8) return;
+    // along the strip: move the clip to another place (as in Bitwig's launcher);
+    // out of the strip (up or down): drag it out as MIDI, onto a Bitwig track or clip slot
+    const auto pos = e.getPosition();
+    if (pos.y >= -4 && pos.y <= getHeight() + 4)
+    {
+        // Graham's rule: hold the clip a moment before it moves, so a quick slip of the mouse doesn't move it
+        if (! reordering && e.getLengthOfMousePress() < kHoldMs) return;
+        reordering = true;
+        dropAt = gapAt (pos.x);
+        dragX = pos.x;
+        // near the ends of the strip it scrolls
+        const auto a = slotsArea();
+        if (pos.x < a.getX() + 20) scroll = std::max (0.0f, scroll - 12.0f);
+        else if (pos.x > a.getRight() - 20) scroll += 12.0f;
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        repaint();
+        return;
+    }
+    reordering = false;
+    dropAt = -1;
     dragStarted = true;
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+    repaint();
     if (onDragOut) onDragOut (dragFrom, e);
+}
+
+void ClipView::mouseUp (const juce::MouseEvent&)
+{
+    if (reordering && dragFrom >= 0 && dropAt >= 0)
+    {
+        const int to = dropAt > dragFrom ? dropAt - 1 : dropAt;
+        reordering = false;
+        if (to != dragFrom) moveClip (dragFrom, to);
+    }
+    reordering = false;
+    dropAt = -1;
+    dragFrom = -1;
+    setMouseCursor (hover >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    repaint();
 }
 
 void ClipView::mouseDoubleClick (const juce::MouseEvent& e)

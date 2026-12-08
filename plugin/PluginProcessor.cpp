@@ -472,6 +472,23 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     const double beatsPerBar = (double) num * 4.0 / (double) juce::jmax (1, den);
     double blockEnd = beat + n * bps;
 
+    // ---- a clip moved in the launcher: the playing and waiting clips follow it
+    if (const int mv = clipMove.exchange (-1); mv >= 0)
+    {
+        const int from = mv / 65536, to = mv % 65536;
+        auto follow = [from, to] (int i) {
+            if (i < 0) return i;
+            if (i == from) return to;
+            if (from < to && i > from && i <= to) return i - 1;
+            if (from > to && i >= to && i < from) return i + 1;
+            return i;
+        };
+        activeClip = follow (activeClip);
+        pendingClip = follow (pendingClip);
+        if (const int q = queuedClip.load(); q >= 0) queuedClip.store (follow (q));
+        if (const int p = playheadClip.load(); p >= 0) playheadClip.store (follow (p));
+    }
+
     // ---- launcher requests
     const int req = launchRequest.exchange (-3);
     if (req != -3)
