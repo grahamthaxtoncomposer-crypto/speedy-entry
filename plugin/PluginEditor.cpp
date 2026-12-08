@@ -1443,6 +1443,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     proc.onScoreOrder = [this] { refreshOthers (true); };
     clips.onSelectForeign = [this] (int i) { editTrack (remote.uid, i); };
     clips.onDragOut = [this] (int i, const juce::MouseEvent&) { startMidiDrag (i); };
+    clips.onClipMoved = [this] (int from, int to) { proc.clipMoved (from, to); };
 
     proc.onProjectReplaced = [this] {
         editorClip = -1;

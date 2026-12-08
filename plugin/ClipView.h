@@ -28,7 +28,8 @@ public:
     std::function<void()> onSong;
     std::function<void (int)> onSelect;     // show the clip in the staff view
     std::function<void()> onProjectEdited;  // structure changed (add, delete, rename...)
-    std::function<void (int, const juce::MouseEvent&)> onDragOut; // drag a clip as MIDI
+    std::function<void (int, const juce::MouseEvent&)> onDragOut; // drag a clip as MIDI (out of the strip)
+    std::function<void (int from, int to)> onClipMoved;           // a clip was dragged to another place in the strip
     // the other open instances a clip can be sent to (id, name), and sending one (move = take it away here)
     std::function<std::vector<std::pair<uint64_t, juce::String>>()> sendTargets;
     std::function<void (int clip, uint64_t toUid, bool move)> onSendTo;
@@ -46,6 +47,7 @@ public:
     void addClip();
     void duplicateClip (int i);
     void deleteClip (int i);
+    void moveClip (int from, int to); // to = its index afterwards
     void toggleLoop (int i);
     void startRename (int i);
     // The name to show: the clip's own, or "Clip n".
@@ -73,7 +75,11 @@ private:
     bool hostPlaying = false;
     double progress = 0;
     int dragFrom = -1;
-    bool dragStarted = false;
+    bool dragStarted = false; // dragged out of the strip as MIDI
+    bool reordering = false;  // dragged along the strip: dropAt = the gap it goes into (0..size)
+    int dropAt = -1, dragX = 0;
+    int gapAt (int x) const;
+    static constexpr int kHoldMs = 300; // how long a clip is held before it can be moved
     float scroll = 0;
 
     int hover = -1;

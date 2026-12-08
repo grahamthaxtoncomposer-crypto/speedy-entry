@@ -65,6 +65,7 @@ public:
     juce::File keyMapFile() const;
 
     void launchClip (int index); // queue a clip on the launcher
+    void clipMoved (int from, int to) { clipMove.store (from * 65536 + to); } // a clip moved in the strip: what plays follows it
     void stopClips();            // queue stop
     void returnToSong();         // back to the song clip following Bitwig's timeline
 
@@ -146,6 +147,7 @@ private:
 
     // launcher state (audio thread)
     std::atomic<int> launchRequest { -3 }; // -3 none, -2 back to song, -1 stop, >= 0 clip
+    std::atomic<int> clipMove { -1 };      // from * 65536 + to, -1 none
     int activeClip = -1;      // -1 = song mode
     bool stopped = false;
     double clipStartBeat = 0;
