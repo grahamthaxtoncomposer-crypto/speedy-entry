@@ -64,14 +64,26 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
         }
         case Icon::Plus: line (8, 3, 8, 13); line (3, 8, 13, 8); strokeIt(); return;
         case Icon::Minus: line (3, 8, 13, 8); strokeIt(); return;
-        case Icon::Custom: // a wrench: "my tools"
+        case Icon::Custom: // a wrench, filled, lying diagonally with its open jaw at the top right: "my tools"
         {
-            // the handle, then the open jaw at the top right
-            line (3.2f, 12.8f, 8.6f, 7.4f);
-            const auto c = P (10.6f, 5.4f);
-            p.addCentredArc (c.x, c.y, 3.4f * s, 3.4f * s, 0.0f,
-                             juce::MathConstants<float>::pi * 0.62f, juce::MathConstants<float>::pi * 2.12f, true);
-            g.strokePath (p, juce::PathStrokeType (stroke * 1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            // drawn along its own axis (u along the handle, v across), then turned 45 degrees about the centre
+            const auto t = juce::AffineTransform::rotation (-juce::MathConstants<float>::pi * 0.25f)
+                               .scaled (s).translated (ox + 8.0f * s, oy + 8.0f * s);
+            juce::Path w;
+            w.addRoundedRectangle (-7.6f, -1.45f, 10.6f, 2.9f, 1.45f); // the handle
+            w.addEllipse (3.6f - 3.9f, -3.9f, 7.8f, 7.8f);          // the head
+            w.applyTransform (t);
+            // the jaw: a slot cut into the head from its end
+            juce::Path clip;
+            clip.addRectangle (box.expanded (4.0f));
+            juce::Path slot;
+            slot.addRectangle (4.1f, -1.4f, 6.0f, 2.8f);
+            slot.applyTransform (t);
+            clip.addPath (slot);
+            clip.setUsingNonZeroWinding (false);
+            juce::Graphics::ScopedSaveState keep (g);
+            g.reduceClipRegion (clip);
+            g.fillPath (w);
             return;
         }
         case Icon::Duplicate:
