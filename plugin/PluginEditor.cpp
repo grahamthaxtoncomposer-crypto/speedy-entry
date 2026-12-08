@@ -1184,6 +1184,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     addAndMakeVisible (tempoSlider);
     addAndMakeVisible (staff);
     addAndMakeVisible (clips);
+    addAndMakeVisible (tracks);
     clips.toBack(); // the sync buttons sit on the right of the clip strip
     tempoSlider.setWantsKeyboardFocus (false);
 
@@ -1430,6 +1431,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
             }
     };
     staff.onStaffLabel = [this] (uint64_t key, juce::Rectangle<int> area) { showStaffMenu (key, area); };
+    tracks.onPick = [this] (uint64_t key) { if (staff.onOtherClicked) staff.onOtherClicked (key); staff.grabKeyboardFocus(); };
     proc.onRemoteEdit = [this] (int clip) {
         // another window changed one of our clips
         if (! remote.active && clip == proc.project.selectedClip) bindEditor();
@@ -1599,6 +1601,9 @@ void StaffPaperEditor::applyTheme()
     }
     const auto& p = look.palette();
     layerCaption.setColour (juce::Label::textColourId, p.muted);
+    tracks.bg = p.panel.darker (dark ? 0.12f : 0.03f);
+    tracks.ink = p.ink;
+    tracks.repaint();
     clips.setTheme ({ p.panel.darker (dark ? 0.12f : 0.03f), p.soft, p.ink, p.muted, p.line, accent, juce::Colour (0xff3ddc97) });
     themeButton.setIcon (dark ? Icon::Sun : Icon::Moon);
     themeButton.setTooltip (dark ? "Light mode" : "Dark mode");
@@ -2313,7 +2318,7 @@ bool StaffPaperEditor::keyPressed (const juce::KeyPress& k)
 
 namespace
 {
-constexpr int kHeaderH = 48, kLauncherH = 66, kToolbarH = 46, kPaletteH = 46, kStatusH = 24;
+constexpr int kHeaderH = 48, kTrackRowH = 20, kLauncherH = 66 + kTrackRowH, kToolbarH = 46, kPaletteH = 46, kStatusH = 24;
 }
 
 void StaffPaperEditor::paint (juce::Graphics& g)
@@ -2467,7 +2472,11 @@ void StaffPaperEditor::resized()
 
     // launcher row: the clip strip across the whole width
     clips.rightReserve = 0;
-    clips.setBounds (r.removeFromTop (kLauncherH));
+    {
+        auto band = r.removeFromTop (kLauncherH);
+        tracks.setBounds (band.removeFromTop (kTrackRowH));
+        clips.setBounds (band);
+    }
 
     // Lay out groups of controls across a row: controls in a group sit `inner`
     // apart, and the free space is shared out evenly between the groups, so the
@@ -2698,9 +2707,32 @@ void StaffPaperEditor::updateHint()
     }
 }
 
+void StaffPaperEditor::updateTrackStrip()
+{
+    std::vector<TrackStrip::Item> items;
+    const uint64_t current = remote.active ? remote.uid : proc.scoreUid;
+    int n = 0;
+    for (const auto& row : scoreRows())
+    {
+        if (row.key != proc.scoreUid && proc.hiddenStaves.count (row.key) > 0) continue;
+        TrackStrip::Item it;
+        it.key = row.key;
+        it.number = juce::String (++n);
+        it.name = row.label;
+        it.current = row.key == current;
+        if (row.key == proc.scoreUid) it.colour = accentColour();
+        else
+            for (const auto& p : peerList)
+                if (p.uid == row.key) it.colour = juce::Colour (p.status.colour != 0 ? p.status.colour : NumberedColours::colour (1).getARGB()).withAlpha (1.0f);
+        items.push_back (it);
+    }
+    tracks.setItems (std::move (items));
+}
+
 void StaffPaperEditor::timerCallback()
 {
     updateHint();
+    updateTrackStrip();
     // follow Bitwig's meter (independently of the tempo sync)
     if (proc.project.followHostMeter && proc.hostHasMeter.load())
     {

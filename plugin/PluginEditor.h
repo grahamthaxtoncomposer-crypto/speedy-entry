@@ -5,6 +5,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "ClipView.h"
+#include "TrackStrip.h"
 #include "HouseLook.h"
 #include "PluginProcessor.h"
 #include "StaffView.h"
@@ -130,6 +131,8 @@ private:
     };
     std::map<uint64_t, PeerProject> peerProjects;
     std::vector<ClipBus::Peer> peerList;
+    TrackStrip tracks; // the small numbered track buttons above the clips
+    void updateTrackStrip();
     struct Remote
     {
         bool active = false;
