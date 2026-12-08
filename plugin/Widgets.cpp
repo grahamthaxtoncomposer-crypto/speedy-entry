@@ -64,17 +64,16 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
         }
         case Icon::Plus: line (8, 3, 8, 13); line (3, 8, 13, 8); strokeIt(); return;
         case Icon::Minus: line (3, 8, 13, 8); strokeIt(); return;
-        case Icon::Custom: // a spanner: "my tools". Round head with an open jaw at the top right, a straight
-        {                  // handle, and a round knob with a hole at the other end, a little wider than the handle
+        case Icon::Custom: // a spanner: "my tools". Round head with an open jaw at the top right, a long solid
+        {                  // straight handle with a rounded end
             // drawn along its own axis (u along the handle, v across), then turned 45 degrees about the centre
             const auto t = juce::AffineTransform::rotation (-juce::MathConstants<float>::pi * 0.25f)
                                .scaled (s * 1.12f).translated (ox + 8.0f * s, oy + 8.0f * s); // fill the box: the diagonal is long
             juce::Path w;
-            w.addRoundedRectangle (-7.6f, -1.15f, 12.0f, 2.3f, 1.15f); // the handle (long)
+            w.addRoundedRectangle (-8.0f, -1.2f, 12.4f, 2.4f, 1.2f); // the handle: long, solid, a rounded end
             w.addEllipse (4.6f - 3.4f, -3.4f, 6.8f, 6.8f);              // the head
-            w.addEllipse (-6.6f - 1.95f, -1.95f, 3.9f, 3.9f);           // the knob
             w.applyTransform (t);
-            // cut away: the jaw (a slot with a round bottom) and the hole in the knob
+            // cut away: the jaw (a slot with a round bottom)
             auto cutAway = [&] (juce::Path cut) {
                 cut.applyTransform (t);
                 juce::Path keep;
@@ -86,7 +85,6 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             juce::Graphics::ScopedSaveState saved (g);
             { juce::Path c; c.addRectangle (4.4f, -1.25f, 6.0f, 2.5f); cutAway (c); }
             { juce::Path c; c.addEllipse (4.4f - 1.25f, -1.25f, 2.5f, 2.5f); cutAway (c); }
-            { juce::Path c; c.addEllipse (-6.6f - 0.8f, -0.8f, 1.6f, 1.6f); cutAway (c); }
             g.fillPath (w);
             return;
         }
