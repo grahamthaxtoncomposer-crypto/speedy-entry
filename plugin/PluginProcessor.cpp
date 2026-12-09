@@ -37,16 +37,35 @@ void StaffPaperProcessor::allCommand (bool play)
     transportGen = newest + 1;
     genAdopted = true;
     allPlaying = play;
-    applyAll (play);
+    // nothing plays yet: every track starts together, a moment from now (so every window hears of it in time);
+    // something plays: each track starts at the next step of the clock
+    allPlayAtMs = play && ! anythingPlays() ? ClipBus::clockMs() + 150.0 : -1.0;
+    applyAll (play, allPlayAtMs);
 }
 
-void StaffPaperProcessor::applyAll (bool play)
+bool StaffPaperProcessor::anythingPlays() const
+{
+    if (hostRunning.load() || ownPlaying.load()) return true;
+    for (const auto& p : bus.peers())
+        if (p.status.running) return true;
+    return false;
+}
+
+void StaffPaperProcessor::applyAll (bool play, double atMs)
 {
     if (! project.followHostTempo)
     {
-        // All stop pressed while already stopped: back to the start
-        if (! play && ! ownPlaying.load()) ownRewind();
-        ownPlaying.store (play);
+        if (play)
+        {
+            // from where the playhead is
+            if (! ownPlaying.load()) startOwn (atMs);
+        }
+        else
+        {
+            // All stop pressed while already stopped: back to the start
+            if (! ownPlaying.load()) ownRewind();
+            stopOwnAlone();
+        }
     }
     else if (play)
         launchClip (project.selectedClip, true); // synced: cued until Bitwig plays
@@ -124,10 +143,19 @@ void StaffPaperProcessor::timerCallback()
         {
             transportGen = p.status.transportGen;
             allPlaying = p.status.transportPlaying;
+            allPlayAtMs = p.status.allPlayAtMs;
             // a newly opened instance doesn't act on a command given before it was there
-            if (genAdopted) applyAll (allPlaying);
+            if (genAdopted) applyAll (allPlaying, allPlayAtMs);
         }
     genAdopted = true;
+    {
+        // the clock of the unsynced tracks that play: the one that started first
+        double origin = -1;
+        for (const auto& p : bus.peers())
+            if (p.status.running && ! p.status.synced && p.status.clockOriginMs >= 0)
+                origin = origin < 0 ? p.status.clockOriginMs : std::min (origin, p.status.clockOriginMs);
+        sharedOriginMs.store (origin);
+    }
     if (double t; bus.takeSeek (t))
     {
         if (t <= kLaunchMail)
@@ -141,6 +169,14 @@ void StaffPaperProcessor::timerCallback()
         else if (t == ClipBus::kStopClips) stopClips();
         else if (t == ClipBus::kCancelCue) cancelCue();
         else if (t == ClipBus::kBackToSong) returnToSong();
+        else if (t <= ClipBus::kSetSync + 0.5 && t >= ClipBus::kSetSync - 1.5)
+        {
+            // another window turned this track's sync on or off
+            project.followHostTempo = std::lround (ClipBus::kSetSync - t) == 1;
+            if (project.followHostTempo) stopOwnAlone();
+            projectChanged();
+            syncChanged.store (true);
+        }
         else if (t <= ClipBus::kSetSelection + 0.5 && t >= ClipBus::kSetSelection - 19.5)
         {
             // another window picked this track's selection colour
@@ -177,6 +213,8 @@ void StaffPaperProcessor::timerCallback()
     st.launchedClip = playingClip.load();
     st.queuedClip = queuedClip.load();
     st.running = hostPlaying.load();
+    st.clockOriginMs = synced ? -1.0 : clockOriginMs.load();
+    st.allPlayAtMs = allPlayAtMs;
     bus.publishStatus (st);
 
     // an edit another window made to one of our clips
@@ -532,6 +570,10 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
 
     // ---- transport
     bool playing = false, looping = false;
+    bool hostIsPlaying = false;
+    double hostPpq = 0, hostBpm = 120;
+    const double nowMs = ClipBus::clockMs();
+    const double blockMs = 1000.0 * n / sampleRate;
     double beat = 0, bpm = 120, loopStart = 0, loopEnd = 0;
     int num = 4, den = 4;
     // Bitwig's meter is read even when the tempo is not synced: the two follow independently.
@@ -544,6 +586,9 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                 hostDen.store (ts->denominator);
                 hostHasMeter.store (true);
             }
+            hostIsPlaying = pos->getIsPlaying();
+            hostPpq = pos->getPpqPosition().orFallback (0.0);
+            hostBpm = pos->getBpm().orFallback (120.0);
             if (set->sync)
             {
                 playing = pos->getIsPlaying();
@@ -614,6 +659,44 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     const double bps = bpm / 60.0 / sampleRate;
     const double beatsPerBar = (double) num * 4.0 / (double) juce::jmax (1, den);
     double blockEnd = beat + n * bps;
+    hostRunning.store (hostIsPlaying);
+
+    // the launch quantize in beats (0 = at once); "clip length" counts as a measure where no clip plays
+    auto quantBeats = [&] (double barBeats) {
+        const auto lq = project.quantize;
+        const int qi = (int) lq;
+        if (lq == LaunchQuantize::Free) return 0.0;
+        if (qi >= 1 && qi <= 9) return std::ldexp (1.0 / 32.0, qi - 1); // 128th = 1/32 of a quarter
+        return barBeats;
+    };
+    // when this (unsynced, stopped) track starts: at once when nothing plays anywhere (its clock starts then);
+    // else at the next quantize step of the other tracks' clock, or of Bitwig's transport
+    auto startTime = [&] {
+        const double q = quantBeats (beatsPerBar);
+        if (q <= 0) return nowMs;
+        if (const double origin = sharedOriginMs.load(); origin >= 0)
+        {
+            const double period = q * 60000.0 / bpm;
+            return origin + std::max (0.0, std::ceil ((nowMs - origin) / period - 1e-6)) * period;
+        }
+        if (hostIsPlaying)
+        {
+            const double hostBar = hostHasMeter.load() ? hostNum.load() * 4.0 / juce::jmax (1, hostDen.load()) : 4.0;
+            const double qh = quantBeats (hostBar);
+            const double next = std::ceil (hostPpq / qh - 1e-6) * qh;
+            return nowMs + (next - hostPpq) * 60000.0 / juce::jlimit (1.0, 999.0, hostBpm);
+        }
+        return nowMs;
+    };
+    if (! set->sync)
+    {
+        if (! playing) clockOriginMs.store (-1.0);
+        const double r = startRequest.exchange (-2.0);
+        if (r == -3.0) { pendingStartMs = -1; pendingStartClip = -3; }
+        else if (r != -2.0 && ! playing && pendingStartMs < 0) { pendingStartMs = r >= 0 ? r : startTime(); pendingStartClip = -3; }
+    }
+    else
+        pendingStartMs = -1;
 
     // ---- a clip moved in the launcher: the playing and waiting clips follow it
     if (const int mv = clipMove.exchange (-1); mv >= 0)
@@ -628,6 +711,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         };
         activeClip = follow (activeClip);
         pendingClip = follow (pendingClip);
+        pendingStartClip = follow (pendingStartClip);
         passes.fill (0);
         if (const int q = queuedClip.load(); q >= 0) queuedClip.store (follow (q));
         if (const int p = playheadClip.load(); p >= 0) playheadClip.store (follow (p));
@@ -644,7 +728,13 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     }
     if (req == -4)
     {
-        // a cue taken back (a Next clip going on stays)
+        // a cue taken back (a Next clip going on stays); a stopped track waiting to start with it doesn't
+        if (pendingStartClip >= 0)
+        {
+            pendingStartMs = -1;
+            pendingStartClip = -3;
+            queuedClip.store (-2);
+        }
         if (! autoPending && pendingClip != -3)
         {
             pendingClip = -3;
@@ -654,12 +744,11 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     }
     else if (startReq && ! set->sync && ! playing)
     {
-        // a clip's play button while this track is stopped: the track starts, with this clip, right now
-        ownPlaying.store (true);
-        playing = true;
-        hostPlaying.store (true);
-        pendingClip = req;
-        pendingAt = -1.0e9;
+        // a clip's play button while this track is stopped: the track starts with this clip, on its own (no
+        // All play needed): at once if nothing plays anywhere, else at the next step of the clock
+        pendingStartMs = startTime();
+        pendingStartClip = req;
+        pendingClip = -3;
         pendingOnPlay = false;
         queuedClip.store (req);
     }
@@ -686,12 +775,37 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                 pendingAt = clipStartBeat + std::max (1.0, std::ceil (played / len - 1e-9)) * len;
             }
         }
-        if (q > 0) pendingAt = std::ceil (beat / q - 1e-9) * q;
+        if (q > 0 && ! set->sync) pendingAt = beat + (std::ceil (gridBeat / q - 1e-9) * q - gridBeat); // on the clock's grid
+        else if (q > 0) pendingAt = std::ceil (beat / q - 1e-9) * q;
         else if (q == 0 && lq != LaunchQuantize::Clip) pendingAt = beat;
         else if (q == 0 && ! (playing && activeClip >= 0)) pendingAt = beat;
         // stopped: a launched clip is cued and starts right where playback starts
         pendingOnPlay = ! playing && req >= 0;
         queuedClip.store (req == -2 ? -3 : req);
+    }
+
+    // this track's start time has come: its own transport starts (from the playhead), on the clock
+    if (! set->sync && ! playing && pendingStartMs >= 0 && nowMs + blockMs * 0.5 >= pendingStartMs)
+    {
+        ownPlaying.store (true);
+        playing = true;
+        hostPlaying.store (true);
+        const double origin = sharedOriginMs.load();
+        clockOriginMs.store (origin >= 0 ? origin : pendingStartMs);
+        gridBeat = std::max (0.0, (nowMs - clockOriginMs.load()) * bpm / 60000.0);
+        if (pendingStartClip >= 0 && pendingStartClip < (int) set->sequences.size())
+        {
+            pendingClip = pendingStartClip;
+            pendingAt = -1.0e9;
+            pendingOnPlay = false;
+        }
+        pendingStartMs = -1;
+        pendingStartClip = -3;
+    }
+    if (! set->sync && playing && clockOriginMs.load() < 0)
+    {
+        clockOriginMs.store (nowMs);
+        gridBeat = 0;
     }
 
     // the own transport starting with nothing launched: the clip that is showing is launched from the playhead,
@@ -901,6 +1015,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         beat = 0;
         blockEnd = 0;
     }
+    if (! set->sync && playing) gridBeat += n * bps;
     if (! set->sync && playing) ownBeat = blockEnd;
     else if (! set->sync) ownBeat = beat;
     wasPlaying = playing;

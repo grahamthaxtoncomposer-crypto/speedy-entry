@@ -82,9 +82,13 @@ public:
     void allPlay() { allCommand (true); }
     void allStop() { allCommand (false); }
     void ownRewind() { rewindRequest.store (true); }
-    void stopOwnAlone() { ownPlaying.store (false); } // this track's own transport only (e.g. turning sync on)
+    void stopOwnAlone() { startRequest.store (-3.0); ownPlaying.store (false); } // this track only (e.g. turning sync on)
+    // Start this track's own transport: at once when nothing plays anywhere (its clock then starts), else at the
+    // next launch-quantize step of what plays (the other tracks' clock, or Bitwig's)
+    void startOwn (double atMs = -1.0) { startRequest.store (atMs >= 0 ? atMs : -1.0); }
+    std::atomic<bool> syncChanged { false }; // another window turned sync on or off here: the window refreshes
     // this track alone starts or stops (the other unsynced tracks don't follow)
-    void togglePlayAlone() { ownPlaying.store (! ownPlaying.load()); }
+    void togglePlayAlone() { if (ownPlaying.load()) stopOwnAlone(); else startOwn(); }
     // Move the own playhead to a performance tick in the clip it is showing (sync off only).
     void seekTo (double tick) { seekRequest.store (std::max (0.0, tick)); }
     std::atomic<double> ownTempo { 120.0 };
@@ -92,6 +96,7 @@ public:
     // ---- status for the UI (written by the audio thread)
     std::atomic<bool> hostPlaying { false };
     std::atomic<bool> ownPlaying { false };
+    std::atomic<bool> hostRunning { false }; // Bitwig's transport plays (read also when not synced)
     std::atomic<double> hostTempo { 120.0 };
     std::atomic<int> hostNum { 4 }, hostDen { 4 };
     std::atomic<bool> hostHasMeter { false };
@@ -187,9 +192,18 @@ private:
     std::atomic<double> seekRequest { -1.0 };
     uint32_t transportGen = 0;
     bool allPlaying = false;   // the last All play / All stop command (published with transportGen)
+    double allPlayAtMs = -1;   // and when its tracks start (-1: at the next step of what plays)
+    // the clock: the first start anywhere starts at once and starts it; later starts wait for its next step
+    std::atomic<double> startRequest { -2.0 };   // -3 cancel, -2 none, -1 start on the clock, >= 0 start then (ms)
+    std::atomic<double> clockOriginMs { -1.0 };  // this track's own transport running: when its clock started
+    std::atomic<double> sharedOriginMs { -1.0 }; // the other unsynced tracks' clock (-1: none of them plays)
+    double pendingStartMs = -1;  // audio thread: when this track starts
+    int pendingStartClip = -3;   // with this clip (-3: the clip shown, or the cued one)
+    double gridBeat = 0;         // beats since the clock started, at this track's tempo
+    bool anythingPlays() const;
     bool genAdopted = false;   // the first look at the board takes its newest command without acting on it
     void allCommand (bool play);
-    void applyAll (bool play);
+    void applyAll (bool play, double atMs = -1);
     void launchLinked (int index, bool start);
     double ownBeat = 0;
 

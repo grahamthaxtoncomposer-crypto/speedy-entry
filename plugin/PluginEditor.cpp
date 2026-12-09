@@ -1339,10 +1339,9 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     meterSync.setClickingTogglesState (true);
     meterSync.setGlyph (juce::String::charToString (Glyph::timeSig0 + 4) + "\n" + juce::String::charToString (Glyph::timeSig0 + 4), 0, 0);
     meterSync.setStaffLine (0);
+    // the sync of the track shown here: this window's own, or the other track being edited here
     tempoSync.onClick = [this] {
-        proc.project.followHostTempo = tempoSync.getToggleState();
-        if (proc.project.followHostTempo) proc.stopOwnAlone();
-        edited();
+        setTrackSynced (remote.active ? remote.uid : proc.scoreUid, tempoSync.getToggleState());
         refreshToolbar();
     };
     cueButton.toggleLook = true;
@@ -1752,8 +1751,13 @@ void StaffPaperEditor::refreshToolbar()
 {
     refreshColourButton();
     const bool own = ! proc.project.followHostTempo;
-    tempoSync.setToggleState (! own, juce::dontSendNotification);
-    tempoSync.setTooltip (own ? "Tempo: own (click to follow Bitwig's transport and tempo)" : "Tempo: Bitwig (click to use your own play buttons and BPM)");
+    {
+        const bool shownSynced = trackSynced (remote.active ? remote.uid : proc.scoreUid);
+        const juce::String whose = remote.active ? remote.label + ": " : juce::String();
+        tempoSync.setToggleState (shownSynced, juce::dontSendNotification);
+        tempoSync.setTooltip (whose + (shownSynced ? "Tempo: Bitwig (click to use its own play buttons and BPM)"
+                                                   : "Tempo: own (click to follow Bitwig's transport and tempo)"));
+    }
     meterSync.setToggleState (proc.project.followHostMeter, juce::dontSendNotification);
     meterSync.setTooltip (proc.project.followHostMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)");
     cueButton.setToggleState (proc.project.cueOnly, juce::dontSendNotification);
@@ -2758,6 +2762,29 @@ void StaffPaperEditor::showSettings()
     resized();
 }
 
+bool StaffPaperEditor::trackSynced (uint64_t uid) const
+{
+    if (uid == proc.scoreUid) return proc.project.followHostTempo;
+    for (const auto& p : peerList)
+        if (p.uid == uid) return p.status.synced;
+    return true;
+}
+
+void StaffPaperEditor::setTrackSynced (uint64_t uid, bool synced)
+{
+    if (uid == proc.scoreUid)
+    {
+        proc.project.followHostTempo = synced;
+        if (synced) proc.stopOwnAlone();
+        edited();
+        return;
+    }
+    proc.bus.requestSeek (uid, ClipBus::kSetSync - (synced ? 1.0 : 0.0));
+    // shown here at once; that track's own status follows
+    for (auto& p : peerList)
+        if (p.uid == uid) p.status.synced = synced;
+}
+
 void StaffPaperEditor::refreshColourButton()
 {
     int n = proc.project.colourNumber > 0 ? proc.project.colourNumber : 1;
@@ -3369,6 +3396,8 @@ void StaffPaperEditor::timerCallback()
         if (changed) edited();
     }
     if (proc.colourChanged) { proc.colourChanged = false; applyTheme(); }
+    if (proc.syncChanged.exchange (false)) refreshToolbar(); // another window turned our sync on or off
+    if (remote.active && timerTicks % 6 == 0) refreshToolbar(); // the other track's sync can change too
     if (proc.project.followHostTempo && std::abs (tempoSlider.getValue() - proc.hostTempo.load()) > 0.05)
         tempoSlider.setValue (proc.hostTempo.load(), juce::dontSendNotification);
 
@@ -3869,6 +3898,8 @@ void StaffPaperEditor::showStaffMenu (uint64_t key, juce::Rectangle<int> area)
     m.addItem (3, "Move down");
     if (! own && ! shownHere) m.addItem (4, "Hide this staff");
     m.addItem (5, "Colour...");
+    const bool synced = trackSynced (key);
+    m.addItem (6, "Follow Bitwig's transport and tempo", true, synced);
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (staff.localAreaToGlobal (area)), [safe, key, own, area] (int r) {
         if (! safe) return;
@@ -3879,6 +3910,7 @@ void StaffPaperEditor::showStaffMenu (uint64_t key, juce::Rectangle<int> area)
         }
         if (r == 2 || r == 3) safe->moveStaff (key, r == 2 ? -1 : 1);
         if (r == 5) { safe->showColourMenu (key, safe->staff.localAreaToGlobal (area)); return; }
+        if (r == 6) { safe->setTrackSynced (key, ! safe->trackSynced (key)); safe->refreshToolbar(); }
         if (r == 4)
         {
             safe->proc.setStaffHidden (key, true);

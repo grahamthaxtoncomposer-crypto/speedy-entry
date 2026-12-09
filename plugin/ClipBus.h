@@ -44,7 +44,11 @@ public:
         int launchedClip = -1;  // its launcher: the playing clip (-1 none, -2 stopped)
         int queuedClip = -2;    // the cued clip (-2 none)
         bool running = false;   // playing: Bitwig's transport (synced) or its own
+        double clockOriginMs = -1; // its own transport running: when its clock started (ClipBus::clockMs), else -1
+        double allPlayAtMs = -1;   // the newest All play: when every track starts (-1: at the next measure of what plays)
     };
+    // The time every instance on this computer agrees on (ms, also across processes).
+    static double clockMs() { return juce::Time::getMillisecondCounterHiRes(); }
     void publishStatus (const Status&);          // also the heartbeat; call a few times a second
     void publishProject (const std::string& text);
 
@@ -73,6 +77,7 @@ public:
     // its numbered colour (kSetColour - n, n = 1..19) and selection colour (kSetSelection - n, 0 = from the track's)
     static constexpr double kSetColour = -200.0;
     static constexpr double kSetSelection = -300.0;
+    static constexpr double kSetSync = -400.0; // kSetSync - 1: follow Bitwig's transport and tempo; kSetSync: its own
 
     // Notes to sound once on another track (typed on its staff here).
     void requestAudition (uint64_t toUid, const std::vector<int>& notes, int channel);
