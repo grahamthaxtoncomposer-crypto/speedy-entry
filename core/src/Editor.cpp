@@ -1251,6 +1251,50 @@ bool Editor::performHistory (Command cmd, int)
 
 void Editor::extendSelection (int delta)
 {
+    // With a grid, the moving edge steps grid line by grid line (the measure grid: measure by measure), the way a
+    // drag snaps; the free grid steps note by note.
+    if (cursorGrid != 0)
+    {
+        auto snapDown = [&] (Tick t) {
+            const int m = score.measureAtTick (t);
+            const Tick st = score.measureStart (m), g = std::max<Tick> (1, cursorStep (m));
+            return st + std::min (score.measureCapacity (m), ((t - st) / g) * g);
+        };
+        Tick edge;
+        if (! sel.active || selAnchor < 0)
+        {
+            selAnchor = snapDown (cursorTick());
+            edge = selAnchor;
+        }
+        else
+            edge = sel.start == selAnchor ? sel.end : sel.start;
+        if (delta > 0)
+        {
+            int m = score.measureAtTick (edge);
+            if (edge >= score.measureStart (m) + score.measureCapacity (m)) ++m; // at the very end: into a new measure
+            ensureMeasure (m);
+            const Tick st = score.measureStart (m), g = std::max<Tick> (1, cursorStep (m));
+            edge = std::min (st + score.measureCapacity (m), st + ((std::max<Tick> (0, edge - st)) / g + 1) * g);
+        }
+        else if (edge > 0)
+        {
+            const int m = score.measureAtTick (edge - 1);
+            const Tick st = score.measureStart (m), g = std::max<Tick> (1, cursorStep (m));
+            edge = st + ((edge - 1 - st) / g) * g;
+        }
+        // the insertion bar follows the moving edge (to the note at or after it)
+        cur.measure = std::min (score.measureAtTick (edge), score.numMeasures() - 1);
+        const Tick inMeasure = edge - score.measureStart (cur.measure);
+        cur.entry = 0;
+        while (cur.entry < (int) entries().size() && score.onsetOf (cur.staff, cur.measure, cur.layer, cur.entry) < inMeasure) ++cur.entry;
+        cur.gap = 0;
+        sel.active = edge != selAnchor;
+        sel.staffFrom = sel.staffTo = cur.staff;
+        sel.start = std::min (edge, selAnchor);
+        sel.end = std::max (edge, selAnchor);
+        changed();
+        return;
+    }
     if (selAnchor < 0 || ! sel.active) selAnchor = cursorTick();
     if (delta > 0)
     {

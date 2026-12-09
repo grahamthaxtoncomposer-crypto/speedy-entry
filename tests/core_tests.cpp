@@ -113,6 +113,29 @@ static void testMultipleDots()
     CHECK (s.staves[0].measures[0].layers[0][0].dots == 0);
 }
 
+// Extend the selection with a grid: the edge steps by the grid, not note by note
+static void testExtendSelectionByGrid()
+{
+    Score s = Score::makeEmpty (2);
+    Editor ed (s);
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.perform (Command::EnterValue, 6); // a half note, then the rest of the measure
+    ed.setCursor ({ 0, 0, 0, 30 });
+    ed.setCursorGrid (PPQ / 2);           // eighths
+    ed.perform (Command::SelectNext);
+    CHECK (ed.selection().active && ed.selection().start == 0 && ed.selection().end == PPQ / 2);
+    ed.perform (Command::SelectNext);
+    ed.perform (Command::SelectNext);
+    CHECK (ed.selection().end == PPQ * 3 / 2);
+    ed.perform (Command::SelectPrev);
+    CHECK (ed.selection().end == PPQ);
+    ed.setCursorGrid (-1);               // the measure grid: a whole measure per step
+    ed.perform (Command::SelectNext);
+    CHECK (ed.selection().end == 4 * PPQ);
+    ed.perform (Command::SelectNext);
+    CHECK (ed.selection().end == 8 * PPQ);
+}
+
 static void testAccidentals()
 {
     Score s = Score::makeEmpty (1);
@@ -1747,6 +1770,7 @@ int main()
     testKeyMap();
     testEntryAndFill();
     testMultipleDots();
+    testExtendSelectionByGrid();
     testAccidentals();
     testChordsRestsTies();
     testRepeats();
