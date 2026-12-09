@@ -1083,7 +1083,7 @@ juce::String meterGlyphs (const std::string& x)
 }
 } // namespace
 
-float StaffView::timeSigWidth (const TimeSig& t) const
+float timeSignatureWidth (const TimeSig& t, float space)
 {
     if (t.text.empty() && t.num < 10 && t.den < 10) return space * 2.8f; // as before for the usual meters
     const auto font = MusicFont::forStaffSpace (space);
@@ -1099,11 +1099,11 @@ float StaffView::timeSigWidth (const TimeSig& t) const
     return w + space * 0.8f;
 }
 
-void StaffView::drawTimeSig (juce::Graphics& g, const TimeSig& t, int staff, float x)
+void drawTimeSignature (juce::Graphics& g, const TimeSig& t, float space, float x, float middleLineY)
 {
     const auto font = MusicFont::forStaffSpace (space);
     auto draw = [&] (const juce::String& glyphs, float cx, float y) {
-        // ÷ is not a music glyph: draw that one sign in the text font, the rest in the music font
+        // The division sign is not a music glyph: draw that one sign in the text font, the rest in the music font
         float w = juce::GlyphArrangement::getStringWidth (font, glyphs);
         float dx = cx - w * 0.5f;
         for (auto ch : glyphs)
@@ -1122,10 +1122,11 @@ void StaffView::drawTimeSig (juce::Graphics& g, const TimeSig& t, int staff, flo
             dx += juce::GlyphArrangement::getStringWidth (font, one);
         }
     };
+    const float topY = middleLineY - space, bottomY = middleLineY + space, midY = middleLineY;
     if (t.text.empty() && t.num < 10 && t.den < 10)
     {
-        draw (meterGlyphs (std::to_string (t.num)), x + space * 1.1f, yForPos (staff, 2));
-        draw (meterGlyphs (std::to_string (t.den)), x + space * 1.1f, yForPos (staff, -2));
+        draw (meterGlyphs (std::to_string (t.num)), x + space * 1.1f, topY);
+        draw (meterGlyphs (std::to_string (t.den)), x + space * 1.1f, bottomY);
         return;
     }
     float px = x + space * 0.2f;
@@ -1135,16 +1136,26 @@ void StaffView::drawTimeSig (juce::Graphics& g, const TimeSig& t, int staff, flo
         {
             const auto gl = meterGlyphs (p.middle);
             const float w = juce::GlyphArrangement::getStringWidth (font, gl) + space * 0.4f;
-            draw (gl, px + w * 0.5f, yForPos (staff, 0));
+            draw (gl, px + w * 0.5f, midY);
             px += w;
             continue;
         }
         const auto top = meterGlyphs (p.top), bottom = meterGlyphs (p.bottom);
         const float w = std::max (juce::GlyphArrangement::getStringWidth (font, top), juce::GlyphArrangement::getStringWidth (font, bottom)) + space * 0.4f;
-        draw (top, px + w * 0.5f, yForPos (staff, 2));
-        draw (bottom, px + w * 0.5f, yForPos (staff, -2));
+        draw (top, px + w * 0.5f, topY);
+        draw (bottom, px + w * 0.5f, bottomY);
         px += w;
     }
+}
+
+float StaffView::timeSigWidth (const TimeSig& t) const
+{
+    return timeSignatureWidth (t, space);
+}
+
+void StaffView::drawTimeSig (juce::Graphics& g, const TimeSig& t, int staff, float x)
+{
+    drawTimeSignature (g, t, space, x, yForPos (staff, 0));
 }
 
 void StaffView::drawBarline (juce::Graphics& g, int m, float x)

@@ -318,3 +318,7 @@ private:
     void selectRange (juce::Point<float> a, juce::Point<float> b, bool extend);
     bool laneHit (juce::Point<float> p, int& staff, int& measure, int& layer, int& entry) const;
 };
+
+// A time signature exactly as the score draws it: x is its left edge, middleLineY the staff's middle line.
+float timeSignatureWidth (const staffpaper::TimeSig&, float space);
+void drawTimeSignature (juce::Graphics&, const staffpaper::TimeSig&, float space, float x, float middleLineY);
