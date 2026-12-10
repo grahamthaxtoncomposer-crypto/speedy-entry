@@ -46,6 +46,7 @@ public:
         bool running = false;   // playing: Bitwig's transport (synced) or its own
         double clockOriginMs = -1; // its own transport running: when its clock started (ClipBus::clockMs), else -1
         double allPlayAtMs = -1;   // the newest All play: when every track starts (-1: at the next measure of what plays)
+        double ownTempo = 120;     // its own BPM (the tempo while not synced)
     };
     // The time every instance on this computer agrees on (ms, also across processes).
     static double clockMs() { return juce::Time::getMillisecondCounterHiRes(); }

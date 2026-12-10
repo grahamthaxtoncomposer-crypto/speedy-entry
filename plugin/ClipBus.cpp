@@ -23,7 +23,7 @@ constexpr size_t kMail = 160 * 1024; // one edited clip, or a whole clip list (c
 constexpr size_t kName = 64;
 constexpr int64_t kAliveMs = 4000;   // no heartbeat for this long = gone
 constexpr uint32_t kMagic = 0x46594b50; // "FYKP"
-const char* kShmName = "/fkypr.clipbus.4"; // .2: transport and seek fields; .3: compressed mail, audition; .4: clock
+const char* kShmName = "/fkypr.clipbus.5"; // .2: transport and seek fields; .3: compressed mail, audition; .4: clock; .5: own tempo
 
 static_assert (std::atomic<uint64_t>::is_always_lock_free, "shared atomics must be lock free");
 static_assert (std::atomic<int64_t>::is_always_lock_free, "shared atomics must be lock free");
@@ -91,6 +91,7 @@ struct ClipBus::Slot
     int32_t launchedClip, queuedClip; // the launcher: playing clip (-1 none, -2 stopped) and cued clip (-2 none)
     uint8_t ownRunning;               // its own transport is running
     double clockOriginMs, allPlayAtMs;
+    double ownTempo;                  // its own BPM (used while not synced)
 
     // a seek request from anyone: the tick is written, then the count moves on
     std::atomic<uint32_t> seekGen;
@@ -216,7 +217,7 @@ void ClipBus::claim()
         seqWrite (s.statusSeq, [&] {
             s.name[0] = 0; s.colour = 0; s.playClip = -1; s.playTick = -1; s.playTickStopped = -1;
             s.transportGen = 0; s.synced = 1; s.transportPlaying = 0; s.launchedClip = -1; s.queuedClip = -2; s.ownRunning = 0;
-            s.clockOriginMs = -1; s.allPlayAtMs = -1; });
+            s.clockOriginMs = -1; s.allPlayAtMs = -1; s.ownTempo = 120; });
         lastSeekGen = s.seekGen.load(); // old requests were for the slot's last owner
         lastAuditionGen = s.auditionGen;
         seqWrite (s.dataSeq, [&] { s.gen = ++myGen; s.dataLen = 0; });
@@ -280,6 +281,7 @@ void ClipBus::publishStatus (const Status& st)
         s->ownRunning = st.running ? 1 : 0;
         s->clockOriginMs = st.clockOriginMs;
         s->allPlayAtMs = st.allPlayAtMs;
+        s->ownTempo = st.ownTempo;
     });
 }
 
@@ -339,12 +341,12 @@ std::vector<ClipBus::Peer> ClipBus::peers() const
         uint32_t tgen = 0;
         uint8_t synced = 1, tplaying = 0, running = 0;
         int32_t launched = -1, queued = -2;
-        double origin = -1, allAt = -1;
+        double origin = -1, allAt = -1, bpm = 120;
         if (! seqRead (s.statusSeq, [&] {
                 std::memcpy (name, s.name, kName); colour = s.colour; clip = s.playClip; tick = s.playTick;
                 stoppedTick = s.playTickStopped; tgen = s.transportGen; synced = s.synced; tplaying = s.transportPlaying;
                 launched = s.launchedClip; queued = s.queuedClip; running = s.ownRunning;
-                origin = s.clockOriginMs; allAt = s.allPlayAtMs; }))
+                origin = s.clockOriginMs; allAt = s.allPlayAtMs; bpm = s.ownTempo; }))
             continue;
         p.status.playTickStopped = stoppedTick;
         p.status.transportGen = tgen;
@@ -355,6 +357,7 @@ std::vector<ClipBus::Peer> ClipBus::peers() const
         p.status.running = running != 0;
         p.status.clockOriginMs = origin;
         p.status.allPlayAtMs = allAt;
+        p.status.ownTempo = bpm;
         name[kName - 1] = 0;
         p.status.trackName = juce::String::fromUTF8 (name);
         p.status.colour = colour;

@@ -21,6 +21,19 @@ constexpr int kNewClipMail = -2;
 // the mailbox clip index for another track's whole clip list, changed in this window
 // (clips added, deleted, renamed, reordered, play modes...): the project text, of which the clips are taken
 constexpr int kClipsMail = -3;
+// the mailbox clip index for another track's settings, changed in this window (tempo, start mode, time signature
+// follow, hear buttons, MIDI through, song clip start)
+constexpr int kSettingsMail = -4;
+
+// The settings of one track that any window can change.
+struct TrackSettings
+{
+    double tempo = 120.0;
+    bool cueOnly = false, followMeter = true, midiThru = false, audition = true, auditionMove = false;
+    double offsetBars = 0;
+    std::string toText() const;
+    bool fromText (const std::string&);
+};
 
 class StaffPaperProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -86,6 +99,7 @@ public:
     // Start this track's own transport: at once when nothing plays anywhere (its clock then starts), else at the
     // next launch-quantize step of what plays (the other tracks' clock, or Bitwig's)
     void startOwn (double atMs = -1.0) { startRequest.store (atMs >= 0 ? atMs : -1.0); }
+    std::atomic<bool> meterChanged { false }; // the clips took Bitwig's time signature: the window redraws
     std::atomic<bool> syncChanged { false }; // another window turned sync on or off here: the window refreshes
     // this track alone starts or stops (the other unsynced tracks don't follow)
     void togglePlayAlone() { if (ownPlaying.load()) stopOwnAlone(); else startOwn(); }
@@ -139,6 +153,10 @@ public:
     void stopOther (uint64_t uid) { bus.requestSeek (uid, ClipBus::kStopClips); }
     void cancelCueOther (uint64_t uid) { bus.requestSeek (uid, ClipBus::kCancelCue); }
     void songOther (uint64_t uid) { bus.requestSeek (uid, ClipBus::kBackToSong); }
+    // this track's settings, and another track's, changed in this window (the newest one wins)
+    TrackSettings settings() const;
+    void applySettings (const TrackSettings&);
+    void sendSettings (uint64_t toUid, const TrackSettings&);
     // a clip list for that track is still on its way (its clip edits wait for it, so the clip numbers agree)
     bool sendingClipsTo (uint64_t uid) const
     {

@@ -247,6 +247,9 @@ private:
     // Any track's sync to Bitwig (this window's own or another's), set from here.
     bool trackSynced (uint64_t uid) const;
     void setTrackSynced (uint64_t uid, bool synced);
+    // the settings of the track shown here (this window's own, or the other track being edited here)
+    TrackSettings shownSettings() const;
+    void changeShownSettings (const std::function<void (TrackSettings&)>& change);
     staffpaper::Clef clefTarget (juce::String& where);
     void showClefMenu();
     void showOverflowWindow();

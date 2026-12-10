@@ -196,6 +196,24 @@ void StaffPaperProcessor::timerCallback()
         else if (t >= 0) seekTo (t);
     }
 
+    // follow Bitwig's time signature (independently of the tempo sync), also while the window is closed
+    if (project.followHostMeter && hostHasMeter.load())
+    {
+        const staffpaper::TimeSig host { hostNum.load(), hostDen.load() };
+        bool changed = false;
+        for (auto& c : project.clips)
+            if (c.score.timeSig != host)
+            {
+                c.score.timeSig = host;
+                changed = true;
+            }
+        if (changed)
+        {
+            projectChanged();
+            meterChanged.store (true);
+        }
+    }
+
     // notes typed on our staff in another window sound here, on our instrument
     if (std::vector<int> notes; true)
         if (int ch = 1; bus.takeAudition (notes, ch)) audition (notes, ch); // that window's own hear settings decided
@@ -215,6 +233,7 @@ void StaffPaperProcessor::timerCallback()
     st.running = hostPlaying.load();
     st.clockOriginMs = synced ? -1.0 : clockOriginMs.load();
     st.allPlayAtMs = allPlayAtMs;
+    st.ownTempo = ownTempo.load();
     bus.publishStatus (st);
 
     // an edit another window made to one of our clips
@@ -274,6 +293,16 @@ void StaffPaperProcessor::timerCallback()
         bus.finishEdit();
         if (ok && onClipReceived) onClipReceived();
     }
+    else if (bus.peekEdit (clip, text) && clip == kSettingsMail)
+    {
+        // our settings, changed in another window
+        if (TrackSettings t; t.fromText (text))
+        {
+            applySettings (t);
+            syncChanged.store (true); // the window shows them
+        }
+        bus.finishEdit();
+    }
     else if (bus.peekEdit (clip, text))
     {
         staffpaper::Score s;
@@ -305,6 +334,62 @@ void StaffPaperProcessor::sendClipList (uint64_t toUid, const staffpaper::Projec
     for (auto it = outbox.begin(); it != outbox.end();)
         it = (it->uid == toUid && it->code == kClipsMail) ? outbox.erase (it) : std::next (it);
     outbox.push_back ({ toUid, kClipsMail, changed.toText() });
+}
+
+std::string TrackSettings::toText() const
+{
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "%.3f %d %d %d %d %d %.3f", tempo, (int) cueOnly, (int) followMeter, (int) midiThru,
+                   (int) audition, (int) auditionMove, offsetBars);
+    return buf;
+}
+
+bool TrackSettings::fromText (const std::string& text)
+{
+    int c = 0, m = 0, t = 0, a = 0, am = 0;
+    double bpm = 0, off = 0;
+    if (std::sscanf (text.c_str(), "%lf %d %d %d %d %d %lf", &bpm, &c, &m, &t, &a, &am, &off) != 7) return false;
+    tempo = juce::jlimit (20.0, 400.0, bpm);
+    cueOnly = c != 0;
+    followMeter = m != 0;
+    midiThru = t != 0;
+    audition = a != 0;
+    auditionMove = am != 0;
+    offsetBars = std::max (0.0, off);
+    return true;
+}
+
+TrackSettings StaffPaperProcessor::settings() const
+{
+    TrackSettings t;
+    t.tempo = ownTempo.load();
+    t.cueOnly = project.cueOnly;
+    t.followMeter = project.followHostMeter;
+    t.midiThru = project.midiThru;
+    t.audition = project.audition;
+    t.auditionMove = project.auditionMove;
+    t.offsetBars = project.offsetBars;
+    return t;
+}
+
+void StaffPaperProcessor::applySettings (const TrackSettings& t)
+{
+    ownTempo.store (t.tempo);
+    project.cueOnly = t.cueOnly;
+    project.followHostMeter = t.followMeter;
+    project.midiThru = t.midiThru;
+    project.audition = t.audition;
+    project.auditionMove = t.auditionMove;
+    project.offsetBars = t.offsetBars;
+    projectChanged();
+}
+
+void StaffPaperProcessor::sendSettings (uint64_t toUid, const TrackSettings& t)
+{
+    // only the newest settings for a track are worth sending
+    for (auto it = outbox.begin(); it != outbox.end();)
+        it = (it->uid == toUid && it->code == kSettingsMail) ? outbox.erase (it) : std::next (it);
+    outbox.push_back ({ toUid, kSettingsMail, t.toText() });
 }
 
 void StaffPaperProcessor::launchOther (uint64_t uid, uint32_t clipId, bool start)

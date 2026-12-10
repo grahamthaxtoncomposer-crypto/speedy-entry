@@ -575,10 +575,14 @@ struct SettingsPanel : public Panel
     std::function<void()> onChanged;
     std::function<bool()> getMidiEntry;
     std::function<void (bool)> setMidiEntry;
+    // the track shown: its clip's playback (or all its clips') and its own settings
+    std::function<void (const std::function<void (PlaybackSettings&)>&, bool allClips)> applyPlayback;
+    std::function<void (const std::function<void (TrackSettings&)>&)> changeTrack;
 
-    SettingsPanel (StaffPaperProcessor& p, juce::Colour b, juce::Colour f) : Panel ("Playback settings", b, f), proc (p)
+    SettingsPanel (StaffPaperProcessor& p, juce::Colour b, juce::Colour f, const juce::String& title,
+                   const PlaybackSettings& pb, const TrackSettings& track)
+        : Panel (title, b, f), proc (p)
     {
-        auto& pb = proc.project.current().score.playback;
         addRow ("Ordinary notes length (%)", 30, 100, pb.normalLength * 100, [] (PlaybackSettings& s, double v) { s.normalLength = v / 100; });
         addRow ("Staccato length (%)", 10, 90, pb.staccatoLength * 100, [] (PlaybackSettings& s, double v) { s.staccatoLength = v / 100; });
         addRow ("Staccato velocity change", -40, 20, pb.staccatoVelocity, [] (PlaybackSettings& s, double v) { s.staccatoVelocity = (int) v; });
@@ -600,17 +604,23 @@ struct SettingsPanel : public Panel
             t->setColour (juce::ToggleButton::tickDisabledColourId, f.withAlpha (0.5f));
             addAndMakeVisible (*t);
         }
-        midiThru.setToggleState (proc.project.midiThru, juce::dontSendNotification);
-        midiThru.onClick = [this] { proc.project.midiThru = midiThru.getToggleState(); changed(); };
+        midiThru.setToggleState (track.midiThru, juce::dontSendNotification);
+        midiThru.onClick = [this] {
+            const bool on = midiThru.getToggleState();
+            if (changeTrack) changeTrack ([on] (TrackSettings& t) { t.midiThru = on; });
+        };
         midiEntry.onClick = [this] { if (setMidiEntry) setMidiEntry (midiEntry.getToggleState()); };
 
         offsetLabel.setText ("Song clip starts at Bitwig bar", juce::dontSendNotification);
         offsetLabel.setColour (juce::Label::textColourId, f);
         offset.setRange (1, 999, 1);
-        offset.setValue (proc.project.offsetBars + 1, juce::dontSendNotification);
+        offset.setValue (track.offsetBars + 1, juce::dontSendNotification);
         offset.setSliderStyle (juce::Slider::IncDecButtons);
         offset.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 60, 24);
-        offset.onValueChange = [this] { proc.project.offsetBars = offset.getValue() - 1; changed(); };
+        offset.onValueChange = [this] {
+            const double bars = offset.getValue() - 1;
+            if (changeTrack) changeTrack ([bars] (TrackSettings& t) { t.offsetBars = bars; });
+        };
         addAndMakeVisible (offsetLabel);
         addAndMakeVisible (offset);
 
@@ -685,11 +695,8 @@ struct SettingsPanel : public Panel
         r.slider->setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 22);
         auto* s = r.slider.get();
         s->onValueChange = [this, s, apply] {
-            if (allClips.getToggleState())
-                for (auto& c : proc.project.clips) apply (c.score.playback, s->getValue());
-            else
-                apply (proc.project.current().score.playback, s->getValue());
-            changed();
+            const double v = s->getValue();
+            if (applyPlayback) applyPlayback ([apply, v] (PlaybackSettings& pb) { apply (pb, v); }, allClips.getToggleState());
         };
         addAndMakeVisible (*r.label);
         addAndMakeVisible (*r.slider);
@@ -1305,13 +1312,21 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     redoButton.onClick = [this] { runCommand (Command::Redo); };
     hearButton.setClickingTogglesState (true);
     hearButton.setTooltip ("Hear notes: play each note once, short, as you enter it");
-    hearButton.onClick = [this] { proc.project.audition = hearButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
+    hearButton.onClick = [this] {
+        const bool on = hearButton.getToggleState();
+        changeShownSettings ([on] (TrackSettings& t) { t.audition = on; });
+        staff.grabKeyboardFocus();
+    };
     // the two hear buttons: the same speaker, one with a note (as you enter), one with an up-down arrow (as you move)
     hearButton.setBadge (Icon::NoteBadge);
     hearMoveButton.setBadge (Icon::UpDown);
     hearMoveButton.setClickingTogglesState (true);
     hearMoveButton.setTooltip ("Hear the insertion bar: play the pitch you move to as you go up or down the staff");
-    hearMoveButton.onClick = [this] { proc.project.auditionMove = hearMoveButton.getToggleState(); edited(); staff.grabKeyboardFocus(); };
+    hearMoveButton.onClick = [this] {
+        const bool on = hearMoveButton.getToggleState();
+        changeShownSettings ([on] (TrackSettings& t) { t.auditionMove = on; });
+        staff.grabKeyboardFocus();
+    };
     hearButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     hearMoveButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
     importButton.setTooltip ("Import a MusicXML or MIDI file (from Dorico, Sibelius, MuseScore, Finale...)");
@@ -1363,7 +1378,11 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     tempoSlider.setNumDecimalPlacesToDisplay (1);
     tempoSlider.setVelocityBasedMode (true);
     tempoSlider.setTooltip ("Tempo: drag, or double-click to type it (set by Bitwig while Tempo is synced)");
-    tempoSlider.onValueChange = [this] { proc.ownTempo.store (tempoSlider.getValue()); };
+    // the tempo of the track shown (its own, while it doesn't follow Bitwig)
+    tempoSlider.onValueChange = [this] {
+        const double bpm = tempoSlider.getValue();
+        changeShownSettings ([bpm] (TrackSettings& t) { t.tempo = bpm; });
+    };
     tempoSync.setClickingTogglesState (true);
     meterSync.setClickingTogglesState (true);
     meterSync.setGlyph (juce::String::charToString (Glyph::timeSig0 + 4) + "\n" + juce::String::charToString (Glyph::timeSig0 + 4), 0, 0);
@@ -1377,14 +1396,12 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     cueButton.setClickingTogglesState (true);
     cueButton.setBadge (Icon::Play);
     cueButton.onClick = [this] {
-        proc.project.cueOnly = cueButton.getToggleState();
-        edited();
-        refreshToolbar();
+        const bool on = cueButton.getToggleState();
+        changeShownSettings ([on] (TrackSettings& t) { t.cueOnly = on; });
     };
     meterSync.onClick = [this] {
-        proc.project.followHostMeter = meterSync.getToggleState();
-        edited();
-        refreshToolbar();
+        const bool on = meterSync.getToggleState();
+        changeShownSettings ([on] (TrackSettings& t) { t.followMeter = on; });
     };
 
     // tools
@@ -1504,8 +1521,13 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     };
     staff.onWindowCommand = [this] (Command c) {
         if (c == Command::ShowCommands) { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showCommandsWindow(); }
-        if (c == Command::PrevClip) selectClip (proc.project.selectedClip - 1);
-        if (c == Command::NextClip) selectClip (proc.project.selectedClip + 1);
+        // the clip before or after, on the track shown
+        if (c == Command::PrevClip || c == Command::NextClip)
+        {
+            const int step = c == Command::NextClip ? 1 : -1;
+            if (remote.active) editTrack (remote.uid, remote.clip + step);
+            else selectClip (proc.project.selectedClip + step);
+        }
         if (c == Command::KeyMenu) showKeyMenu();
         if (c == Command::MoveLayers) showMoveLayersWindow();
         if (c == Command::MeterDialog) showMeterWindow();
@@ -1673,12 +1695,12 @@ void StaffPaperEditor::bindEditor()
     };
     // notes sound on the instrument of the track they are written on: another track's on its own instrument
     editor->onAudition = [this] (const std::vector<int>& notes, int channel) {
-        if (! proc.project.audition) return;
+        if (! shownSettings().audition) return;
         if (remote.active) proc.bus.requestAudition (remote.uid, notes, channel);
         else proc.audition (notes, channel);
     };
     editor->onCursorPitch = [this] (int midi, int channel) {
-        if (! proc.project.auditionMove) return;
+        if (! shownSettings().auditionMove) return;
         if (remote.active) proc.bus.requestAudition (remote.uid, { midi }, channel);
         else proc.audition ({ midi }, channel);
     };
@@ -1779,23 +1801,27 @@ void StaffPaperEditor::applyTheme()
 void StaffPaperEditor::refreshToolbar()
 {
     refreshColourButton();
-    const bool own = ! proc.project.followHostTempo;
-    {
-        const bool shownSynced = trackSynced (remote.active ? remote.uid : proc.scoreUid);
-        const juce::String whose = remote.active ? remote.label + ": " : juce::String();
-        tempoSync.setToggleState (shownSynced, juce::dontSendNotification);
-        tempoSync.setTooltip (whose + (shownSynced ? "Tempo: Bitwig (click to use its own play buttons and BPM)"
-                                                   : "Tempo: own (click to follow Bitwig's transport and tempo)"));
-    }
-    meterSync.setToggleState (proc.project.followHostMeter, juce::dontSendNotification);
-    meterSync.setTooltip (proc.project.followHostMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)");
-    cueButton.setToggleState (proc.project.cueOnly, juce::dontSendNotification);
-    cueButton.setEnabled (! own);
-    cueButton.setTooltip (proc.project.cueOnly ? "Start: cued clips only (Bitwig's Play starts the clips you launched; click to start with Bitwig)"
-                                               : "Start: with Bitwig (Bitwig's Play starts the song clip; click to start only cued clips)");
-    tempoSlider.setEnabled (own);
-    hearButton.setToggleState (proc.project.audition, juce::dontSendNotification);
-    hearMoveButton.setToggleState (proc.project.auditionMove, juce::dontSendNotification);
+    // every setting here is the shown track's: this window's own, or the other track being edited here
+    const bool shownSynced = trackSynced (remote.active ? remote.uid : proc.scoreUid);
+    const auto set = shownSettings();
+    const juce::String whose = remote.active ? remote.label + ": " : juce::String();
+    tempoSync.setToggleState (shownSynced, juce::dontSendNotification);
+    tempoSync.setTooltip (whose + (shownSynced ? "Tempo: Bitwig (click to use its own play buttons and BPM)"
+                                               : "Tempo: own (click to follow Bitwig's transport and tempo)"));
+    meterSync.setToggleState (set.followMeter, juce::dontSendNotification);
+    meterSync.setTooltip (whose + (set.followMeter ? "Time signature: Bitwig's (click to let each clip keep its own)" : "Time signature: each clip's own (click to take Bitwig's)"));
+    cueButton.setToggleState (set.cueOnly, juce::dontSendNotification);
+    cueButton.setEnabled (shownSynced);
+    cueButton.setTooltip (whose + (set.cueOnly ? "Start: cued clips only (Bitwig's Play starts the clips you launched; click to start with Bitwig)"
+                                               : "Start: with Bitwig (Bitwig's Play starts the song clip; click to start only cued clips)"));
+    tempoSlider.setEnabled (! shownSynced);
+    tempoSlider.setTooltip (whose + "Tempo: drag, or double-click to type it (set by Bitwig while Tempo is synced)");
+    if (! tempoSlider.isMouseButtonDown())
+        tempoSlider.setValue (shownSynced ? proc.hostTempo.load() : set.tempo, juce::dontSendNotification);
+    hearButton.setToggleState (set.audition, juce::dontSendNotification);
+    hearMoveButton.setToggleState (set.auditionMove, juce::dontSendNotification);
+    hearButton.setTooltip (whose + "Hear notes: play each note once, short, as you enter it");
+    hearMoveButton.setTooltip (whose + "Hear the insertion bar: play the pitch you move to as you go up or down the staff");
     entryTool.setToggleState (proc.tool == 0, juce::dontSendNotification);
     selectTool.setToggleState (proc.tool == 1, juce::dontSendNotification);
     customButton.setToggleState (customShown, juce::dontSendNotification);
@@ -2764,9 +2790,28 @@ void StaffPaperEditor::showSettings()
 {
     if (editor && editor->overflowPending()) return;
     const auto& p = look.palette();
-    auto panel = std::make_unique<SettingsPanel> (proc, p.panel, p.ink);
+    // the settings of the track shown: this window's own, or the other track being edited here
+    auto panel = std::make_unique<SettingsPanel> (proc, p.panel, p.ink,
+                                                  remote.active ? "Playback settings: " + remote.label : juce::String ("Playback settings"),
+                                                  shownScore().playback, shownSettings());
     panel->onClose = [this] { overlay.reset(); staff.grabKeyboardFocus(); };
     panel->onChanged = [this] { edited(); };
+    panel->changeTrack = [this] (const std::function<void (TrackSettings&)>& f) { changeShownSettings (f); };
+    panel->applyPlayback = [this] (const std::function<void (PlaybackSettings&)>& f, bool all) {
+        f (shownScore().playback);
+        if (all && ! remote.active)
+            for (auto& c : proc.project.clips) f (c.score.playback);
+        if (all && remote.active)
+            if (auto it = peerProjects.find (remote.uid); it != peerProjects.end() && it->second.ok)
+            {
+                // the other track's whole clip list, with the clip shown as it is here
+                auto& prj = it->second.project;
+                for (auto& c : prj.clips) f (c.score.playback);
+                if (remote.clip >= 0 && remote.clip < (int) prj.clips.size()) prj.clips[(size_t) remote.clip].score = remote.score;
+                proc.sendClipList (remote.uid, prj);
+            }
+        edited();
+    };
     panel->getMidiEntry = [this] { return editor && editor->midiEntry; };
     panel->setMidiEntry = [this] (bool on) { if (editor) editor->midiEntry = on; };
     panel->setOverflow = [this] (int o) {
@@ -2812,6 +2857,56 @@ void StaffPaperEditor::setTrackSynced (uint64_t uid, bool synced)
     // shown here at once; that track's own status follows
     for (auto& p : peerList)
         if (p.uid == uid) p.status.synced = synced;
+}
+
+TrackSettings StaffPaperEditor::shownSettings() const
+{
+    if (remote.active)
+    {
+        TrackSettings t;
+        if (const auto it = peerProjects.find (remote.uid); it != peerProjects.end() && it->second.ok)
+        {
+            const auto& p = it->second.project;
+            t.cueOnly = p.cueOnly;
+            t.followMeter = p.followHostMeter;
+            t.midiThru = p.midiThru;
+            t.audition = p.audition;
+            t.auditionMove = p.auditionMove;
+            t.offsetBars = p.offsetBars;
+        }
+        for (const auto& p : peerList)
+            if (p.uid == remote.uid) t.tempo = p.status.ownTempo;
+        return t;
+    }
+    return proc.settings();
+}
+
+void StaffPaperEditor::changeShownSettings (const std::function<void (TrackSettings&)>& change)
+{
+    auto t = shownSettings();
+    change (t);
+    if (! remote.active)
+    {
+        proc.applySettings (t);
+        refreshToolbar();
+        return;
+    }
+    // shown here at once; that track's own project and status follow
+    auto it = peerProjects.find (remote.uid);
+    if (it == peerProjects.end() || ! it->second.ok) { refreshToolbar(); return; } // not read yet: nothing to change
+    {
+        auto& p = it->second.project;
+        p.cueOnly = t.cueOnly;
+        p.followHostMeter = t.followMeter;
+        p.midiThru = t.midiThru;
+        p.audition = t.audition;
+        p.auditionMove = t.auditionMove;
+        p.offsetBars = t.offsetBars;
+    }
+    for (auto& p : peerList)
+        if (p.uid == remote.uid) p.status.ownTempo = t.tempo;
+    proc.sendSettings (remote.uid, t);
+    refreshToolbar();
 }
 
 void StaffPaperEditor::refreshColourButton()
@@ -3411,24 +3506,22 @@ void StaffPaperEditor::timerCallback()
     }
     updateHint();
     updateTrackStrip();
-    // follow Bitwig's meter (independently of the tempo sync)
-    if (proc.project.followHostMeter && proc.hostHasMeter.load())
+    // our clips took Bitwig's time signature (the processor follows it, also while this window is closed)
+    if (proc.meterChanged.exchange (false) && ! remote.active)
     {
-        const TimeSig host { proc.hostNum.load(), proc.hostDen.load() };
-        bool changed = false;
-        for (auto& c : proc.project.clips)
-            if (c.score.timeSig != host)
-            {
-                c.score.timeSig = host;
-                changed = true;
-            }
-        if (changed) edited();
+        clips.repaint();
+        staff.repaint();
     }
     if (proc.colourChanged) { proc.colourChanged = false; applyTheme(); }
-    if (proc.syncChanged.exchange (false)) refreshToolbar(); // another window turned our sync on or off
+    if (proc.syncChanged.exchange (false)) refreshToolbar(); // another window changed our sync or settings
     if (remote.active && timerTicks % 6 == 0) refreshToolbar(); // the other track's sync can change too
-    if (proc.project.followHostTempo && std::abs (tempoSlider.getValue() - proc.hostTempo.load()) > 0.05)
-        tempoSlider.setValue (proc.hostTempo.load(), juce::dontSendNotification);
+    // the tempo of the track shown: Bitwig's while it is synced, else its own
+    if (! tempoSlider.isMouseButtonDown())
+    {
+        const uint64_t shownUid = remote.active ? remote.uid : proc.scoreUid;
+        const double bpm = trackSynced (shownUid) ? proc.hostTempo.load() : shownSettings().tempo;
+        if (std::abs (tempoSlider.getValue() - bpm) > 0.05) tempoSlider.setValue (bpm, juce::dontSendNotification);
+    }
 
     const int pc = proc.playheadClip.load();
     const double t = proc.playheadTick.load();
@@ -4002,7 +4095,11 @@ void StaffPaperEditor::showTracksMenu()
 
 void StaffPaperEditor::exportMusicXml()
 {
-    const auto& clip = proc.project.current();
+    // the clip shown, of whichever track
+    const auto prj = shownProject();
+    const int shown = juce::jlimit (0, juce::jmax (0, (int) prj.clips.size() - 1), shownClip());
+    if (prj.clips.empty()) return;
+    const auto clip = prj.clips[(size_t) shown];
     auto name = juce::File::createLegalFileName (juce::String (clip.name));
     if (name.isEmpty()) name = "Clip";
     const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (name + (exportAsMxl ? ".mxl" : ".musicxml"));
@@ -4010,12 +4107,11 @@ void StaffPaperEditor::exportMusicXml()
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [safe] (const juce::FileChooser& fc) {
+                          [safe, c = clip] (const juce::FileChooser& fc) {
                               if (! safe) return;
                               auto f = fc.getResult();
                               if (f == juce::File()) return;
                               if (! f.hasFileExtension ("musicxml;mxl;xml")) f = f.withFileExtension ("musicxml");
-                              const auto& c = safe->proc.project.current();
                               const auto xml = toMusicXml (c.score, c.name, PLUGIN_DISPLAY_NAME);
                               bool ok = false;
                               if (f.hasFileExtension ("mxl"))
@@ -4435,6 +4531,14 @@ int StaffPaperEditor::addImportedClips (std::vector<Clip> incoming)
     auto& prj = proc.project;
     const int count = (int) incoming.size();
     if (count == 0) return 0;
+    if (remote.active)
+    {
+        // into the track shown: the clips go to that track, at the end of its list
+        for (const auto& c : incoming) proc.sendClip (remote.uid, c);
+        if (count > 1) importNote = "each part is a clip on " + remote.label + " (right-click a clip to move it to another track)";
+        clips.repaint();
+        return count;
+    }
     // several parts: each one is a clip here; a right-click on a clip moves or copies it to another track
     if (count > 1) importNote = "each part is a clip here (right-click a clip to move it to another track)";
     const int first = (int) prj.clips.size();

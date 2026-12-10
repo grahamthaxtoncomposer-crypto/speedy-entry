@@ -39,6 +39,10 @@ see `resources/fonts/OFL.txt`).
   strip then shows that track's clips and everything works on them as in
   its own window (play, stop, cue, play modes, rename, New, Delete,
   Duplicate, Split...), and the notes you type sound on its instrument.
+  The toolbar and Playback settings then belong to that track too: tempo,
+  sync, time signature follow, Start mode, the hear buttons, MIDI through,
+  the song clip's start bar and the playback lengths and velocities. Next /
+  previous clip, MusicXML export and import also work on the track shown.
   Copies find
   each other through a small block of shared memory, also across separate
   plug-in processes and between the CLAP and VST3 builds.
