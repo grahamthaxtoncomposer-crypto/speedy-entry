@@ -2846,8 +2846,12 @@ bool StaffPaperEditor::trackSynced (uint64_t uid) const
 
 void StaffPaperEditor::setTrackSynced (uint64_t uid, bool synced)
 {
+    if (synced)
+        for (auto& p : peerProjects)
+            if (p.first == uid) p.second.project.followTrack = 0; // Bitwig leads it now (that track drops its leader too)
     if (uid == proc.scoreUid)
     {
+        if (synced) proc.project.followTrack = 0;
         proc.project.followHostTempo = synced;
         if (synced) proc.stopOwnAlone();
         edited();
@@ -2859,12 +2863,12 @@ void StaffPaperEditor::setTrackSynced (uint64_t uid, bool synced)
         if (p.uid == uid) p.status.synced = synced;
 }
 
-TrackSettings StaffPaperEditor::shownSettings() const
+TrackSettings StaffPaperEditor::settingsOf (uint64_t uid) const
 {
-    if (remote.active)
+    if (uid != proc.scoreUid)
     {
         TrackSettings t;
-        if (const auto it = peerProjects.find (remote.uid); it != peerProjects.end() && it->second.ok)
+        if (const auto it = peerProjects.find (uid); it != peerProjects.end() && it->second.ok)
         {
             const auto& p = it->second.project;
             t.cueOnly = p.cueOnly;
@@ -2873,26 +2877,27 @@ TrackSettings StaffPaperEditor::shownSettings() const
             t.audition = p.audition;
             t.auditionMove = p.auditionMove;
             t.offsetBars = p.offsetBars;
+            t.follow = p.followTrack;
         }
         for (const auto& p : peerList)
-            if (p.uid == remote.uid) t.tempo = p.status.ownTempo;
+            if (p.uid == uid) t.tempo = p.status.ownTempo;
         return t;
     }
     return proc.settings();
 }
 
-void StaffPaperEditor::changeShownSettings (const std::function<void (TrackSettings&)>& change)
+void StaffPaperEditor::changeSettings (uint64_t uid, const std::function<void (TrackSettings&)>& change)
 {
-    auto t = shownSettings();
+    auto t = settingsOf (uid);
     change (t);
-    if (! remote.active)
+    if (uid == proc.scoreUid)
     {
         proc.applySettings (t);
         refreshToolbar();
         return;
     }
     // shown here at once; that track's own project and status follow
-    auto it = peerProjects.find (remote.uid);
+    auto it = peerProjects.find (uid);
     if (it == peerProjects.end() || ! it->second.ok) { refreshToolbar(); return; } // not read yet: nothing to change
     {
         auto& p = it->second.project;
@@ -2902,11 +2907,33 @@ void StaffPaperEditor::changeShownSettings (const std::function<void (TrackSetti
         p.audition = t.audition;
         p.auditionMove = t.auditionMove;
         p.offsetBars = t.offsetBars;
+        p.followTrack = t.follow;
     }
     for (auto& p : peerList)
-        if (p.uid == remote.uid) p.status.ownTempo = t.tempo;
-    proc.sendSettings (remote.uid, t);
+        if (p.uid == uid)
+        {
+            p.status.ownTempo = t.tempo;
+            if (t.follow != 0) p.status.synced = false;
+        }
+    proc.sendSettings (uid, t);
     refreshToolbar();
+}
+
+bool StaffPaperEditor::wouldCircle (uint64_t uid, uint64_t leader) const
+{
+    // up the chain of leaders from the new one: reaching this track would go round in a circle
+    for (int steps = 0; leader != 0 && steps < 64; ++steps)
+    {
+        if (leader == uid) return true;
+        leader = leaderOf (leader);
+    }
+    return false;
+}
+
+void StaffPaperEditor::setLeader (uint64_t uid, uint64_t leader)
+{
+    if (leader == uid || wouldCircle (uid, leader)) return;
+    changeSettings (uid, [leader] (TrackSettings& t) { t.follow = leader; });
 }
 
 void StaffPaperEditor::refreshColourButton()

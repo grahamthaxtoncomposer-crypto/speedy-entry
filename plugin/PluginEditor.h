@@ -248,8 +248,15 @@ private:
     bool trackSynced (uint64_t uid) const;
     void setTrackSynced (uint64_t uid, bool synced);
     // the settings of the track shown here (this window's own, or the other track being edited here)
-    TrackSettings shownSettings() const;
-    void changeShownSettings (const std::function<void (TrackSettings&)>& change);
+    TrackSettings shownSettings() const { return settingsOf (remote.active ? remote.uid : proc.scoreUid); }
+    void changeShownSettings (const std::function<void (TrackSettings&)>& change) { changeSettings (remote.active ? remote.uid : proc.scoreUid, change); }
+    // any track's settings (this window's own, or another track's)
+    TrackSettings settingsOf (uint64_t uid) const;
+    void changeSettings (uint64_t uid, const std::function<void (TrackSettings&)>& change);
+    // following another track: its tempo and play / stop
+    uint64_t leaderOf (uint64_t uid) const { return settingsOf (uid).follow; }
+    void setLeader (uint64_t uid, uint64_t leader);
+    bool wouldCircle (uint64_t uid, uint64_t leader) const;
     staffpaper::Clef clefTarget (juce::String& where);
     void showClefMenu();
     void showOverflowWindow();

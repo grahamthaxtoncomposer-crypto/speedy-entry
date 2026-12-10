@@ -1746,10 +1746,18 @@ static void testClipPlayModes()
     CHECK (q.clips[2].links.size() == 1 && q.clips[2].links[0].track == 0x123456789abcdef0ull && q.clips[2].links[0].clip == 77);
     CHECK (q.clips[1].id == p.clips[1].id);
     CHECK (q.toText() == p.toText());
+    {
+        // the track a track follows (version 9)
+        Project f = p;
+        f.followTrack = 0xfedcba9876543210ull;
+        Project g;
+        CHECK (Project::fromText (f.toText(), g, &err) && g.followTrack == 0xfedcba9876543210ull);
+    }
 
     // a version 7 project still reads: loop on and off, and ids are given
     std::string v7 = p.toText();
-    v7.replace (v7.find ("staffpaper-project 8"), 20, "staffpaper-project 7");
+    v7.replace (v7.find ("staffpaper-project 9"), 20, "staffpaper-project 7");
+    v7.erase (v7.find ("follow "), v7.find ('\n', v7.find ("follow ")) - v7.find ("follow ") + 1);
     for (size_t at; (at = v7.find ("clipplay")) != std::string::npos;)
         v7.erase (at, v7.find ('\n', at) - at + 1);
     CHECK (Project::fromText (v7, q, &err));

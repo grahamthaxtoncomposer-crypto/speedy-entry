@@ -47,6 +47,8 @@ public:
         double clockOriginMs = -1; // its own transport running: when its clock started (ClipBus::clockMs), else -1
         double allPlayAtMs = -1;   // the newest All play: when every track starts (-1: at the next measure of what plays)
         double ownTempo = 120;     // its own BPM (the tempo while not synced)
+        double bpm = 120;          // the tempo it plays at now (Bitwig's, a leader's, or its own)
+        double runStartMs = -1;    // playing: when it started (ClipBus::clockMs), else -1
     };
     // The time every instance on this computer agrees on (ms, also across processes).
     static double clockMs() { return juce::Time::getMillisecondCounterHiRes(); }

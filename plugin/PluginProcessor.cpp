@@ -173,7 +173,7 @@ void StaffPaperProcessor::timerCallback()
         {
             // another window turned this track's sync on or off
             project.followHostTempo = std::lround (ClipBus::kSetSync - t) == 1;
-            if (project.followHostTempo) stopOwnAlone();
+            if (project.followHostTempo) { stopOwnAlone(); project.followTrack = 0; } // Bitwig leads it now
             projectChanged();
             syncChanged.store (true);
         }
@@ -194,6 +194,27 @@ void StaffPaperProcessor::timerCallback()
         else if (synced) {}
         else if (t == ClipBus::kToggleAlone) togglePlayAlone();
         else if (t >= 0) seekTo (t);
+    }
+
+    // following another track: its tempo, and it starts and stops this one (the time signature stays our own)
+    if (project.followTrack != 0)
+    {
+        for (const auto& p : bus.peers())
+            if (p.uid == project.followTrack)
+            {
+                if (project.followHostTempo) { project.followHostTempo = false; projectChanged(); syncChanged.store (true); }
+                if (std::abs (ownTempo.load() - p.status.bpm) > 0.001) ownTempo.store (juce::jlimit (20.0, 400.0, p.status.bpm));
+                const bool running = p.status.running;
+                if (running && ! leaderWasRunning && ! ownPlaying.load())
+                {
+                    // just started: with it, from our playhead, caught up to when it began
+                    const double since = ClipBus::clockMs() - p.status.runStartMs;
+                    startOwn (p.status.runStartMs >= 0 && since < 1000.0 ? p.status.runStartMs : -1.0);
+                }
+                else if (! running && leaderWasRunning && ownPlaying.load())
+                    stopOwnAlone();
+                leaderWasRunning = running;
+            }
     }
 
     // follow Bitwig's time signature (independently of the tempo sync), also while the window is closed
@@ -234,6 +255,8 @@ void StaffPaperProcessor::timerCallback()
     st.clockOriginMs = synced ? -1.0 : clockOriginMs.load();
     st.allPlayAtMs = allPlayAtMs;
     st.ownTempo = ownTempo.load();
+    st.bpm = hostTempo.load();
+    st.runStartMs = runStartMs.load();
     bus.publishStatus (st);
 
     // an edit another window made to one of our clips
@@ -339,8 +362,8 @@ void StaffPaperProcessor::sendClipList (uint64_t toUid, const staffpaper::Projec
 std::string TrackSettings::toText() const
 {
     char buf[160];
-    std::snprintf (buf, sizeof buf, "%.3f %d %d %d %d %d %.3f", tempo, (int) cueOnly, (int) followMeter, (int) midiThru,
-                   (int) audition, (int) auditionMove, offsetBars);
+    std::snprintf (buf, sizeof buf, "%.3f %d %d %d %d %d %.3f %llu", tempo, (int) cueOnly, (int) followMeter, (int) midiThru,
+                   (int) audition, (int) auditionMove, offsetBars, (unsigned long long) follow);
     return buf;
 }
 
@@ -348,7 +371,9 @@ bool TrackSettings::fromText (const std::string& text)
 {
     int c = 0, m = 0, t = 0, a = 0, am = 0;
     double bpm = 0, off = 0;
-    if (std::sscanf (text.c_str(), "%lf %d %d %d %d %d %lf", &bpm, &c, &m, &t, &a, &am, &off) != 7) return false;
+    unsigned long long f = 0;
+    if (std::sscanf (text.c_str(), "%lf %d %d %d %d %d %lf %llu", &bpm, &c, &m, &t, &a, &am, &off, &f) < 7) return false;
+    follow = (uint64_t) f;
     tempo = juce::jlimit (20.0, 400.0, bpm);
     cueOnly = c != 0;
     followMeter = m != 0;
@@ -369,6 +394,7 @@ TrackSettings StaffPaperProcessor::settings() const
     t.audition = project.audition;
     t.auditionMove = project.auditionMove;
     t.offsetBars = project.offsetBars;
+    t.follow = project.followTrack;
     return t;
 }
 
@@ -381,6 +407,13 @@ void StaffPaperProcessor::applySettings (const TrackSettings& t)
     project.audition = t.audition;
     project.auditionMove = t.auditionMove;
     project.offsetBars = t.offsetBars;
+    if (t.follow != project.followTrack)
+    {
+        project.followTrack = t.follow;
+        leaderWasRunning = false;
+        if (t.follow != 0) project.followHostTempo = false; // a follower runs on its own transport
+        syncChanged.store (true);
+    }
     projectChanged();
 }
 
@@ -875,6 +908,13 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         ownPlaying.store (true);
         playing = true;
         hostPlaying.store (true);
+        // a start that should have been a moment ago (a track it follows began then): catch up with it
+        if (const double late = nowMs - pendingStartMs; late > blockMs && late < 1000.0)
+        {
+            beat = ownBeat = ownBeat + late * bpm / 60000.0;
+            blockEnd = beat + n * bps;
+        }
+        runStartMs.store (std::min (nowMs, pendingStartMs)); // its followers catch up to the same moment
         const double origin = sharedOriginMs.load();
         clockOriginMs.store (origin >= 0 ? origin : pendingStartMs);
         gridBeat = std::max (0.0, (nowMs - clockOriginMs.load()) * bpm / 60000.0);
@@ -1103,6 +1143,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     if (! set->sync && playing) gridBeat += n * bps;
     if (! set->sync && playing) ownBeat = blockEnd;
     else if (! set->sync) ownBeat = beat;
+    if (playing && ! wasPlaying && runStartMs.load() < 0) runStartMs.store (nowMs);
+    if (! playing) runStartMs.store (-1.0);
     wasPlaying = playing;
 
     // ---- report for the UI

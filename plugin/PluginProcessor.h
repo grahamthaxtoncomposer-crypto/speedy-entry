@@ -31,6 +31,7 @@ struct TrackSettings
     double tempo = 120.0;
     bool cueOnly = false, followMeter = true, midiThru = false, audition = true, auditionMove = false;
     double offsetBars = 0;
+    uint64_t follow = 0; // the track it follows (tempo and play / stop), 0 = none
     std::string toText() const;
     bool fromText (const std::string&);
 };
@@ -214,7 +215,9 @@ private:
     // the clock: the first start anywhere starts at once and starts it; later starts wait for its next step
     std::atomic<double> startRequest { -2.0 };   // -3 cancel, -2 none, -1 start on the clock, >= 0 start then (ms)
     std::atomic<double> clockOriginMs { -1.0 };  // this track's own transport running: when its clock started
-    std::atomic<double> sharedOriginMs { -1.0 }; // the other unsynced tracks' clock (-1: none of them plays)
+    std::atomic<double> sharedOriginMs { -1.0 };
+    std::atomic<double> runStartMs { -1.0 };     // playing: when it started (ClipBus::clockMs)
+    bool leaderWasRunning = false;               // the track this one follows, at the last timer tick // the other unsynced tracks' clock (-1: none of them plays)
     double pendingStartMs = -1;  // audio thread: when this track starts
     int pendingStartClip = -3;   // with this clip (-3: the clip shown, or the cued one)
     double gridBeat = 0;         // beats since the clock started, at this track's tempo

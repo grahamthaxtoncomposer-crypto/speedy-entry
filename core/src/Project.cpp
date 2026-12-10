@@ -437,11 +437,13 @@ bool scoreFromText (const std::string& text, Score& out, std::string* error)
 std::string Project::toText() const
 {
     Writer w;
-    w.tok ("staffpaper-project").num (8).nl();
+    w.tok ("staffpaper-project").num (9).nl();
     w.tok ("settings").num (selectedClip).num (songClip).num ((int) quantize).num (followHostTempo)
         .num (followHostMeter).real (offsetBars).num (midiThru).nl();
     w.tok ("settings2").num (audition).num (auditionMove).num (cueOnly).nl();
     w.tok ("colours").num (colourNumber).num (selectNumber).nl();
+    // version 9: the track this one follows (its tempo and play / stop), 0 = none
+    w.tok ("follow").tok (std::to_string (followTrack)).nl();
     w.tok ("clips").num ((long long) clips.size()).nl();
     for (const auto& c : clips)
     {
@@ -463,7 +465,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     Project p;
     r.expect ("staffpaper-project");
     const auto pv = r.num();
-    if (pv < 1 || pv > 8) r.fail ("unsupported project version");
+    if (pv < 1 || pv > 9) r.fail ("unsupported project version");
     r.expect ("settings");
     p.selectedClip = (int) r.num();
     p.songClip = (int) r.num();
@@ -495,6 +497,13 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
         r.expect (pv == 4 ? "settings4" : "colours");
         p.colourNumber = (int) std::clamp<long long> (r.num(), 0, 19);
         p.selectNumber = (int) std::clamp<long long> (r.num(), 0, 19);
+    }
+    if (pv >= 9)
+    {
+        r.expect ("follow");
+        const auto t = r.tok();
+        try { p.followTrack = (uint64_t) std::stoull (t); }
+        catch (...) { p.followTrack = 0; }
     }
     r.expect ("clips");
     const auto nc = r.num();

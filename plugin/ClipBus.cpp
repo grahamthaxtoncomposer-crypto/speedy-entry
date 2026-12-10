@@ -92,6 +92,7 @@ struct ClipBus::Slot
     uint8_t ownRunning;               // its own transport is running
     double clockOriginMs, allPlayAtMs;
     double ownTempo;                  // its own BPM (used while not synced)
+    double bpm, runStartMs;           // the tempo it plays at; when it started playing (-1: stopped)
 
     // a seek request from anyone: the tick is written, then the count moves on
     std::atomic<uint32_t> seekGen;
@@ -217,7 +218,7 @@ void ClipBus::claim()
         seqWrite (s.statusSeq, [&] {
             s.name[0] = 0; s.colour = 0; s.playClip = -1; s.playTick = -1; s.playTickStopped = -1;
             s.transportGen = 0; s.synced = 1; s.transportPlaying = 0; s.launchedClip = -1; s.queuedClip = -2; s.ownRunning = 0;
-            s.clockOriginMs = -1; s.allPlayAtMs = -1; s.ownTempo = 120; });
+            s.clockOriginMs = -1; s.allPlayAtMs = -1; s.ownTempo = 120; s.bpm = 120; s.runStartMs = -1; });
         lastSeekGen = s.seekGen.load(); // old requests were for the slot's last owner
         lastAuditionGen = s.auditionGen;
         seqWrite (s.dataSeq, [&] { s.gen = ++myGen; s.dataLen = 0; });
@@ -282,6 +283,8 @@ void ClipBus::publishStatus (const Status& st)
         s->clockOriginMs = st.clockOriginMs;
         s->allPlayAtMs = st.allPlayAtMs;
         s->ownTempo = st.ownTempo;
+        s->bpm = st.bpm;
+        s->runStartMs = st.runStartMs;
     });
 }
 
@@ -341,12 +344,12 @@ std::vector<ClipBus::Peer> ClipBus::peers() const
         uint32_t tgen = 0;
         uint8_t synced = 1, tplaying = 0, running = 0;
         int32_t launched = -1, queued = -2;
-        double origin = -1, allAt = -1, bpm = 120;
+        double origin = -1, allAt = -1, bpm = 120, nowBpm = 120, runStart = -1;
         if (! seqRead (s.statusSeq, [&] {
                 std::memcpy (name, s.name, kName); colour = s.colour; clip = s.playClip; tick = s.playTick;
                 stoppedTick = s.playTickStopped; tgen = s.transportGen; synced = s.synced; tplaying = s.transportPlaying;
                 launched = s.launchedClip; queued = s.queuedClip; running = s.ownRunning;
-                origin = s.clockOriginMs; allAt = s.allPlayAtMs; bpm = s.ownTempo; }))
+                origin = s.clockOriginMs; allAt = s.allPlayAtMs; bpm = s.ownTempo; nowBpm = s.bpm; runStart = s.runStartMs; }))
             continue;
         p.status.playTickStopped = stoppedTick;
         p.status.transportGen = tgen;
@@ -358,6 +361,8 @@ std::vector<ClipBus::Peer> ClipBus::peers() const
         p.status.clockOriginMs = origin;
         p.status.allPlayAtMs = allAt;
         p.status.ownTempo = bpm;
+        p.status.bpm = nowBpm;
+        p.status.runStartMs = runStart;
         name[kName - 1] = 0;
         p.status.trackName = juce::String::fromUTF8 (name);
         p.status.colour = colour;
