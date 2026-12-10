@@ -1003,6 +1003,9 @@ struct MeterPanel : public juce::Component
         check();
     }
 
+    TimeSig shown;      // the last meter that read correctly: the preview keeps it while you type
+    juce::String shownText;
+
     void check()
     {
         TimeSig t;
@@ -1011,7 +1014,8 @@ struct MeterPanel : public juce::Component
         if (! valid) verdict = juce::String (juce::CharPointer_UTF8 (error.c_str()));
         else
         {
-            verdict = juce::String (juce::CharPointer_UTF8 ("= ")) + juce::String (t.num) + "/" + juce::String (t.den);
+            shown = t;
+            verdict = juce::String (t.num) + "/" + juce::String (t.den);
             if (! t.parts.empty())
             {
                 verdict << ", beamed ";
@@ -1035,6 +1039,11 @@ struct MeterPanel : public juce::Component
         return true;
     }
 
+    juce::Rectangle<int> previewArea() const
+    {
+        return card.reduced (20, 0).withTrimmedTop (58 + 44 + 14).withHeight (196);
+    }
+
     void paint (juce::Graphics& g) override
     {
         const auto& p = look.palette();
@@ -1050,9 +1059,29 @@ struct MeterPanel : public juce::Component
         g.setFont (HouseLook::uiFont (16.0f));
         g.drawText ("Time signature from measure " + juce::String (measure), card.reduced (20, 0).withHeight (52).withY (card.getY() + 6),
                     juce::Justification::centredLeft);
+
+        // The preview: a short staff with a clef and the time signature, drawn as the score draws it.
+        const auto box = previewArea().toFloat();
+        g.setColour (p.page);
+        g.fillRoundedRectangle (box, 10.0f);
+        const float space = 20.0f;
+        const float middle = std::round (box.getCentreY());
+        const float left = box.getX() + 24.0f, right = box.getRight() - 24.0f;
+        const auto ink = valid ? p.ink : p.ink.withAlpha (0.35f);
+        g.setColour (p.ink.withAlpha (0.6f));
+        for (int k = -2; k <= 2; ++k) g.fillRect (left, middle + k * space - 0.5f, right - left, 1.0f);
+        g.fillRect (right - 1.0f, middle - 2 * space, 1.5f, 4 * space);
+        g.setColour (ink);
+        g.setFont (MusicFont::forStaffSpace (space));
+        g.drawSingleLineText (juce::String::charToString (Glyph::gClef), juce::roundToInt (left + space * 0.6f), juce::roundToInt (middle + space));
+        const float clefEnd = left + space * 3.6f;
+        const float w = timeSignatureWidth (shown, space);
+        const float x = std::max (clefEnd, std::min (clefEnd + space * 0.6f, right - w - space));
+        drawTimeSignature (g, shown, space, x, middle);
+
         g.setColour (valid ? p.ink : p.muted);
         g.setFont (HouseLook::uiFont (14.0f, false));
-        g.drawText (verdict, field.getBounds().translated (0, field.getHeight() + 8).withHeight (22), juce::Justification::centred);
+        g.drawText (verdict, previewArea().translated (0, previewArea().getHeight() + 8).withHeight (22), juce::Justification::centred);
         g.setColour (p.muted);
         g.setFont (HouseLook::uiFont (12.0f, false));
         g.drawFittedText (juce::String (juce::CharPointer_UTF8 (
@@ -1063,9 +1092,9 @@ struct MeterPanel : public juce::Component
 
     void resized() override
     {
-        card = getLocalBounds().withSizeKeepingCentre (std::min (480, getWidth() - 20), std::min (getHeight() - 10, 250));
+        card = getLocalBounds().withSizeKeepingCentre (std::min (560, getWidth() - 20), std::min (getHeight() - 10, 456));
         auto r = card.reduced (20, 0).withTrimmedTop (58);
-        field.setBounds (r.removeFromTop (40));
+        field.setBounds (r.removeFromTop (44));
         auto buttons = card.reduced (20, 14).removeFromBottom (32);
         cancel.setBounds (buttons.removeFromRight (100));
         buttons.removeFromRight (8);
