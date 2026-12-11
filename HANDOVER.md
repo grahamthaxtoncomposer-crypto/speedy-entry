@@ -1,0 +1,205 @@
+# Handover: "F--k you, Piano Roll!" (Bitwig notation plugin)
+
+Updated December 11, 2026, 4:30 PM Berlin (newest commit c2ba098). This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
+
+**How to use it:** attach this file (or point to it in the repo) and say: "Read HANDOVER.md first. It is the full brief and your working rules for this project."
+
+---
+
+## Part 1: Working rules
+
+### 1.1 Who you work for and how
+
+- The owner is **Graham**, a composer who used Finale for 25 years. Finale has been discontinued, and he prefers Bitwig to Dorico, so he is building his own staff-entry plugin for Bitwig.
+- He is not a programmer. He tests in Bitwig and reports back in short, quickly typed messages, and typos are normal. Read for intent.
+- Reply in plain, friendly sentences. Lead with what changed and what he should try. Don't talk about code unless he asks.
+- His rules in 2.4 are decisions he has already made, so don't ask him about them again. When a new ask can be read more than one way, start on the most likely reading and say which one you chose.
+- Never merge a pull request or delete a branch unless he asks.
+- He sometimes sends a message meant for another of his projects (vii°/V, AUv3:2) by mistake. If a request doesn't fit this plugin, ask before building it. "Do the thing" means the Mac install described in 1.4; in AUv3:2 it means an iPad install.
+- He declined screen access (computer use) for Claude. Don't ask again.
+
+### 1.2 Repository
+
+- GitHub: `grahamthaxtoncomposer-crypto/speedy-entry` (private).
+- Stack: C++17, CMake 3.22+, **JUCE** and **clap-juce-extensions** (both fetched by CMake), and the Bravura font (SIL OFL) for music symbols.
+- Formats: CLAP (his default), VST3 and a standalone app. Keep all three identical. When Graham says "VST", he means CLAP too.
+- The display name is set once, in `PLUGIN_DISPLAY_NAME` in `CMakeLists.txt`.
+
+### 1.3 Branches, pull requests and what is installed
+
+- **`claude/project-thread-3935ch` at c2ba098 is the newest code, and it contains every other branch.** It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
+- **Installed on Graham's Mac: c05cf5b** (Dec 11, 3:20 PM). It has everything except the loop bracket. **c2ba098 (the loop bracket) is not installed yet.** Graham installs it by saying "do the thing".
+- Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-11/152003/`.
+- Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from c2ba098.
+- `main` holds only the initial commit. `staff-tool-wip` and `wip-mark-handles` are old and already folded in, so leave them alone.
+
+**Other open threads (not finished, may have newer work on their own branches):**
+- **"Rework tool palette hierarchy and look"** is waiting for Graham to review the new My tools icon and the command palette design. Its last pushed state (f1ec91d) is already in 3935ch. Anything after that is not.
+- **"Change clefs on grand staff"** is waiting for Graham's answer about the grand staff clefs. Its last pushed state (e013893) is already in 3935ch. Anything after that is not.
+
+Check those two branches for newer commits before treating their features as done.
+
+### 1.4 Building and installing on Graham's Mac ("do the thing")
+
+His Mac is a **Mac mini M1 (Apple Silicon)** running macOS and **Bitwig 6.1**, with a **German Magic Keyboard** layout.
+
+**Build only in `~/Developer/speedy-entry`, never in `~/Documents`.** `~/Documents` syncs to iCloud Drive, which created " 2" duplicate files in the build and broke the installed plugin. After every install, check that the bundles contain no " 2" duplicates.
+
+"Do the thing" means: build, run core_tests, replace the .clap and .vst3, ad-hoc codesign, remove the quarantine flag, and check for duplicates. In this project it ran through a Remote Control session on his Mac (folder `~/Documents`, building in `~/Developer`). That session also keeps a running brief at `~/Documents/speedy-entry-brief.md` and records each install there.
+
+```sh
+cd ~/Developer/speedy-entry
+git fetch origin
+git checkout -B claude/project-thread-3935ch origin/claude/project-thread-3935ch
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build build --config Release --parallel 4 \
+      --target core_tests StaffPaper_CLAP StaffPaper_VST3 StaffPaper_Standalone
+./build/core_tests                               # must print "all core tests passed"
+
+ART=build/StaffPaper_artefacts/Release
+KEEP=~/Developer/replaced-plugins-$(date +%F)/$(date +%H%M%S); mkdir -p "$KEEP"
+mv ~/Library/Audio/Plug-Ins/CLAP/*Piano\ Roll*.clap "$KEEP"/ 2>/dev/null
+mv ~/Library/Audio/Plug-Ins/VST3/*Piano\ Roll*.vst3 "$KEEP"/ 2>/dev/null
+cp -R "$ART"/CLAP/*.clap ~/Library/Audio/Plug-Ins/CLAP/
+cp -R "$ART"/VST3/*.vst3 ~/Library/Audio/Plug-Ins/VST3/
+codesign --force --deep --sign - ~/Library/Audio/Plug-Ins/CLAP/*Piano\ Roll*.clap ~/Library/Audio/Plug-Ins/VST3/*Piano\ Roll*.vst3
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/*.clap ~/Library/Audio/Plug-Ins/VST3/*.vst3
+find ~/Library/Audio/Plug-Ins -name "* 2*"       # must print nothing
+```
+
+Graham then restarts Bitwig or rescans plugins. Tell him which commit is installed and what to try.
+
+**Checking without a Mac (Linux):**
+- Build and test: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target core_tests StaffPaper_Standalone && ./build/core_tests`.
+- Two-window tests: run two standalones under Xvfb, each with its own `HOME` and `STAFFPAPER_TRACK=Piano` or `Bass`, and with `FKYPR_FAKE_AUDIO=1`, which drives the audio from a timer. Use `xdotool` to click and `import` to screenshot. They find each other through shared memory, as in Bitwig.
+- Transport and loop tests: write a small console app (`juce_add_console_app`) that links the plugin sources and calls `processBlock` with a fake `AudioPlayHead`. Add it to CMake only temporarily and don't commit it.
+- CI (`.github/workflows/build.yml`) builds ad-hoc-signed Apple Silicon bundles and Linux core tests with notation renders.
+- clang gotcha: a string like `"\x92"` followed by a hex digit is rejected, so split the string.
+
+### 1.5 Code map
+
+| Path | What it holds |
+| --- | --- |
+| `core/` | The notation model, with no JUCE. `Score` (measures, notes, layers, marks, octave lines, **loop bracket**), `Editor` (all entry and editing commands, cursor, selection), `KeyMap` (key bindings, command traits), `Layout`, `Playback` (articulations, `playbackOrder`, `loopRange`), `Project` (clips, play modes, Go to passes, links, settings, **follow track**, file format), `MusicXml`/`MusicXmlImport`, `MidiImport`. Unit tests are in `tests/core_tests.cpp`. |
+| `plugin/PluginProcessor.*` | The audio and MIDI side: own transport and clock, sync, clip launching (Loop / Once / Next, passes, links), loop bracket playback, following a leader track, settings from other windows, MIDI out, saving state. |
+| `plugin/PluginEditor.*` | The window: top bar, tools, palettes, settings panel, dialogs, staff name menu, editing another track's clip (`remote`), and settings of the track shown (`settingsOf`/`changeSettings`). |
+| `plugin/StaffView.*` | Drawing the staves (and other tracks' staves) and handling the mouse, playheads and loop brackets. |
+| `plugin/ClipView.*` | The clip launcher strip (own track's or another track's clips). |
+| `plugin/TrackStrip.h` | The numbered track buttons above the clips. |
+| `plugin/ClipBus.*` | POSIX shared memory (`/fkypr.clipbus.5`) through which all instances, CLAP and VST3 and across processes, share status, project text, seeks, mail (clip edits, clip lists, settings) and auditions. |
+| `plugin/HouseLook.*`, `Widgets.*`, `NumberedColours.h`, `Glyphs.*` | The look (his house style), widgets and icons, the 19 numbered colours, Bravura glyphs. |
+| `tools/RenderCheck.cpp` | Renders sample scores to PNG. |
+
+**Format numbers (raise them when saved data changes, and keep reading older versions):** project format **9** (follow track), score format **8** (loop bracket). The shared-memory name is `/fkypr.clipbus.5`. Raise its number whenever the shared layout changes.
+
+**How other windows reach a track** (ClipBus seek codes and mail):
+- Seek codes: kToggleAlone -4, kStopClips -5, kCancelCue -6, kBackToSong -7, kSetColour -200-n, kSetSelection -300-n, kSetSync -400 (minus 1 means synced), and kLaunchMail -1000-(id*4 + start + 2*withLinks).
+- Mail codes: clip edits (clip index ≥ 0), kNewClipMail -2, kClipsMail -3 (the whole clip list), kSettingsMail -4 (tempo, start mode, meter follow, hear buttons, MIDI through, song clip offset, follow track).
+
+Cleanup still open: split the editor constructor, `resized()` and `drawEntry`, and replace the hard-coded layout pixels.
+
+### 1.6 Legal guardrail (important)
+
+Never use Finale's name, branding, wording, artwork, fonts or code anywhere visible in the product. Reproduce the workflow from public knowledge only. The tool is called **Entry**, not "Speedy". Button pictures are original drawings, never copied artwork. For an exact shortcut check, Finale's keymap is on his Mac at `/Applications/Finale.app/Contents/Resources/defaults.speedyentrykeymap.plist`. Read it for reference only and never ship it.
+
+---
+
+## Part 2: The brief
+
+### 2.1 What it is
+
+A CLAP/VST3 note-effect plugin for Bitwig. You write music on a staff with Finale-style keyboard entry (arrow keys for pitch, number keys for durations). The plugin plays it as MIDI into Graham's own instruments on the same track, in time with Bitwig or on its own clock. Each track with the plugin is one instance. All instances see each other as one full score, and any window can work on any track. It is built for **Bitwig only**: other hosts may run it, but anything that only works in Bitwig must be hidden there (`juce::PluginHostType`).
+
+Name: **"F--k you, Piano Roll!"**
+
+### 2.2 How Graham works
+
+- He enters pitches with **arrow keys and number keys only**, no MIDI keyboard. He used Finale's **default** keys and never customised them, so the defaults must match exactly (Mac, Finale 27). The German keyboard affects `+ = * /` and Shift+digit.
+- Muscle memory is the acceptance test.
+- His taste in playback is Classical-era practice ("how Mozart would use them") for slurs, staccato, accents and tenuto, with adjustable settings.
+- His goal for the full score: "it should feel like one program instead of a bunch of them chained together". Every control should work on whichever track is selected, from any window.
+
+### 2.3 What it does today
+
+Everything below is in c2ba098. Only the loop bracket is not installed yet.
+
+| Area | What's in |
+| --- | --- |
+| Tools | Three tools: **Entry**, **Selection**, and **My tools** (a wrench). Each has its own palette row. Palettes include notes (durations with a rest switch, dot, ties, tuplets, graces), accidentals, articulations, lines, dynamics, stems & beams, staff (clef, key, grand staff) and measure (including Delete measure). Graham's picks from the button picker are in the basics. |
+| Entry | Mac default Finale-style keys: 1-8 durations, arrows for pitch, `.` dot, `+`/`-` half steps, `9` respell, `*` accidental, `=`/`T` tie, Option+number tuplets, Option+Shift+number rests, Enter chord note, `;` grace, `` ` `` slashed grace, `/` beams, `L` stem, `[` `]` measures, Esc leaves or enters the entry frame, Shift+I insert. Four layers. The commands list is Cmd+K, and the key map is an editable text file. |
+| Staves | Any clef including octave clefs, single or grand staff (each staff's clef can be changed; turning the grand staff off and on again restores both staves), clef changes anywhere, notes crossing staves, a note spacing setting. |
+| Measures | Too-full box, adding measures past the end, compound and additive meters (the time signature box shows a live preview), key changes, Delete measure, and three ways to split a clip. |
+| Marks | Slurs, ties, staccato, tenuto, accent, dynamics, octave lines, and clef, key and time changes. Click to pick one, drag its handles, and press Delete to remove it. |
+| Selecting | Drag (snaps to the grid), Shift+arrows (extend by the grid step, or a measure on the measure grid), Cmd+A, copy, cut and paste, also between clips. |
+| Playback | Classical-style articulations (adjustable), dynamics set the starting velocity, a velocity lane with draw, line and curve tools, and hearing notes on entry and on move. |
+| Clips | A Bitwig-style launcher. Each clip's ▶ starts it (quantized), and pressing it again stops it. A click shows a clip, and a second click cues it. Play modes are **Loop / Once / Next** (song mode). **Go to with passes** sends each pass to a clip, the next clip, or Stop. **Links** start clips on other tracks together. Clips can also be renamed, reordered by hold-drag, moved or copied to another track, dragged out as MIDI (repeats and Next routes unrolled), and given a song clip. |
+| Full score | Every instance shows all tracks' staves. Clicking a staff (or a track button) edits that track from this window, with its clip strip, clip buttons, Split, colour, sync, tempo, settings, hear buttons, import/export and next/previous clip. Notes typed on another track sound on that track's instrument. |
+| Transport | **All play / All stop** for all instances. The first start anywhere is instant and starts the clock, and later starts wait for the next quantize step. All play starts each track from its playhead. Each track has its own sync (Bitwig's transport and tempo, or its own), settable from any window. Meter follow is separate. Playheads can be dragged, and a click on one starts or stops that track alone. The default quantize is a measure. |
+| Follow track | In the staff name menu, "Follow track (tempo, play and stop)": a track takes a leader track's tempo and starts and stops with it, apart from Bitwig, while its meter stays its own. Leaders can form chains, and the menu prevents circles. |
+| Loop bracket | The loop button next to All stop, or "Loop bracket" in any staff name menu, turns it on for any track. It starts over the selection, or else over 4 measures from the insertion bar. Drag the end handles to stretch it and the middle to move it. Passes (right-click) are "until switched off" or 2-16, and after them playback carries on. It can go on and off during playback and works apart from repeat signs. Its colour is the track's number minus 6. |
+| Import/Export | MusicXML (.musicxml/.xml/.mxl) and MIDI in; a file with several parts gives one clip per part (into the track shown). MusicXML, .mxl and MIDI out (the clip shown). |
+| Colours | 19 numbered colours per track, settable from any window. The selection colour is the track's number + 12, the playhead's the track's + 12, and the loop bracket's the track's - 6. Light and dark modes. |
+
+### 2.4 Graham's rules and preferences (already decided)
+
+**Look and layout**
+- House style from his **vii°/V** app: the Apple system font (SF Pro); body 15 px, small labels 10-11 px at weight 650-700, tabular figures. Dark palette: page #171916, panel #20231F, soft #2A2D28, lines #41443D, ink #F2F0E9, muted #A4A69C. 1 px borders, 10-14 px corners, controls 36-40 px tall. Light and dark modes.
+- Colours come from his **AUv3:2** app: 19 numbered colours, colour 1 = #B9EE73. Pickers are a circular strip of numbered swatches. Name colours by number ("Colour 7"), never by name.
+- Use the space well and keep margins even. No wasted empty bands and no divider lines.
+- Every command has a button, and each command sits in exactly one palette. Buttons are small pictures, never word icons. No pop-up tooltips: a hint line at the bottom left shows the button's name and shortcut.
+- Wording: "Delete", "time signature", "insertion bar", "measure". Use one wording throughout.
+
+**Colours**
+- A new instance takes the newest one's number + 3, else the next free one. No two instances ever share a colour. Bitwig's own track colour is ignored.
+- Selection is shown by colour only. Beams are coloured per note "like a flag".
+
+**Entry and editing**
+- The grid runs from free through 128th up to double whole, plus measure. Free is the classic Finale cursor. Any other grid gives a Dorico-style insertion bar that steps by the grid.
+- Too-full box: 1 tie into the next measure, 2 push to the end of the clip, 3 type a time signature, Esc to cancel. Leaving a measure fills it with rests.
+- Delete box: 1 turn into rests, 2 close the gap in the measure, 3 close the gap in the whole clip, Esc to cancel.
+- Shift+Up/Down moves through this track's staves and on into the next visible track's.
+- The accidentals palette has only Enharmonic, ♯, ♭, 𝄪, 𝄫 and ♮. Enharmonic never gives triple accidentals.
+- Octave lines change only the written position. They are added automatically past 3 ledger lines, and a deleted one isn't re-added.
+- Keys: the unsynced scale menu has the seven church modes only. Key sync is disabled because Bitwig doesn't pass its key to plugins.
+
+**Dynamics and velocity**
+- Dynamics set only the starting velocity. A velocity drawn in the lane beats a written dynamic. Velocities are copied note by note.
+
+**Clips, score and transport (Dec 8-11 decisions)**
+- The top transport is **All play / All stop** only. Rewind, Loop clip and the strip's own stop button were removed. Each clip has its own play/stop.
+- A clip's ▶ works without All play. Quantization only applies when something else (another track or Bitwig) is playing. The first play anywhere is instant.
+- The layout stays a single clip row that follows the track being edited.
+- Any track's clips, colour, sync and settings can be changed from any window.
+- Meter sync: a clip that **has music keeps its own time signature**, and only empty clips take Bitwig's. The hint line says so. Graham was offered "rewrite into the new meter" or "ask each time" as alternatives, and he hasn't asked for either.
+- Follow track syncs timing, not meter.
+- The loop bracket defaults to the colour 6 numbers to the left of the track's colour.
+
+### 2.5 Known limits
+
+- The plugin can't see Bitwig's own clips. Its clips live inside the plugin.
+- A plugin can't open or close another plugin's window in Bitwig, so editing another track happens in whichever window is open.
+- Bitwig doesn't pass its key to plugins, so Key sync is disabled.
+- A synced track's playhead can't move Bitwig's playhead. The loop bracket doesn't apply to the song clip on Bitwig's timeline, which follows Bitwig.
+- Following works between tracks on the same computer (shared memory). A follower lags its leader by at most a block when started alone, and is caught up from the leader's start time.
+- **Bluetooth gotcha:** with Bluetooth headphones as the audio input, macOS drops to 24 kHz and Bitwig keeps reloading plugins. The fix is Bitwig Settings > Audio > Input = None.
+- Track colour and name arrive only when Bitwig sends them.
+
+### 2.6 Open work and questions
+
+- **Not installed yet:** c2ba098 (the loop bracket).
+- The two pending threads in 1.3: the My tools icon and command palette review, and the grand staff clef question.
+- Unanswered older questions: strip symbols in release builds ("encrypt")? Push or Overwrite as the default for a too-full measure in Dorico mode?
+- Ideas not started: hairpins, picking a single note of a chord, selection filters, deleting the opening clef or signatures, diagonal hatching on other tracks' staves, and whether the 3-ledger-line octave point should be a setting.
+- A possible loop extra: choosing the bracket's colour (it is only a default now).
+- **Not wanted:** MIDI-mappable looper or transport controls, and the button highlight/swipe/record/trash/undo-flash ideas. Those were pasted from other projects by mistake.
+- Some day: a public installer (signed and notarised). Windows only after the Mac build is fully proven.
+- Code cleanup as listed in 1.5.
+
+---
+
+## Part 3: Other files
+
+- `README.md` in the repo lists every key and feature and is kept up to date with each change.
+- `docs/INSTALL-mac.txt` is the short manual install, and `docs/examples/` has test files such as a two-part MusicXML file.
+- On Graham's Mac: `~/Documents/speedy-entry-brief.md` is the running brief with every install, and `~/Developer/replaced-plugins-*` holds the old builds.
+- Older handovers (Dec 1 and Dec 8, with the colour palette spec `auv3-2-palette.md` and screenshots) were uploaded to this project. Where they differ from this file, this file is current.
