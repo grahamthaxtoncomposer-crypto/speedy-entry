@@ -25,6 +25,18 @@ constexpr int kClipsMail = -3;
 // follow, hear buttons, MIDI through, song clip start)
 constexpr int kSettingsMail = -4;
 
+// Music written in a clip (rests alone don't count): such a clip keeps its own time signature when the
+// track follows Bitwig's, so nothing written changes behind your back.
+inline bool hasWrittenNotes (const staffpaper::Score& s)
+{
+    for (const auto& st : s.staves)
+        for (const auto& m : st.measures)
+            for (const auto& layer : m.layers)
+                for (const auto& e : layer)
+                    if (! e.rest && ! e.notes.empty()) return true;
+    return false;
+}
+
 // The settings of one track that any window can change.
 struct TrackSettings
 {

@@ -217,15 +217,20 @@ void StaffPaperProcessor::timerCallback()
             }
     }
 
-    // follow Bitwig's time signature (independently of the tempo sync), also while the window is closed
+    // follow Bitwig's time signature (independently of the tempo sync), also while the window is closed;
+    // a clip with music in it keeps its own (its measures would come out too short or too full)
     if (project.followHostMeter && hostHasMeter.load())
     {
         const staffpaper::TimeSig host { hostNum.load(), hostDen.load() };
         bool changed = false;
         for (auto& c : project.clips)
-            if (c.score.timeSig != host)
+            if (c.score.timeSig != host && ! hasWrittenNotes (c.score))
             {
                 c.score.timeSig = host;
+                // rests filled in for the old meter go: the measures start empty in the new one
+                for (auto& st : c.score.staves)
+                    for (auto& m : st.measures)
+                        for (auto& layer : m.layers) layer.clear();
                 changed = true;
             }
         if (changed)

@@ -90,7 +90,12 @@ see `resources/fonts/OFL.txt`).
 - All play and All stop at the top reach every open track (All stop again:
   back to the start)
 - Tempo and meter follow Bitwig, each switchable; own BPM when the tempo is
-  not synced
+  not synced. A clip with music in it keeps its own time signature when the
+  track follows Bitwig's (the hint line says so); empty clips take Bitwig's.
+- Follow track (staff name menu): a track takes another track's tempo and
+  starts and stops with it, apart from Bitwig; its time signature stays its
+  own. A leader can follow Bitwig or another track, so tracks form a chain;
+  the menu never lets two tracks follow each other round in a circle.
 - Takes the Bitwig track's colour (or your own pick); light and dark modes
 - Export MusicXML (.musicxml or compressed .mxl)
 - Drop MIDI files on the window: each track with notes becomes a new clip.

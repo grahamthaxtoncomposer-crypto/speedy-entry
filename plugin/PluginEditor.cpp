@@ -1814,8 +1814,15 @@ void StaffPaperEditor::refreshToolbar()
     cueButton.setEnabled (shownSynced);
     cueButton.setTooltip (whose + (set.cueOnly ? "Start: cued clips only (Bitwig's Play starts the clips you launched; click to start with Bitwig)"
                                                : "Start: with Bitwig (Bitwig's Play starts the song clip; click to start only cued clips)"));
-    tempoSlider.setEnabled (! shownSynced);
-    tempoSlider.setTooltip (whose + "Tempo: drag, or double-click to type it (set by Bitwig while Tempo is synced)");
+    // a track that follows another takes its tempo from it
+    juce::String leaderName;
+    if (set.follow != 0)
+        for (const auto& r : scoreRows())
+            if (r.key == set.follow) leaderName = r.label;
+    tempoSlider.setEnabled (! shownSynced && set.follow == 0);
+    tempoSlider.setTooltip (whose + (set.follow != 0 ? "Tempo: follows " + (leaderName.isNotEmpty() ? leaderName : juce::String ("its leader track"))
+                                                       + " (change it there, or in the staff name menu)"
+                                                     : juce::String ("Tempo: drag, or double-click to type it (set by Bitwig while Tempo is synced)")));
     if (! tempoSlider.isMouseButtonDown())
         tempoSlider.setValue (shownSynced ? proc.hostTempo.load() : set.tempo, juce::dontSendNotification);
     hearButton.setToggleState (set.audition, juce::dontSendNotification);
@@ -3123,6 +3130,13 @@ void StaffPaperEditor::paint (juce::Graphics& g)
         status << "Key: " << lastKey << "  " << (lastCommand.isNotEmpty() ? juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x92 ")) + lastCommand : juce::String ("(not a command, passed to Bitwig)"));
     if (editor && ! editor->lastMessage().empty()) status << "    " << juce::String (editor->lastMessage());
     if (editor && editor->midiEntry) status << "    MIDI entry on";
+    {
+        // following Bitwig's time signature, but this clip has music in another one: it keeps its own
+        const auto& sc = shownScore();
+        if (shownSettings().followMeter && proc.hostHasMeter.load() && sc.timeSig != TimeSig { proc.hostNum.load(), proc.hostDen.load() }
+            && hasWrittenNotes (sc))
+            status << "    This clip keeps its own " << juce::String (meterLabel (sc.timeSig)) << " (it has music in it)";
+    }
     if (notice.isNotEmpty()) status = notice;
     g.drawText (status, bar.withTrimmedLeft (hintArea.getRight() + 16).withTrimmedRight (260), juce::Justification::centredLeft, true);
     juce::String right;
@@ -3130,7 +3144,14 @@ void StaffPaperEditor::paint (juce::Graphics& g)
     if (proc.project.followHostTempo)
         right << "Bitwig " << (proc.hostPlaying.load() ? "playing" : "stopped") << "  " << juce::String (proc.hostTempo.load(), 1) << " BPM";
     else
-        right << "Own transport  " << (proc.ownPlaying.load() ? "playing" : "stopped");
+    {
+        juce::String leaderName;
+        if (proc.project.followTrack != 0)
+            for (const auto& r : scoreRows())
+                if (r.key == proc.project.followTrack) leaderName = r.label;
+        right << (leaderName.isNotEmpty() ? "Follows " + leaderName + "  " : juce::String ("Own transport  "))
+              << (proc.ownPlaying.load() ? "playing" : "stopped") << "  " << juce::String (proc.hostTempo.load(), 1) << " BPM";
+    }
     if (proc.hostHasMeter.load()) right << "  " << proc.hostNum.load() << "/" << proc.hostDen.load();
     g.drawText (right, bar.reduced (10, 0), juce::Justification::centredRight);
 }
@@ -4049,9 +4070,29 @@ void StaffPaperEditor::showStaffMenu (uint64_t key, juce::Rectangle<int> area)
     m.addItem (5, "Colour...");
     const bool synced = trackSynced (key);
     m.addItem (6, "Follow Bitwig's transport and tempo", true, synced);
+    // a leader track: this one takes its tempo and starts and stops with it, apart from Bitwig (its meter stays its own)
+    juce::PopupMenu follow;
+    const uint64_t leader = leaderOf (key);
+    follow.addItem (100, "No track (on its own)", true, leader == 0);
+    std::vector<uint64_t> leaders;
+    for (const auto& r : scoreRows())
+    {
+        if (r.key == key) continue;
+        const bool circle = wouldCircle (key, r.key);
+        leaders.push_back (r.key);
+        follow.addItem (100 + (int) leaders.size(), r.label + (circle ? " (it follows this one)" : ""), ! circle, leader == r.key);
+    }
+    m.addSubMenu ("Follow track (tempo, play and stop)", follow);
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (staff.localAreaToGlobal (area)), [safe, key, own, area] (int r) {
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (staff.localAreaToGlobal (area)), [safe, key, own, area, leaders] (int r) {
         if (! safe) return;
+        if (r >= 100 && r <= 100 + (int) leaders.size())
+        {
+            safe->setLeader (key, r == 100 ? 0 : leaders[(size_t) (r - 101)]);
+            safe->refreshToolbar();
+            safe->staff.grabKeyboardFocus();
+            return;
+        }
         if (r == 1)
         {
             if (own) safe->editOwnTrack();
