@@ -92,6 +92,13 @@ see `resources/fonts/OFL.txt`).
 - Tempo and meter follow Bitwig, each switchable; own BPM when the tempo is
   not synced. A clip with music in it keeps its own time signature when the
   track follows Bitwig's (the hint line says so); empty clips take Bitwig's.
+- Loop bracket (the loop button, or a staff name's menu, for any track): a
+  bracket over that track's staves, in the colour six numbers before the
+  track's. Drag either end's handle to stretch it, the middle to move it.
+  Playing the clip goes back from the bracket's end to its start, for the
+  passes set (right-click the bracket or the button; "until switched off" by
+  default), then plays on. It can go on and off while playing, and works
+  apart from repeat signs.
 - Follow track (staff name menu): a track takes another track's tempo and
   starts and stops with it, apart from Bitwig; its time signature stays its
   own. A leader can follow Bitwig or another track, so tracks form a chain;

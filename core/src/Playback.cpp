@@ -129,6 +129,33 @@ VelocityTable computeVelocities (const Score& s)
     return table;
 }
 
+bool loopRange (const Score& s, Tick& start, Tick& end)
+{
+    if (! s.loopOn || s.numMeasures() == 0) return false;
+    const int from = std::clamp (s.loopFrom, 0, s.numMeasures() - 1);
+    const int to = std::clamp (s.loopTo, from, s.numMeasures() - 1);
+    Tick at = 0;
+    bool in = false;
+    for (int mi : playbackOrder (s))
+    {
+        const Tick cap = s.measureCapacity (mi);
+        if (! in && mi == from)
+        {
+            in = true;
+            start = at;
+        }
+        at += cap;
+        if (in && mi == to)
+        {
+            end = at;
+            return end > start;
+        }
+    }
+    if (! in) return false;
+    end = at; // its last measure never came after its first: to the end of the clip
+    return end > start;
+}
+
 Sequence buildSequence (const Score& s)
 {
     Sequence seq;

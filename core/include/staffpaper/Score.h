@@ -270,6 +270,11 @@ struct Score
     // spread apart, 0 = not at all ... kSpreadSteps = as far as they go without reaching the next note's
     static constexpr int kSpreadSteps = 1000;
     int velocitySpread = 0;
+    // the loop: while on, playing this clip goes back from the end of measure loopTo to the start of loopFrom
+    // (both included), loopPasses times in all (0 = until it is switched off), then plays on; apart from repeat signs
+    bool loopOn = false;
+    int loopFrom = 0, loopTo = 0;
+    int loopPasses = 0;
     std::vector<MeasureInfo> measures;
     std::vector<Staff> staves;
     PlaybackSettings playback;

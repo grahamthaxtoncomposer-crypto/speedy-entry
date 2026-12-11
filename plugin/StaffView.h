@@ -44,6 +44,17 @@ public:
     std::function<void (uint64_t key, double writtenTick)> onPlayheadMoved;
     // a click on a playhead's handle without moving it: start or stop that track alone
     std::function<void (uint64_t key)> onPlayheadClicked;
+    // The loop brackets: one per track whose loop is on, over its staves, in this view's measures. Each end has a
+    // handle to drag (snapping to measures); the middle moves the whole loop. The result goes to onLoopChanged.
+    struct LoopBracket
+    {
+        uint64_t key = 0;
+        int from = 0, to = 0; // measures in this view, both included
+        juce::Colour colour;
+    };
+    void setLoops (std::vector<LoopBracket> l) { if (dragLoop < 0) { loops = std::move (l); repaint(); } }
+    std::function<void (uint64_t key, int from, int to)> onLoopChanged;
+    std::function<void (uint64_t key, juce::Rectangle<int> screenArea)> onLoopMenu; // a right-click on a bracket
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
     // How far apart the notes are, as a factor of the normal spacing (kMinSpacing tight ... kMaxSpacing wide).
@@ -174,6 +185,10 @@ private:
     float stretch = 1.0f, springs = 0, stretchEmpty = 1.0f, springsEmpty = 0;
     float scrollX = 0, scrollY = 0;
     std::vector<Playhead> playheads;
+    std::vector<LoopBracket> loops;
+    int dragLoop = -1, dragLoopPart = 0, dragLoopGrab = 0; // the loop dragged: 0 its start, 1 its end, 2 the whole
+    juce::Rectangle<float> loopBand (const LoopBracket&) const; // content coordinates, empty if not shown
+    void drawLoops (juce::Graphics&);
     int draggedPlayhead = -1;
     double draggedPlayheadTick = -1;
     juce::Rectangle<float> playheadSpan (const Playhead&) const; // content coordinates, empty if not shown
@@ -216,7 +231,7 @@ private:
     staffpaper::VelocityTable velocities;
 
     // mouse
-    enum class Drag { None, Select, Velocity, LineEnd, VelocityShape, Playhead } drag = Drag::None;
+    enum class Drag { None, Select, Velocity, LineEnd, VelocityShape, Playhead, Loop } drag = Drag::None;
 
     // octave lines, worked out while laying out (notes are lent to the drawing at their written octave)
     std::vector<std::array<std::vector<staffpaper::OctaveSpan>, staffpaper::kLayers>> octSpans;

@@ -188,6 +188,9 @@ private:
     {
         std::vector<staffpaper::Sequence> sequences; // one per clip
         std::vector<double> lengthBeats;
+        // its loop (bracket) while on: from where to where it goes back (beats in the clip), how many passes (0 = on and on)
+        std::vector<double> loopStart, loopEnd;      // loopEnd <= 0: no loop
+        std::vector<int> loopPasses;
         std::vector<bool> loop;
         std::vector<std::vector<int>> goTo;    // Next: the clip to go to on each pass (empty = no Next)
         int songClip = -1;
@@ -217,6 +220,8 @@ private:
     double pendingAt = 0;
     bool pendingOnPlay = false; // cued while stopped: starts where playback starts
     bool wasPlaying = false;
+    double loopShift = 0;  // beats the loop bracket took the playing clip back (its position = beat - start - loopShift)
+    int loopPassesDone = 0;
 
     // own transport
     std::atomic<bool> rewindRequest { false };

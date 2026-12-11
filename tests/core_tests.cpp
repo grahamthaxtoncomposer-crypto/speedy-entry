@@ -1694,6 +1694,35 @@ static void testGridCursor()
     }
 }
 
+static void testLoopRange()
+{
+    // a 4/4 clip of 4 measures, a note at the start of each; the loop goes round measures 2 and 3
+    Score s = Score::makeEmpty (4);
+    for (int m = 0; m < 4; ++m)
+    {
+        Entry e;
+        e.value = 7; // whole note
+        e.notes.push_back (Note {});
+        s.staves[0].measures[(size_t) m].layers[0].push_back (e);
+    }
+    Tick a = 0, b = 0;
+    CHECK (! loopRange (s, a, b));
+    s.loopOn = true;
+    s.loopFrom = 1;
+    s.loopTo = 2;
+    const Tick bar = s.measureCapacity (0);
+    CHECK (loopRange (s, a, b) && a == bar && b == 3 * bar);
+    // saved and read back
+    s.loopPasses = 3;
+    Score t;
+    CHECK (scoreFromText (scoreToText (s), t) && t.loopOn && t.loopFrom == 1 && t.loopTo == 2 && t.loopPasses == 3);
+    // a measure put in before it moves it on; one taken out inside makes it shorter
+    s.insertMeasure (0);
+    CHECK (s.loopFrom == 2 && s.loopTo == 3);
+    s.removeMeasure (3);
+    CHECK (s.loopFrom == 2 && s.loopTo == 2);
+}
+
 static void testClipPlayModes()
 {
     // play modes, Go to per pass, and links survive saving; ids stay unique
@@ -1767,6 +1796,7 @@ static void testClipPlayModes()
 int main()
 {
     testClipPlayModes();
+    testLoopRange();
     testGridCursor();
     testSplitAndDeleteMeasures();
     testMusicXmlImport();

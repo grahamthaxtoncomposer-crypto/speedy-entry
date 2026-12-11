@@ -189,6 +189,9 @@ void Score::insertMeasure (int index)
     measures.insert (measures.begin() + index, MeasureInfo {});
     for (auto& st : staves)
         st.measures.insert (st.measures.begin() + index, StaffMeasure {});
+    // the loop keeps its music: a measure put in before it moves it on, one inside makes it longer
+    if (index <= loopFrom) { ++loopFrom; ++loopTo; }
+    else if (index <= loopTo) ++loopTo;
 }
 
 void Score::removeMeasure (int index)
@@ -197,6 +200,10 @@ void Score::removeMeasure (int index)
     measures.erase (measures.begin() + index);
     for (auto& st : staves)
         st.measures.erase (st.measures.begin() + index);
+    if (index < loopFrom) --loopFrom;
+    if (index <= loopTo && loopTo > loopFrom) --loopTo;
+    loopTo = std::clamp (loopTo, 0, numMeasures() - 1);
+    loopFrom = std::clamp (loopFrom, 0, loopTo);
 }
 
 void Score::setGrandStaff (bool on)

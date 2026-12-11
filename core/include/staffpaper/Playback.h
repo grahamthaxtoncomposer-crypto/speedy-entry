@@ -39,6 +39,10 @@ VelocityTable computeVelocities (const Score& s);
 // Flatten the score into notes: ties merged, articulations and slurs applied.
 Sequence buildSequence (const Score& s);
 
+// The score's loop in performance ticks [start, end): from the first time its first measure plays to the end
+// of its last measure after that (repeats unrolled). False when the loop is off or empty.
+bool loopRange (const Score& s, Tick& start, Tick& end);
+
 // Real-time scheduler: no allocation after construction.
 class Scheduler
 {

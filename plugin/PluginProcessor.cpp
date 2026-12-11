@@ -500,6 +500,11 @@ void StaffPaperProcessor::projectChanged()
         set->sequences.push_back (buildSequence (c.score));
         set->lengthBeats.push_back ((double) set->sequences.back().length / (double) PPQ);
         set->loop.push_back (c.loops());
+        Tick a = 0, b = 0;
+        const bool region = loopRange (c.score, a, b);
+        set->loopStart.push_back (region ? (double) a / (double) PPQ : 0.0);
+        set->loopEnd.push_back (region ? (double) b / (double) PPQ : 0.0);
+        set->loopPasses.push_back (c.score.loopPasses);
         std::vector<int> go;
         if (c.mode == PlayMode::Next)
             for (int pass = 0; pass < std::max (1, (int) c.goTo.size()); ++pass)
@@ -736,6 +741,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         {
             ownBeat = 0;
             if (activeClip >= 0) clipStartBeat = 0;
+            loopShift = 0;
+            loopPassesDone = 0;
             scheduler.allNotesOff (0, [this] (int s, bool, int ch, int note, int) { out.addEvent (juce::MidiMessage::noteOff (ch, note), s); });
             scheduler.reset();
         }
@@ -744,6 +751,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             // to that tick of what is playing: the launched clip, else the clip that is showing
             if (activeClip >= 0) ownBeat = clipStartBeat + t / PPQ;
             else ownBeat = t / PPQ;
+            loopShift = 0;
+            loopPassesDone = 0;
             scheduler.allNotesOff (0, [this] (int s, bool, int ch, int note, int) { out.addEvent (juce::MidiMessage::noteOff (ch, note), s); });
             scheduler.reset();
         }
@@ -753,7 +762,9 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         if (! playing && wasPlaying && activeClip >= 0 && activeClip < (int) set->sequences.size())
         {
             const double len = set->lengthBeats[(size_t) activeClip];
-            double rel = std::max (0.0, ownBeat - clipStartBeat);
+            double rel = std::max (0.0, ownBeat - clipStartBeat - loopShift);
+            loopShift = 0;
+            loopPassesDone = 0;
             if (set->loop[(size_t) activeClip] && len > 0) rel = std::fmod (rel, len);
             else if (rel >= len) rel = 0;
             ownBeat = rel;
@@ -893,7 +904,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             if (playing && activeClip >= 0 && activeClip < (int) set->lengthBeats.size() && set->lengthBeats[(size_t) activeClip] > 0)
             {
                 const double len = set->lengthBeats[(size_t) activeClip];
-                const double played = std::max (0.0, beat - clipStartBeat);
+                const double played = std::max (0.0, beat - clipStartBeat - loopShift);
                 q = 0;
                 pendingAt = clipStartBeat + std::max (1.0, std::ceil (played / len - 1e-9)) * len;
             }
@@ -955,6 +966,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         }
         activeClip = set->selectedClip;
         clipStartBeat = 0;
+        loopShift = 0;
+        loopPassesDone = 0;
         stopped = false;
         scheduler.reset();
     }
@@ -993,6 +1006,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         {
             activeClip = pendingClip;
             clipStartBeat = at;
+            loopShift = 0;
+            loopPassesDone = 0;
             stopped = false;
         }
         else if (pendingClip == -1)
@@ -1033,7 +1048,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             if (activeClip >= 0 && activeClip < (int) set->sequences.size())
             {
                 seq = &set->sequences[(size_t) activeClip];
-                b.offsetBeats = clipStartBeat;
+                b.offsetBeats = clipStartBeat + loopShift;
                 b.loopSequence = set->loop[(size_t) activeClip];
                 b.sequenceLoopBeats = set->lengthBeats[(size_t) activeClip];
                 b.loopActive = false;
@@ -1041,7 +1056,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             else if (fallbackOk)
             {
                 seq = &set->sequences[(size_t) fallbackClip];
-                b.offsetBeats = fallbackStart;
+                b.offsetBeats = fallbackStart + (set->sync ? 0.0 : loopShift);
                 if (! set->sync)
                 {
                     b.loopSequence = set->loop[(size_t) fallbackClip];
@@ -1053,10 +1068,56 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         scheduler.process (seq, b, emit (start));
     };
 
+    // the loop bracket of the clip that plays: at its end, back to its start (its passes counted, then on past it);
+    // not on Bitwig's timeline (the song clip follows Bitwig there)
+    auto playSegment = [&] (int start, int count, double segBeat) {
+        int c = -1;
+        double base = 0;
+        if (! stopped && activeClip >= 0 && activeClip < (int) set->sequences.size()) { c = activeClip; base = clipStartBeat; }
+        else if (! stopped && ! set->sync && fallbackOk) { c = fallbackClip; base = fallbackStart; }
+        if (! playing || c < 0 || c >= (int) set->loopEnd.size() || set->loopEnd[(size_t) c] <= 0)
+        {
+            runSegment (start, count, segBeat);
+            return;
+        }
+        const auto ci = (size_t) c;
+        const double ls = set->loopStart[ci], le = set->loopEnd[ci], len = set->lengthBeats[ci];
+        double pos = segBeat - base - loopShift;
+        if (pos < 0) { runSegment (start, count, segBeat); return; }
+        if (set->loop[ci] && len > 0) pos = std::fmod (pos, len);
+        const double toEnd = le - pos;
+        // (an end right at the start of this part counts here; one right at its end, in the next part)
+        if (toEnd < -1e-7 || toEnd >= count * bps - 1e-7)
+        {
+            runSegment (start, count, segBeat);
+            return;
+        }
+        const int split = juce::jlimit (0, count, (int) std::ceil (std::max (0.0, toEnd) / bps - 1e-9));
+        if (split > 0) runSegment (start, split, segBeat);
+        const int wanted = set->loopPasses[ci];
+        if (wanted == 0 || loopPassesDone + 1 < wanted)
+        {
+            // back to the loop's start: what sounds stops, and a clip's own end (Once, Next) comes later by as much
+            scheduler.allNotesOff (start + split, emit (0));
+            scheduler.reset();
+            loopShift += le - ls;
+            if (autoPending) pendingAt += le - ls;
+            ++loopPassesDone;
+        }
+        else
+            loopPassesDone = 0; // its passes are done: on past it (next time round it loops again)
+        if (split < count) runSegment (start + split, count - split, segBeat + split * bps);
+    };
+
     // the own transport playing the showing clip once: at its end, it stops and goes back to the start
     // (Play pressed past the end starts it from the top)
     const bool pastEnd = ! set->sync && playing && activeClip < 0 && pendingClip < 0 && ! stopped && fallbackOk && ! set->loop[(size_t) fallbackClip]
-                         && set->lengthBeats[(size_t) fallbackClip] > 0 && beat >= set->lengthBeats[(size_t) fallbackClip];
+                         && set->lengthBeats[(size_t) fallbackClip] > 0 && beat - loopShift >= set->lengthBeats[(size_t) fallbackClip];
+    if (pastEnd)
+    {
+        loopShift = 0;
+        loopPassesDone = 0;
+    }
     if (pastEnd && ! wasPlaying)
     {
         scheduler.reset();
@@ -1083,26 +1144,26 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             applyPending (beat, 0);
             if (! set->sync) scheduler.reset();
         }
-        runSegment (0, n, beat);
+        playSegment (0, n, beat);
     }
     else if (pendingClip != -3 && pendingAt <= beat + 1e-9)
     {
         applyPending (beat, 0);
-        runSegment (0, n, beat);
+        playSegment (0, n, beat);
     }
     else if (pendingClip != -3 && playing && pendingAt < blockEnd)
     {
         const int split = juce::jlimit (0, n, (int) std::floor ((pendingAt - beat) / bps));
-        if (split > 0) runSegment (0, split, beat);
+        if (split > 0) playSegment (0, split, beat);
         applyPending (pendingAt, split);
         if (split < n)
         {
             scheduler.reset();
-            runSegment (split, n - split, beat + split * bps);
+            playSegment (split, n - split, beat + split * bps);
         }
     }
     else
-        runSegment (0, n, beat);
+        playSegment (0, n, beat);
 
     // ---- audition: entered notes sound once, short, whether or not anything plays
     {
@@ -1138,6 +1199,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
 
     if (stopOwn)
     {
+        loopShift = 0;
+        loopPassesDone = 0;
         ownPlaying.store (false);
         playing = false;
         stopped = false;
@@ -1158,6 +1221,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     {
         const double len = std::max (1e-6, set->lengthBeats[(size_t) activeClip]);
         double rel = beat - clipStartBeat;
+        rel -= loopShift;
         if (set->loop[(size_t) activeClip]) rel = std::fmod (std::max (0.0, rel), len);
         playheadTick.store (playing ? rel * PPQ : -1.0);
         playheadTickStopped.store (! playing ? std::max (0.0, rel) * PPQ : -1.0);
@@ -1166,7 +1230,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     else if ((! stopped || ! set->sync) && fallbackOk)
     {
         // stopped too: the playhead shows where playback will start
-        double rel = beat - fallbackStart;
+        double rel = beat - fallbackStart - (set->sync ? 0.0 : loopShift);
         if (! set->sync && set->loop[(size_t) fallbackClip] && set->lengthBeats[(size_t) fallbackClip] > 0)
             rel = std::fmod (std::max (0.0, rel), set->lengthBeats[(size_t) fallbackClip]);
         playheadTick.store (playing && ! stopped && rel >= 0 ? rel * PPQ : -1.0);
