@@ -46,7 +46,7 @@ public:
     // a click on a playhead's handle without moving it: start or stop that track alone
     std::function<void (uint64_t key)> onPlayheadClicked;
     // The loop brackets: any number per track, side by side, over its staves, in this view's measures. Each end
-    // has a handle to drag (snapping to the grid, or with the free grid to the notes; stopping at the next bracket); the middle moves the whole
+    // has a handle to drag (snapping to the grid; with the free grid it goes anywhere; stopping at the next bracket); the middle moves the whole
     // bracket. A click without moving switches it on or off (one that is off is drawn as an outline). The small
     // button above its start shows how it plays; a click goes on to the next way (onLoopDirection). The result
     // goes to onLoopChanged / onLoopToggled; a right-click gives its menu.

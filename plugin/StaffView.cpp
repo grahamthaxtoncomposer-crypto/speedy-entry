@@ -1878,14 +1878,22 @@ juce::Rectangle<float> StaffView::loopBand (const LoopBracket& l) const
 
 Tick StaffView::snapLoopTick (double tick) const
 {
-    // the nearest grid line (or the measure's end); the measure grid: the nearest barline; the free grid: the
-    // nearest note, rest or barline
+    // the nearest grid line (or the measure's end); the measure grid: the nearest barline; the free grid: exactly
+    // there (only a barline a few pixels away catches it, so a loop can still end right on the measure)
     if (score->numMeasures() == 0) return 0;
     const Tick total = score->measureStart (score->numMeasures());
     tick = juce::jlimit (0.0, (double) total, tick);
     const int m = score->measureAtTick ((Tick) tick);
     const Tick ms = score->measureStart (m), cap = score->measureCapacity (m);
     const double rel = tick - (double) ms;
+    if (grid <= 0 && m < (int) geo.measures.size())
+    {
+        const Tick at = (Tick) std::llround (rel);
+        const float x = xForTick (m, at);
+        if (x - xForTick (m, 0) <= 5.0f) return ms;
+        if (xForTick (m, cap) - x <= 5.0f) return ms + cap;
+        return ms + at;
+    }
     Tick best = 0;
     auto consider = [&] (Tick t) {
         if (t >= 0 && t <= cap && std::abs ((double) t - rel) < std::abs ((double) best - rel)) best = t;
@@ -1896,8 +1904,6 @@ Tick StaffView::snapLoopTick (double tick) const
         const Tick g = std::max<Tick> (1, gridTicks (m));
         consider ((Tick) std::llround (rel / (double) g) * g);
     }
-    else if (grid <= 0 && m < (int) geo.measures.size())
-        for (const auto& c : geo.measures[(size_t) m].tickX) consider (c.first);
     return ms + best;
 }
 
@@ -1912,18 +1918,19 @@ void StaffView::dragLoopTo (LoopBracket& l, double mouseTick) const
     const Tick lo = juce::jlimit<Tick> (0, start0, l.minStart), hi = juce::jlimit<Tick> (end0, std::max (end0, total), l.maxEnd);
     const double by = mouseTick - dragLoopGrab;
     Tick start = start0, end = end0;
+    const Tick least = PPQ / 32; // no shorter than a 128th
     if (dragLoopPart == 0)
     {
         // (it stops at the brackets beside it, and one step before its other end)
         start = snapLoopTick ((double) start0 + by);
-        for (double t = (double) end0; start >= end0 && t > (double) lo; t -= PPQ / 32) start = snapLoopTick (t);
+        for (double t = (double) end0; start > end0 - least && t > (double) lo; t -= least) start = snapLoopTick (t);
         start = std::max (lo, start);
         if (start >= end0) return;
     }
     else if (dragLoopPart == 1)
     {
         end = snapLoopTick ((double) end0 + by);
-        for (double t = (double) start0; end <= start0 && t < (double) hi; t += PPQ / 32) end = snapLoopTick (t);
+        for (double t = (double) start0; end < start0 + least && t < (double) hi; t += least) end = snapLoopTick (t);
         end = std::min (hi, end);
         if (end <= start0) return;
     }
