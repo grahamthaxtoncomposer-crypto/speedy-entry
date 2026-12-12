@@ -1,6 +1,6 @@
 # Handover: "F--k you, Piano Roll!" (Bitwig notation plugin)
 
-Updated December 12, 2026, 8:45 PM Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
+Updated December 12, 2026, 9:05 PM Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
 
 **How to use it:** attach this file (or point to it in the repo) and say: "Read HANDOVER.md first. It is the full brief and your working rules for this project."
 
@@ -12,30 +12,22 @@ This part wins wherever the text further down differs.
 
 **Branch:** `claude/project-thread-3935ch` is the newest code and contains every other branch. To see the newest commit: `git log -1 origin/claude/project-thread-3935ch`.
 
-**Installed on Graham's Mac:** ddad8b5 (Dec 12, 7:46 PM): brackets that snap to the grid (free grid: anywhere, any size), a play mode button on each bracket, the five modes on each clip's button, a bracket that overrides the clip's direction, an outline for a switched-off bracket. The builds before it are in `~/Developer/replaced-plugins-2026-12-12/`.
+**The handover lives here:** this file in the repo, on that branch, is the current handover. Update it and push after every install, so a new account only needs to pull the repo. Copies elsewhere (Desktop, Downloads, zips) are older snapshots.
 
-### In progress: pushed, not installed
+**Installed on Graham's Mac:** 7718505 (Dec 12, 8:59 PM), which is also the newest code. Before it: ddad8b5 (7:46 PM), kept in `~/Developer/replaced-plugins-2026-12-12/205920/`.
 
-Graham asked for all of this on Dec 12, 8:23 to 8:31 PM. It is in the commit named "WIP" on the branch. It compiles. **Four checks in `core_tests` fail** (listed below), and the new bracket playback hasn't been run against the fake-transport test yet. Finish and test before installing.
+### New in 7718505 (all asked by Graham on Dec 12, waiting for his feedback)
 
-| Graham's ask | State |
-| --- | --- |
-| Colour pickers for track, playhead and loop bracket, in the settings | Written and checked off-screen (own track, another track, saving). Settings opens with a Colours section at the top, and it scrolls in a low window. Project format 10. |
-| The loop button makes the brackets disappear when it is off | Written (`Score::loopsOn`, saved per clip). Off hides them and none plays; on brings them back as they were. A clip without any gets one. |
-| A click on a bracket disables it | Was there already; a second click enables it. |
-| Several brackets on one staff, which may touch but never overlap or nest | Written: drag along the free room beside a bracket to draw another. Also New loop bracket in the right-click menus. Mouse drags not tested yet. |
-| Delete a bracket: a small x at the opposite end from its play button | Written, not tested with the mouse yet. Also in the right-click menu. |
-| Each bracket has its own loop behaviour with passes, like the clips | Engine written: `Score::BracketMode` Loop / Once / Next, `goTo` per time it is done, passes; the button cycles Loop, Loop backwards, Loop ping-pong, Once, Next. Score format 11. |
-| **Custom loop mode**: one more mode in the cycle of the bracket's tiny play button, with **its own tiny icon**; while it is on, a right-click gives a menu to define the behaviour, passes and direction, as in the clip menu | **Not built yet.** The engine above is meant to carry it. |
-| **The same custom loop mode on every clip** in the launcher, defined through a right-click menu | **Not built yet.** |
+- Colour pickers for track, playhead and loop bracket at the top of the settings.
+- The loop button hides every bracket of the clip and none plays; on brings them back as they were.
+- A drag in the free room beside a bracket draws another one. Brackets may touch but never overlap.
+- A small x above a bracket's end deletes it. A click on a bracket switches it off or on.
+- Each bracket's button cycles Loop, Loop backwards, Loop ping-pong, Once, Next, Custom.
+- Custom loop, on brackets and on clips, with its own icon: a right-click sets direction, passes and what happens after them (can differ each time).
 
-Failing checks in `tests/core_tests.cpp`:
-- The version 7 project check (two lines): the two new numbers on the `colours` line make the hand-edited old text invalid. The test has to cut them.
-- `plays (q) == "0124512" "45"` (two brackets that go to each other for ever, written once round).
-- `plays (q) == "76542..."` (a backwards clip with a Next bracket).
-For the last two, work out by hand whether the code or the expected text is wrong.
+Checked: `core_tests` pass; live playback equals the written-out order in 9,000 random cases; the bracket mouse actions, the mode button, the loop button and saving were run in an off-screen window. Not checked: the right-click menus by hand, and anything inside Bitwig itself.
 
-Then: run the fake-transport playback test (1.4) including jumps between brackets, stop, a Once or Next clip with jumps, and changes while playing; try the mouse on brackets; install; tell Graham what to try.
+Projects saved with this build use newer format numbers (project and score), so the older builds can't open them.
 
 ### Next idea: the modification bracket
 
@@ -68,7 +60,7 @@ Also unanswered: whether a new bracket on the Free grid should begin exactly at 
 
 - **`claude/project-thread-3935ch` is the newest code (see Part 0), and it contains every other branch** (`claude/project-thread-bg3qm0` stands at d757dcc). It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
 - What is installed: see Part 0. Graham installs a newer build by saying "do the thing".
-- Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-11/152003/`.
+- Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-12/205920/`.
 - Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from its newest commit.
 - `main` holds only the initial commit. `staff-tool-wip` and `wip-mark-handles` are old and already folded in, so leave them alone.
 
@@ -129,7 +121,7 @@ Graham then restarts Bitwig or rescans plugins. Tell him which commit is install
 | `plugin/HouseLook.*`, `Widgets.*`, `NumberedColours.h`, `Glyphs.*` | The look (his house style), widgets and icons, the 19 numbered colours, Bravura glyphs. |
 | `tools/RenderCheck.cpp` | Renders sample scores to PNG. |
 
-**Format numbers (raise them when saved data changes, and keep reading older versions):** project format **10** (playhead and loop bracket colours; installed build: 9), score format **11** (loop button, bracket modes; installed build: 10). Older ones still read. The shared-memory name is `/fkypr.clipbus.5`. Raise its number whenever the shared layout changes.
+**Format numbers (raise them when saved data changes, and keep reading older versions):** project format **10** (playhead and loop bracket colours, custom loops; installed), score format **11** (loop button, bracket modes, custom loops; installed). Older ones still read. The shared-memory name is `/fkypr.clipbus.5`. Raise its number whenever the shared layout changes.
 
 **How other windows reach a track** (ClipBus seek codes and mail):
 - Seek codes: kToggleAlone -4, kStopClips -5, kCancelCue -6, kBackToSong -7, kSetColour -200-n, kSetSelection -300-n, kSetPlayheadColour -500-n, kSetLoopColour -600-n, kSetSync -400 (minus 1 means synced), and kLaunchMail -1000-(id*4 + start + 2*withLinks).
@@ -160,7 +152,7 @@ Name: **"F--k you, Piano Roll!"**
 
 ### 2.3 What it does today
 
-Everything below is installed. What is in progress is in Part 0.
+Everything below is installed. The newest additions are in Part 0.
 
 | Area | What's in |
 | --- | --- |
