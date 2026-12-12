@@ -2172,17 +2172,50 @@ void StaffView::setHoverLoops (int mode, int del, std::optional<LoopBracket> roo
     repaint();
 }
 
+const StaffView::LoopBracket* StaffView::hoveredLoop() const
+{
+    for (int i : { hoverLoopMode, hoverLoopDelete, hoverLoopBody })
+        if (i >= 0 && i < (int) loops.size()) return &loops[(size_t) i];
+    return nullptr;
+}
+
+juce::String StaffView::getTooltip()
+{
+    if (! loopHint) return {};
+    if (const auto* l = hoveredLoop())
+        return loopHint (hoverLoopMode >= 0 ? LoopPart::Mode : hoverLoopDelete >= 0 ? LoopPart::Delete : hoverLoopEnd ? LoopPart::End : LoopPart::Body, l);
+    return hoverLoopRoom ? loopHint (LoopPart::Room, nullptr) : juce::String();
+}
+
 void StaffView::mouseMove (const juce::MouseEvent& e)
 {
-    if (showLane && laneArea().contains (e.position)) { setHoverLoops (-1, -1, {}); return; }
-    const auto c = e.position + juce::Point<float> (scrollX, scrollY);
+    hoverPos = e.position;
+    hoverLoops();
+}
+
+void StaffView::hoverLoops()
+{
+    hoverLoopBody = -1;
+    if (! hoverPos || (showLane && laneArea().contains (*hoverPos))) { setHoverLoops (-1, -1, {}); return; }
+    const auto c = *hoverPos + juce::Point<float> (scrollX, scrollY);
     const int mode = loopModeAt (c), del = mode >= 0 ? -1 : loopDeleteAt (c);
     bool onBracket = mode >= 0 || del >= 0;
-    for (const auto& l : loops) onBracket = onBracket || loopBand (l).expanded (8.0f, 3.0f).contains (c);
+    for (int i = (int) loops.size() - 1; i >= 0 && ! onBracket; --i)
+    {
+        const auto band = loopBand (loops[(size_t) i]);
+        if (band.isEmpty() || ! band.expanded (8.0f, 3.0f).contains (c)) continue;
+        onBracket = true;
+        hoverLoopBody = i;
+        hoverLoopEnd = std::min (std::abs (c.x - band.getX()), std::abs (c.x - band.getRight())) <= 8.0f;
+    }
     setHoverLoops (mode, del, onBracket ? std::nullopt : loopRoomAt (c));
 }
 
-void StaffView::mouseExit (const juce::MouseEvent&) { setHoverLoops (-1, -1, {}); }
+void StaffView::mouseExit (const juce::MouseEvent&)
+{
+    hoverPos.reset();
+    hoverLoops();
+}
 
 double StaffView::snapToGrid (double tick) const
 {
@@ -2784,6 +2817,12 @@ bool StaffView::runCommand (Command cmd, int arg)
         case Command::SplitClip:
         case Command::SplitClipAtMeasure:
         case Command::SplitClipAtMeasureEnd:
+        case Command::LoopBrackets:
+        case Command::LoopNew:
+        case Command::LoopSwitch:
+        case Command::LoopMode:
+        case Command::LoopPasses:
+        case Command::LoopDelete:
         case Command::MeterDialog: if (onWindowCommand) onWindowCommand (cmd); return true;
         case Command::MeasureMenu:
         {

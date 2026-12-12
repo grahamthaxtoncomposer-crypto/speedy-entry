@@ -261,6 +261,8 @@ private:
     bool wouldCircle (uint64_t uid, uint64_t leader) const;
     // the loop bracket of a track's clip in this view (the one shown, or the one its staff shows)
     const staffpaper::Score* loopScore (uint64_t key, int& shift) const;
+    juce::String loopHint (StaffView::LoopPart, const StaffView::LoopBracket*) const; // the hint line over a bracket and its buttons
+    void runLoopCommand (staffpaper::Command);
     void changeLoop (uint64_t key, const std::function<void (staffpaper::Score&)>& change);
     void toggleLoop (uint64_t key);       // the loop button: the bracket at the insertion bar on/off, else a new one
     void addLoop (uint64_t key);          // a new bracket: over the selection, else 4 measures from the insertion bar

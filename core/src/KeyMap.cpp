@@ -107,6 +107,12 @@ namespace
         { Command::SplitClip, "SplitClip" },
         { Command::SplitClipAtMeasure, "SplitClipAtMeasure" },
         { Command::SplitClipAtMeasureEnd, "SplitClipAtMeasureEnd" },
+        { Command::LoopBrackets, "LoopBrackets" },
+        { Command::LoopNew, "LoopNew" },
+        { Command::LoopSwitch, "LoopSwitch" },
+        { Command::LoopMode, "LoopMode" },
+        { Command::LoopPasses, "LoopPasses" },
+        { Command::LoopDelete, "LoopDelete" },
     };
 
     struct KeyName
@@ -379,6 +385,14 @@ alt+shift+right = DoubleDurations
 alt+shift+left = HalveDurations
 alt+ctrl+v = PasteVelocities
 
+# --- loop brackets: the one under the mouse, else the one at the insertion bar
+ctrl+shift+l = LoopBrackets
+alt+ctrl+l = LoopNew
+alt+ctrl+o = LoopSwitch
+alt+ctrl+p = LoopMode
+ctrl+shift+p = LoopPasses
+alt+ctrl+backspace = LoopDelete
+
 # --- general
 ctrl+z = Undo
 ctrl+y = Redo
@@ -517,6 +531,8 @@ const CommandTraits& traitsOf (Command c)
         set ({ Command::KeyMenu, Command::MeterDialog }, { G::Staff, A::Always, keep, false, window });
         set ({ Command::DeleteMeasures }, { G::Selecting, A::Always, keep, layout });
         set ({ Command::SplitClip, Command::SplitClipAtMeasure, Command::SplitClipAtMeasureEnd }, { G::Window, A::Always, false, false, window });
+        set ({ Command::LoopBrackets, Command::LoopNew, Command::LoopSwitch, Command::LoopMode, Command::LoopPasses, Command::LoopDelete },
+             { G::Window, A::Always, keep, false, window });
         set ({ Command::MeasureMenu }, { G::Staff, A::Frame, false, false, window });
         // history and the window's own commands
         set ({ Command::Undo, Command::Redo }, { G::History, A::Always, keep, layout });

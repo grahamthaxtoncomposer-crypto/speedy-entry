@@ -24,6 +24,7 @@ const char* kGroups[][2] = {
     { "Staves, clefs, keys, time signatures", "OctaveLine GrandStaff SetClef KeyMenu SetKey SetMeter MeterDialog MoveToStaffAbove MoveToStaffBelow" },
     { "Moving around", "CursorUp CursorDown OctaveUp OctaveDown PrevEntry NextEntry PrevMeasure NextMeasure StaffUp StaffDown ToggleFrame PrevClip NextClip" },
     { "Selecting, copy and paste", "SelectNext SelectPrev SelectMeasure SelectAll Copy Cut Paste CopyVelocities PasteVelocities ClearSelection DeleteMusic DeleteMeasures Transpose DoubleDurations HalveDurations MoveNoteEarlier MoveNoteLater" },
+    { "Loop brackets (the one under the mouse, else the one at the insertion bar)", "LoopBrackets LoopNew LoopSwitch LoopMode LoopPasses LoopDelete" },
     { "General", "Undo Redo MeasureMenu ShowCommands" },
 };
 
@@ -78,6 +79,12 @@ juce::String describeCommand (Command c, int arg)
         }
         case Command::SetMeter: return "Time signature " + juce::String (arg / 100) + "/" + juce::String (arg % 100);
         case Command::ShowCommands: return "Show this list";
+        case Command::LoopBrackets: return "Loop: show or hide the loop brackets";
+        case Command::LoopNew: return "New loop bracket (over the selection, or from the insertion bar)";
+        case Command::LoopSwitch: return "Loop bracket on / off";
+        case Command::LoopMode: return "Loop bracket's play mode (Loop, backwards, ping-pong, Once, Next, Custom)";
+        case Command::LoopPasses: return "Loop bracket's number of passes...";
+        case Command::LoopDelete: return "Delete loop bracket";
         case Command::PrevClip: return "Previous clip";
         case Command::NextClip: return "Next clip";
         case Command::SelectNext: return "Extend selection right";
@@ -291,6 +298,7 @@ struct KeysPanel : public Panel
                                "Selection tool: drag over music to select it (snaps to the grid), click a note, Shift-click to add.",
                                "Selection tool: Delete or Backspace asks how to delete.",
                                "Click a slur, tie, dynamic, articulation, octave line, clef, key or time signature to select it; Delete removes it.",
+                               "Loop bracket: drag an end to stretch it, the middle to move it; drag beside it to draw another; right-click for its menu.",
                                "Velocity lane: drag a dot up or down; double-click resets it.",
                                "Cmd + mouse wheel zooms. Option + mouse wheel spaces the notes. Space goes to Bitwig (play / stop)." })
             rows.push_back ({ Row::Text, t, {}, 0 });
@@ -1567,6 +1575,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
             s.tidyLoops();
         });
     };
+    staff.loopHint = [this] (StaffView::LoopPart part, const StaffView::LoopBracket* b) { return loopHint (part, b); };
     staff.onLoopMenu = [this] (uint64_t key, int index, juce::Rectangle<int> area) { showLoopMenu (key, index, area); };
     tempoSlider.setSliderStyle (juce::Slider::LinearBar);
     tempoSlider.setRange (20, 300, 0.1);
@@ -1725,6 +1734,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
             if (remote.active) editTrack (remote.uid, remote.clip + step);
             else selectClip (proc.project.selectedClip + step);
         }
+        if (traitsOf (c).group == CommandGroup::Window) runLoopCommand (c);
         if (c == Command::KeyMenu) showKeyMenu();
         if (c == Command::MoveLayers) showMoveLayersWindow();
         if (c == Command::MeterDialog) showMeterWindow();
@@ -2033,10 +2043,9 @@ void StaffPaperEditor::refreshToolbar()
         const auto& sc = shownScore();
         loopButton.setToggleState (sc.loopsShown(), juce::dontSendNotification);
         const juce::String count = juce::String ((int) sc.loops.size()) + (sc.loops.size() == 1 ? " loop bracket" : " loop brackets");
-        loopButton.setTooltip (whose + (sc.loops.empty() ? juce::String ("Loop: click for a loop bracket (over the selection, else 4 measures from the insertion bar)")
-                                        : sc.loopsShown() ? count + " (click: hide them and play straight through; drag beside a bracket to draw another; "
-                                                                    "click a bracket to switch it, its x deletes it; right-click: menu)"
-                                                          : count + " hidden (click: show them again; right-click: menu)"));
+        loopButton.setTooltip (whose + (sc.loops.empty() ? tipFor ("Loop: click for a loop bracket", Command::LoopBrackets)
+                                        : sc.loopsShown() ? tipFor (count + " (click: hide; right-click: menu)", Command::LoopBrackets)
+                                                          : tipFor (count + " hidden (click: show; right-click: menu)", Command::LoopBrackets)));
     }
     hearButton.setToggleState (set.audition, juce::dontSendNotification);
     hearMoveButton.setToggleState (set.auditionMove, juce::dontSendNotification);
@@ -2584,6 +2593,12 @@ void StaffPaperEditor::buildPalettes()
         pic (C::StaffDown, 0, I::Staff, "Insertion bar to the staff below", I::ArrowDown),
         pic (C::PrevClip, 0, I::Clip, "Previous clip", I::ArrowLeft),
         pic (C::NextClip, 0, I::Clip, "Next clip", I::ArrowRight),
+        pic (C::LoopBrackets, 0, I::Loop, "Loop: show or hide the loop brackets"),
+        pic (C::LoopNew, 0, I::Loop, "New loop bracket", I::Plus),
+        pic (C::LoopSwitch, 0, I::Loop, "Loop bracket on / off", I::Swap),
+        pic (C::LoopMode, 0, I::PlayCustom, "Loop bracket's play mode", I::ArrowRight),
+        [&] { auto it = pic (C::LoopPasses, 0, I::None, "Loop bracket's number of passes"); it.text = "(n)"; return it; }(),
+        pic (C::LoopDelete, 0, I::Loop, "Delete loop bracket", I::Cross),
         pic (C::RaiseHalfStep, 0, I::HalfStep, "Raise a half step", I::ArrowUp),
         pic (C::LowerHalfStep, 0, I::HalfStep, "Lower a half step", I::ArrowDown),
         sym (C::AddChordNote, 0, str ({ head }), 22, "Add a chord note", I::Plus),
@@ -3817,6 +3832,65 @@ void StaffPaperEditor::changeLoop (uint64_t key, const std::function<void (Score
     }
     refreshOthers (true);
     refreshToolbar();
+}
+
+juce::String StaffPaperEditor::loopHint (StaffView::LoopPart part, const StaffView::LoopBracket* b) const
+{
+    using Part = StaffView::LoopPart;
+    using Mode = Score::BracketMode;
+    if (part == Part::Room || b == nullptr) return tipFor ("Drag to draw a loop bracket", Command::LoopNew);
+    switch (part)
+    {
+        case Part::Mode:
+        {
+            juce::String way = b->mode == Mode::Once ? "Once" : b->mode == Mode::Next ? "Next" : b->mode == Mode::Custom ? "Custom loop"
+                               : b->direction == PlayDirection::Backwards ? "Loop backwards" : b->direction == PlayDirection::PingPong ? "Loop ping-pong" : "Loop";
+            if (b->mode == Mode::Custom || (b->passes > 0 && b->mode != Mode::Once)) way << " " << passesLabel (b->passes);
+            return tipFor ("Play mode: " + way + " (click: next; right-click: menu)", Command::LoopMode);
+        }
+        case Part::Delete: return tipFor ("Delete loop bracket", Command::LoopDelete);
+        case Part::End: return tipFor ("Loop bracket's end: drag to stretch (click: on / off)", Command::LoopSwitch);
+        default: return tipFor (juce::String ("Loop bracket ") + (b->on ? "on (click: off" : "off (click: on") + "; drag: move)", Command::LoopSwitch);
+    }
+}
+
+void StaffPaperEditor::runLoopCommand (Command c)
+{
+    const uint64_t shown = remote.active ? remote.uid : proc.scoreUid;
+    auto say = [this] (const char* what) {
+        if (editor) editor->setMessage (what);
+        repaint();
+    };
+    if (c == Command::LoopBrackets) { toggleLoop (shown); return; }
+    if (c == Command::LoopNew) { addLoop (shown); return; }
+    if (c != Command::LoopSwitch && c != Command::LoopMode && c != Command::LoopPasses && c != Command::LoopDelete) return;
+
+    // the bracket under the mouse (on any track), else the one at the insertion bar or the selection's start, else the only one
+    uint64_t key = shown;
+    int index = -1, shift = 0;
+    if (const auto* l = staff.hoveredLoop()) { key = l->key; index = l->index; }
+    const auto* sc = loopScore (key, shift);
+    if (sc == nullptr || sc->loops.empty()) { say ("This clip has no loop bracket"); return; }
+    if (! sc->loopsOn) { say ("The loop brackets are hidden: show them first"); return; }
+    if (index < 0 && editor) index = sc->loopAtTick (editor->selection().active ? editor->selection().start : editor->cursorTick());
+    if (index < 0 && sc->loops.size() == 1) index = 0;
+    if (index < 0 || index >= (int) sc->loops.size()) { say ("Point at a loop bracket, or put the insertion bar in one"); return; }
+
+    if (c == Command::LoopSwitch) staff.onLoopToggled (key, index);
+    else if (c == Command::LoopMode) staff.onLoopMode (key, index);
+    else if (c == Command::LoopDelete) staff.onLoopDeleted (key, index);
+    else
+    {
+        using Mode = Score::BracketMode;
+        const auto b = sc->loops[(size_t) index];
+        if (b.mode == Mode::Once) { say ("This loop bracket plays once: pick another play mode for passes"); return; }
+        showPassesWindow (b.mode == Mode::Custom ? b.custom.passes : b.passes, [this, key, id = b.id] (int n) {
+            changeLoop (key, [id, n] (Score& s) {
+                for (auto& l : s.loops)
+                    if (l.id == id) (l.mode == Mode::Custom ? l.custom.passes : l.passes) = n;
+            });
+        });
+    }
 }
 
 void StaffPaperEditor::toggleLoop (uint64_t key)

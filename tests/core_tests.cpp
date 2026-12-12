@@ -8,6 +8,8 @@
 #include "staffpaper/Playback.h"
 #include "staffpaper/Project.h"
 
+#include <sstream>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -328,6 +330,19 @@ static void testClassicMacKeys()
     CHECK (parseKey ("alt+shift+5", k) && km.lookup (k).command == Command::EnterRestValue && km.lookup (k).arg == 5);
     CHECK (parseKey ("alt+shift+l", k) && km.lookup (k).command == Command::MoveLayers);
     CHECK (parseKey ("alt+l", k) && km.lookup (k).command == Command::AutoStem);
+    {
+        // the loop bracket commands: each has its key, and no key in the defaults is given twice
+        for (auto [key, c] : { std::pair<const char*, Command> { "ctrl+shift+l", Command::LoopBrackets }, { "ctrl+alt+l", Command::LoopNew },
+                               { "ctrl+alt+o", Command::LoopSwitch }, { "ctrl+alt+p", Command::LoopMode }, { "ctrl+shift+p", Command::LoopPasses },
+                               { "ctrl+alt+backspace", Command::LoopDelete } })
+            CHECK (parseKey (key, k) && km.lookup (k).command == c && commandFromName (commandName (c)) == c && traitsOf (c).byWindow);
+        std::istringstream lines (KeyMap::defaultText());
+        std::string line;
+        std::set<KeyStroke> keys;
+        while (std::getline (lines, line))
+            if (const auto eq = line.find (" = "); eq != std::string::npos && line[0] != '#')
+                CHECK (parseKey (line.substr (0, eq), k) && keys.insert (k).second);
+    }
     CHECK (parseKey ("alt+equals", k) && km.lookup (k).command == Command::TiePrevious);
     CHECK (parseKey ("'", k) && km.lookup (k).command == Command::ToggleVoice);
     CHECK (parseKey ("ctrl+alt+3", k) && km.lookup (k).command == Command::SetLayer && km.lookup (k).arg == 3);

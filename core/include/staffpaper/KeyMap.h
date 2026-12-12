@@ -112,6 +112,13 @@ enum class Command
     SplitClip,          // split the clip in two at the insertion bar (or the selection's start) (handled by the UI)
     SplitClipAtMeasure, // split the clip in two at the start of that measure (handled by the UI)
     SplitClipAtMeasureEnd, // split the clip in two at the end of that measure (handled by the UI)
+    // loop brackets (handled by the UI): the bracket under the mouse, else the one at the insertion bar
+    LoopBrackets,       // the loop button: show or hide them (a clip without any gets one)
+    LoopNew,            // a new one, over the selection or from the insertion bar
+    LoopSwitch,         // on / off, as a click on it
+    LoopMode,           // its play mode button: the next way to play
+    LoopPasses,         // the window for any number of passes
+    LoopDelete,         // its x
     Count
 };
 

@@ -23,7 +23,7 @@
 // only major, minor and the church modes are offered; Bitwig's other scales stay known in the background.
 void addKeyChoices (juce::PopupMenu& menu, int curFifths, int curCode, std::function<void (int, int)> onPick, bool allScales = false);
 
-class StaffView : public juce::Component
+class StaffView : public juce::Component, public juce::TooltipClient
 {
 public:
     StaffView();
@@ -63,7 +63,7 @@ public:
         staffpaper::Score::BracketMode mode = staffpaper::Score::BracketMode::Loop;
         juce::Colour colour;
     };
-    void setLoops (std::vector<LoopBracket> l) { if (dragLoop < 0) { loops = std::move (l); repaint(); } }
+    void setLoops (std::vector<LoopBracket> l) { if (dragLoop < 0) { loops = std::move (l); hoverLoops(); repaint(); } }
     std::function<void (const LoopBracket&)> onLoopChanged;
     std::function<void (uint64_t key, int index)> onLoopToggled;
     std::function<void (uint64_t key, int index)> onLoopMode; // its button: the next mode
@@ -79,6 +79,11 @@ public:
     void setLoopLanes (std::vector<LoopLane> l) { loopLanes = std::move (l); }
     std::function<void (const LoopBracket&)> onLoopAdded;
     std::function<void (uint64_t key, int index, juce::Rectangle<int> screenArea)> onLoopMenu; // a right-click on a bracket
+    // what the mouse is over there, for the hint line (its name, a tab, its keys)
+    enum class LoopPart { Mode, Delete, Body, End, Room };
+    std::function<juce::String (LoopPart, const LoopBracket*)> loopHint; // (Room: no bracket)
+    juce::String getTooltip() override;
+    const LoopBracket* hoveredLoop() const; // the bracket under the mouse (or one of its buttons), else null
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
     // How far apart the notes are, as a factor of the normal spacing (kMinSpacing tight ... kMaxSpacing wide).
@@ -226,6 +231,10 @@ private:
     // what the mouse is over: a bracket's mode button, its x, or the free room of a lane (an unplaced new bracket with that room)
     int hoverLoopMode = -1, hoverLoopDelete = -1;
     std::optional<LoopBracket> hoverLoopRoom;
+    int hoverLoopBody = -1;     // the bracket itself
+    bool hoverLoopEnd = false;  // one of its ends
+    std::optional<juce::Point<float>> hoverPos; // where the mouse last was in the staff view
+    void hoverLoops();          // works out the hover from there (also when the brackets change under the mouse)
     void setHoverLoops (int mode, int del, std::optional<LoopBracket> room);
     std::vector<LoopLane> loopLanes;
     std::optional<LoopBracket> loopRoomAt (juce::Point<float> contentPos) const;
