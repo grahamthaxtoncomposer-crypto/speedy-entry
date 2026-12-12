@@ -220,14 +220,15 @@ namespace
 
     void writeScore (Writer& w, const Score& s)
     {
-        w.tok ("score").num (9).nl();
+        w.tok ("score").num (10).nl();
         w.tok ("title").str (s.title).nl();
         w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok (meterToken (s.timeSig)).tok ("key").num (s.keyFifths).num (s.keyName).nl();
         w.tok ("spread").num (s.velocitySpread).nl();
-        // version 9: the clip's direction and its loop brackets (version 8 had one bracket)
+        // version 9: the clip's direction and its loop brackets (version 8 had one bracket); version 10: where in
+        // its first and last measure a bracket starts and ends
         w.tok ("loops").num ((int) s.direction).num ((long long) s.loops.size()).nl();
         for (const auto& l : s.loops)
-            w.tok ("lb").num (l.on).num (l.from).num (l.to).num (l.passes).num ((int) l.direction).nl();
+            w.tok ("lb").num (l.on).num (l.from).num (l.to).num (l.passes).num ((int) l.direction).num (l.fromTick).num (l.toTick).nl();
         const auto& pb = s.playback;
         w.tok ("playback").real (pb.normalLength).real (pb.staccatoLength).num (pb.staccatoVelocity)
             .real (pb.tenutoLength).real (pb.legatoOverlap).real (pb.slurEndLength)
@@ -282,7 +283,7 @@ namespace
         s = Score {};
         r.expect ("score");
         const auto version = r.num();
-        if (version < 1 || version > 9) r.fail ("unsupported score version");
+        if (version < 1 || version > 10) r.fail ("unsupported score version");
         r.expect ("title");
         s.title = r.str();
         r.expect ("meter");
@@ -322,6 +323,11 @@ namespace
                 l.to = (int) std::max ((long long) l.from, r.num());
                 l.passes = (int) std::clamp<long long> (r.num(), 0, 999);
                 l.direction = clampEnum (r.num(), PlayDirection::Count);
+                if (version >= 10)
+                {
+                    l.fromTick = (Tick) std::max (0LL, r.num());
+                    l.toTick = (Tick) std::max (0LL, r.num());
+                }
                 s.loops.push_back (l);
             }
         }

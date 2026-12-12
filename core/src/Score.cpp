@@ -207,6 +207,8 @@ void Score::removeMeasure (int index)
     {
         auto& l = *it;
         if (index >= l.from && index <= l.to && l.from == l.to) { it = loops.erase (it); continue; } // its only measure went
+        if (index == l.from) l.fromTick = 0; // the measure it starts or ends in went: it keeps the rest
+        if (index == l.to) l.toTick = 0;
         if (index < l.from) --l.from;
         if (index <= l.to) --l.to;
         ++it;
@@ -214,25 +216,64 @@ void Score::removeMeasure (int index)
     tidyLoops();
 }
 
+Tick Score::loopStart (const LoopBracket& l) const
+{
+    if (measures.empty()) return 0;
+    const int m = std::clamp (l.from, 0, numMeasures() - 1);
+    return measureStart (m) + std::clamp<Tick> (l.fromTick, 0, measureCapacity (m));
+}
+
+Tick Score::loopEnd (const LoopBracket& l) const
+{
+    if (measures.empty()) return 0;
+    const int m = std::clamp (l.to, 0, numMeasures() - 1);
+    const Tick cap = measureCapacity (m);
+    return measureStart (m) + (l.toTick > 0 ? std::min (l.toTick, cap) : cap);
+}
+
+void Score::placeLoop (LoopBracket& l, Tick start, Tick end) const
+{
+    if (measures.empty()) return;
+    const Tick total = measureStart (numMeasures());
+    start = std::clamp<Tick> (start, 0, std::max<Tick> (0, total - 1));
+    end = std::clamp<Tick> (end, start + 1, std::max<Tick> (start + 1, total));
+    l.from = measureAtTick (start);
+    l.fromTick = start - measureStart (l.from);
+    l.to = measureAtTick (end - 1);
+    l.toTick = end - measureStart (l.to);
+    if (l.toTick >= measureCapacity (l.to)) l.toTick = 0; // the whole measure
+}
+
 void Score::tidyLoops()
 {
+    if (measures.empty()) { loops.clear(); return; }
     const int last = numMeasures() - 1;
     for (auto& l : loops)
     {
-        l.from = std::clamp (l.from, 0, std::max (0, last));
-        l.to = std::clamp (l.to, l.from, std::max (0, last));
+        l.from = std::clamp (l.from, 0, last);
+        l.to = std::clamp (l.to, l.from, last);
         l.passes = std::clamp (l.passes, 0, 999);
     }
-    std::stable_sort (loops.begin(), loops.end(), [] (const LoopBracket& a, const LoopBracket& b) { return a.from < b.from; });
+    std::stable_sort (loops.begin(), loops.end(), [this] (const LoopBracket& a, const LoopBracket& b) { return loopStart (a) < loopStart (b); });
     std::vector<LoopBracket> kept;
     for (const auto& l : loops)
     {
         LoopBracket c = l;
-        if (! kept.empty() && c.from <= kept.back().to) c.from = kept.back().to + 1;
-        if (c.from > c.to || c.from > last) continue;
+        Tick start = loopStart (c);
+        const Tick end = loopEnd (c);
+        if (! kept.empty()) start = std::max (start, loopEnd (kept.back()));
+        if (start >= end) continue;
+        placeLoop (c, start, end);
         kept.push_back (c);
     }
     loops = std::move (kept);
+}
+
+int Score::loopAtTick (Tick t) const
+{
+    for (int i = 0; i < (int) loops.size(); ++i)
+        if (t >= loopStart (loops[(size_t) i]) && t < loopEnd (loops[(size_t) i])) return i;
+    return -1;
 }
 
 int Score::loopAt (int m) const

@@ -99,6 +99,8 @@ see `resources/fonts/OFL.txt`).
   the insertion bar on or off. Click a bracket to switch it on or off (one
   that is off is drawn as an outline and keeps its place); drag either end's
   handle to stretch it, the middle to move it (it stops at the next bracket).
+  Both snap to the grid, also inside a measure; with the free grid they snap
+  to the notes, with the measure grid to the barlines.
   Right-click a bracket for its menu: On, how it plays, Passes, Delete. How it
   plays: Forwards (back to its start at its end), Backwards (its notes back
   to front each pass) or Ping-pong (forwards, then backwards, and so on; each

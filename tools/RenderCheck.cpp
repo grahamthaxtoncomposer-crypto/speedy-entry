@@ -120,6 +120,16 @@ int main (int argc, char** argv)
         shoot ("loops-dark.png", 1600, 560);
         view.setTheme (StaffView::Theme::light (lime));
         shoot ("loops-light.png", 1600, 560);
+        // ends inside measures, side by side in one measure
+        loops[0].toTick = staffpaper::PPQ * 2;
+        loops[1].from = 0;
+        loops[1].fromTick = staffpaper::PPQ * 2;
+        loops[1].toTick = staffpaper::PPQ;
+        loops[2].from = 1;
+        loops[2].fromTick = staffpaper::PPQ * 3;
+        loops[2].toTick = staffpaper::PPQ * 3;
+        view.setLoops (loops);
+        shoot ("loops-grid.png", 1600, 560);
         view.setLoops ({});
     }
 

@@ -1735,13 +1735,88 @@ static void testLoopRange()
     // a version 8 score (one bracket) still reads
     {
         auto text = scoreToText (s);
-        text.replace (text.find ("score 9"), 7, "score 8");
+        text.replace (text.find ("score 10"), 8, "score 8");
         const auto at = text.find ("loops ");
         const auto end = text.find ("playback");
         text.replace (at, end - at, "loop 1 1 2 4\n");
         Score v8;
         CHECK (scoreFromText (text, v8) && v8.loops.size() == 1 && v8.loops[0].on && v8.loops[0].from == 1 && v8.loops[0].to == 2
                && v8.loops[0].passes == 4 && v8.loops[0].direction == PlayDirection::Forward);
+    }
+
+    // a version 9 score (whole measures only) still reads
+    {
+        auto text = scoreToText (s);
+        text.replace (text.find ("score 10"), 8, "score 9");
+        const auto at = text.find ("loops ");
+        const auto end = text.find ("playback");
+        text.replace (at, end - at, "loops 0 1\nlb 1 1 2 4 2\n");
+        Score v9;
+        CHECK (scoreFromText (text, v9) && v9.loops.size() == 1 && v9.loops[0].from == 1 && v9.loops[0].to == 2 && v9.loops[0].passes == 4
+               && v9.loops[0].direction == PlayDirection::PingPong && v9.loops[0].fromTick == 0 && v9.loops[0].toTick == 0);
+    }
+
+    // brackets that start and end inside measures (the grid)
+    {
+        Score q = Score::makeEmpty (2);
+        for (int m = 0; m < 2; ++m)
+            for (int i = 0; i < 4; ++i)
+            {
+                Entry e;
+                e.value = 5; // quarter note
+                Note n;
+                n.pitch.dia = 28 + m * 4 + i;
+                e.notes.push_back (n);
+                q.staves[0].measures[(size_t) m].layers[0].push_back (e);
+            }
+        CHECK (q.staves[0].measures[0].layers[0][0].duration() == PPQ);
+        const auto base = buildSequence (q);
+        auto starts = [&] (const Sequence& x) { // which quarter each note is
+            std::vector<int> v;
+            for (const auto& e : x.events)
+                for (int i = 0; i < 8; ++i)
+                    if (base.events[(size_t) i].note == e.note) v.push_back (i);
+            return v;
+        };
+        Score::LoopBracket b1, b2;
+        q.placeLoop (b1, PPQ, 3 * PPQ);
+        q.placeLoop (b2, 3 * PPQ, 5 * PPQ);
+        b1.passes = b2.passes = 2;
+        CHECK (b1.from == 0 && b1.to == 0 && b1.fromTick == PPQ && b1.toTick == 3 * PPQ);
+        CHECK (b2.from == 0 && b2.to == 1 && b2.fromTick == 3 * PPQ && b2.toTick == PPQ);
+        q.loops = { b2, b1 };
+        q.tidyLoops();
+        CHECK (q.loops.size() == 2 && q.loops[0] == b1 && q.loops[1] == b2); // side by side in one measure
+        CHECK (q.loopAtTick (0) == -1 && q.loopAtTick (PPQ) == 0 && q.loopAtTick (3 * PPQ) == 1 && q.loopAtTick (5 * PPQ) == -1);
+        Score back;
+        CHECK (scoreFromText (scoreToText (q), back) && back.loops == q.loops);
+        CHECK (starts (performedSequence (q)) == (std::vector<int> { 0, 1, 2, 1, 2, 3, 4, 3, 4, 5, 6, 7 }));
+        CHECK (performedSequence (q).length == 12 * PPQ);
+        q.loops[0].direction = PlayDirection::Backwards;
+        CHECK (starts (performedSequence (q)) == (std::vector<int> { 0, 2, 1, 2, 1, 3, 4, 3, 4, 5, 6, 7 }));
+        // an overlap is shortened to the tick
+        q.placeLoop (q.loops[1], 2 * PPQ, 5 * PPQ);
+        q.tidyLoops();
+        CHECK (q.loops.size() == 2 && q.loopStart (q.loops[1]) == 3 * PPQ && q.loopEnd (q.loops[1]) == 5 * PPQ);
+        // to a barline: whole measures again
+        q.placeLoop (b1, 4 * PPQ, 8 * PPQ);
+        CHECK (b1.from == 1 && b1.to == 1 && b1.fromTick == 0 && b1.toTick == 0);
+        // the measure one starts in taken out: it keeps the rest
+        q.removeMeasure (0);
+        CHECK (q.loops.size() == 1 && q.loops[0].from == 0 && q.loops[0].fromTick == 0 && q.loops[0].toTick == PPQ);
+
+        // a note held past the bracket's end stops where playback jumps back
+        Score h = Score::makeEmpty (1);
+        Entry e;
+        e.value = 7;
+        e.notes.push_back (Note {});
+        h.staves[0].measures[0].layers[0].push_back (e);
+        Score::LoopBracket hb;
+        h.placeLoop (hb, 0, PPQ);
+        hb.passes = 2;
+        h.loops.push_back (hb);
+        const auto hp = performedSequence (h);
+        CHECK (hp.events.size() == 2 && hp.events[0].length == PPQ && hp.events[1].start == PPQ && hp.events[1].length > PPQ);
     }
 
     // side by side: one that would overlap the one before is shortened

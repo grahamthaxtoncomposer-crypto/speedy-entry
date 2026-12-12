@@ -281,6 +281,8 @@ struct Score
     static constexpr int kSpreadSteps = 1000;
     int velocitySpread = 0;
     // Loop brackets: each one, while on, makes playing this clip go round measures from..to (both included)
+    // (or only part of the first and the last: fromTick is where it starts in measure `from`, toTick where it
+    // ends in measure `to`, 0 = at the measure's end)
     // `passes` times in all (0 = until it is switched off), then play on past it; apart from repeat signs.
     // Brackets sit side by side (never overlapping), sorted by their first measure; one that is off keeps
     // its place. `direction` says how each pass goes: Forward repeats it, Backwards plays it back to front,
@@ -290,11 +292,12 @@ struct Score
     {
         bool on = true;
         int from = 0, to = 0;
+        Tick fromTick = 0, toTick = 0;
         int passes = 0;
         PlayDirection direction = PlayDirection::Forward;
         bool operator== (const LoopBracket& o) const
         {
-            return on == o.on && from == o.from && to == o.to && passes == o.passes && direction == o.direction;
+            return on == o.on && from == o.from && to == o.to && fromTick == o.fromTick && toTick == o.toTick && passes == o.passes && direction == o.direction;
         }
     };
     std::vector<LoopBracket> loops;
@@ -303,6 +306,12 @@ struct Score
     void tidyLoops();
     // the bracket over measure m, else -1
     int loopAt (int m) const;
+    // the bracket over a written position, else -1
+    int loopAtTick (Tick t) const;
+    // where a bracket starts and ends in written ticks, and putting it there (end > start)
+    Tick loopStart (const LoopBracket& l) const;
+    Tick loopEnd (const LoopBracket& l) const;
+    void placeLoop (LoopBracket& l, Tick start, Tick end) const;
     bool anyLoopOn() const;
     std::vector<MeasureInfo> measures;
     std::vector<Staff> staves;

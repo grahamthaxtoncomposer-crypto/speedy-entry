@@ -1375,14 +1375,16 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     loopButton.toggleLook = true;
     loopButton.onClick = [this] { toggleLoop (remote.active ? remote.uid : proc.scoreUid); staff.grabKeyboardFocus(); };
     loopButton.onRightClick = [this] { showLoopMenu (remote.active ? remote.uid : proc.scoreUid, loopButton.getScreenBounds()); };
-    staff.onLoopChanged = [this] (uint64_t key, int index, int from, int to) {
+    staff.onLoopChanged = [this] (const StaffView::LoopBracket& b) {
         int shift = 0;
-        if (loopScore (key, shift) == nullptr) return;
-        changeLoop (key, [index, from, to, shift] (Score& s) {
-            if (index < 0 || index >= (int) s.loops.size()) return;
-            auto& l = s.loops[(size_t) index];
-            l.from = std::max (0, from + shift);
-            l.to = std::max (l.from, to + shift);
+        if (loopScore (b.key, shift) == nullptr) return;
+        changeLoop (b.key, [b, shift] (Score& s) {
+            if (b.index < 0 || b.index >= (int) s.loops.size()) return;
+            auto& l = s.loops[(size_t) b.index];
+            l.from = std::max (0, b.from + shift);
+            l.to = std::max (l.from, b.to + shift);
+            l.fromTick = b.fromTick;
+            l.toTick = b.toTick;
             s.tidyLoops();
         });
     };
@@ -3521,10 +3523,24 @@ void StaffPaperEditor::updatePlayheads()
             l.from = b.from - shift;
             l.to = b.to - shift;
             if (l.to < 0 || l.from >= target.numMeasures()) continue;
+            l.fromTick = l.from < 0 ? 0 : b.fromTick;
+            l.toTick = l.to >= target.numMeasures() ? 0 : b.toTick;
             l.from = std::max (0, l.from);
             l.to = std::min (target.numMeasures() - 1, l.to);
-            l.minFrom = i > 0 ? sc->loops[(size_t) i - 1].to + 1 - shift : 0;
-            l.maxTo = i + 1 < (int) sc->loops.size() ? sc->loops[(size_t) i + 1].from - 1 - shift : sc->numMeasures() - 1 - shift;
+            // up to the brackets beside it, and its clip's ends
+            if (i > 0)
+            {
+                auto before = sc->loops[(size_t) i - 1];
+                before.to -= shift;
+                l.minStart = before.to < 0 ? 0 : target.loopEnd (before);
+            }
+            l.maxEnd = target.measureStart (juce::jlimit (0, target.numMeasures(), sc->numMeasures() - shift));
+            if (i + 1 < (int) sc->loops.size())
+            {
+                auto after = sc->loops[(size_t) i + 1];
+                after.from -= shift;
+                if (after.from < target.numMeasures()) l.maxEnd = std::min (l.maxEnd, target.loopStart (after));
+            }
             l.on = b.on;
             l.direction = b.direction;
             l.passes = b.passes;
@@ -3593,10 +3609,13 @@ void StaffPaperEditor::toggleLoop (uint64_t key)
     const auto* sc = loopScore (key, shift);
     if (sc == nullptr) return;
     const bool shown = key == (remote.active ? remote.uid : proc.scoreUid);
-    int at = -1;
-    if (shown && editor && editor->selection().active) at = sc->measureAtTick (editor->selection().start);
-    else if (shown && editor) at = editor->cursor().measure;
-    const int index = at >= 0 ? sc->loopAt (at) : -1;
+    int index = -1;
+    if (shown && editor && editor->selection().active) index = sc->loopAtTick (editor->selection().start);
+    else if (shown && editor)
+    {
+        index = sc->loopAtTick (editor->cursorTick());
+        if (index < 0) index = sc->loopAt (editor->cursor().measure); // one in another part of its measure
+    }
     if (index < 0)
     {
         addLoop (key);
@@ -3613,38 +3632,38 @@ void StaffPaperEditor::addLoop (uint64_t key)
     const auto* sc = loopScore (key, shift);
     if (sc == nullptr || sc->numMeasures() == 0) return;
     const bool shown = key == (remote.active ? remote.uid : proc.scoreUid);
-    const int last = sc->numMeasures() - 1;
-    int from = 0, to = -1;
+    const Tick total = sc->measureStart (sc->numMeasures());
+    auto fourMeasures = [&] (Tick t) { return sc->measureStart (std::min (sc->numMeasures(), sc->measureAtTick (t) + 4)); };
+    Tick start = 0, end = -1;
     if (shown && editor && editor->selection().active)
     {
-        // over the selection's measures
+        // over the selection (it is on the grid)
         const auto& sel = editor->selection();
-        from = sc->measureAtTick (sel.start);
-        to = sc->measureAtTick (std::max<Tick> (sel.start, sel.end - 1));
+        start = sel.start;
+        end = std::min (total, sel.end);
     }
     else if (shown && editor)
-        from = editor->cursor().measure;
-    from = juce::jlimit (0, last, from);
-    if (to < 0) to = from + 3;
-    // in the free measures from there (brackets sit side by side): after a bracket it starts in, up to the next one
+        start = sc->measureStart (editor->cursor().measure);
+    start = juce::jlimit<Tick> (0, std::max<Tick> (0, total - 1), start);
+    if (end <= start) end = fourMeasures (start);
+    // in the free room from there (brackets sit side by side): after a bracket it starts in, up to the next one
     for (const auto& l : sc->loops)
-        if (from >= l.from && from <= l.to) from = l.to + 1;
-    if (from > last || sc->loopAt (from) >= 0)
+        if (start >= sc->loopStart (l) && start < sc->loopEnd (l)) start = sc->loopEnd (l);
+    if (start >= total)
     {
-        // no room there: the first free measure in the clip
-        from = -1;
-        for (int m = 0; m <= last && from < 0; ++m)
-            if (sc->loopAt (m) < 0) from = m;
-        if (from < 0) return;
-        to = from + 3;
+        // no room there: the first free place in the clip
+        start = 0;
+        for (const auto& l : sc->loops)
+            if (start >= sc->loopStart (l) && start < sc->loopEnd (l)) start = sc->loopEnd (l);
+        if (start >= total) return;
+        end = fourMeasures (start);
     }
-    to = juce::jlimit (from, last, to);
+    if (end <= start) end = sc->measureStart (sc->measureAtTick (start) + 1);
     for (const auto& l : sc->loops)
-        if (l.from > from) to = std::min (to, l.from - 1);
-    changeLoop (key, [from, to] (Score& s) {
+        if (sc->loopStart (l) > start) end = std::min (end, sc->loopStart (l));
+    changeLoop (key, [start, end] (Score& s) {
         Score::LoopBracket l;
-        l.from = from;
-        l.to = to;
+        s.placeLoop (l, start, end);
         s.loops.push_back (l);
         s.tidyLoops();
     });
@@ -3695,7 +3714,21 @@ void StaffPaperEditor::addLoopItems (juce::PopupMenu& m, uint64_t key)
         const auto& l = sc->loops[(size_t) i];
         juce::PopupMenu sub;
         addBracketItems (sub, key, i);
-        m.addSubMenu ("Loop bracket, measures " + juce::String (l.from + 1) + "-" + juce::String (l.to + 1) + (l.on ? "" : " (off)"), sub);
+        // whole measures, or bar.beat positions as in Bitwig (bar.beat.16th when it isn't on a beat)
+        juce::String where = "measures " + juce::String (l.from + 1) + "-" + juce::String (l.to + 1);
+        if (l.fromTick > 0 || l.toTick > 0)
+        {
+            auto position = [sc] (Tick t) {
+                const int measure = t >= sc->measureStart (sc->numMeasures()) ? sc->numMeasures() : sc->measureAtTick (t);
+                const Tick rel = t - sc->measureStart (measure);
+                const Tick beat = std::max<Tick> (1, 4 * PPQ / std::max (1, sc->timeSigAt (std::min (measure, sc->numMeasures() - 1)).den));
+                juce::String p = juce::String (measure + 1) + "." + juce::String ((int) (rel / beat) + 1);
+                if (rel % beat != 0) p << "." << juce::String ((int) (rel % beat / (PPQ / 4)) + 1);
+                return p;
+            };
+            where = position (sc->loopStart (l)) + " to " + position (sc->loopEnd (l));
+        }
+        m.addSubMenu ("Loop bracket, " + where + (l.on ? "" : " (off)"), sub);
     }
     // the whole clip
     juce::PopupMenu whole;

@@ -129,7 +129,7 @@ VelocityTable computeVelocities (const Score& s)
     return table;
 }
 
-bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end)
+bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end, Tick fromTick, Tick toTick)
 {
     if (s.numMeasures() == 0) return false;
     from = std::clamp (from, 0, s.numMeasures() - 1);
@@ -142,12 +142,12 @@ bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end)
         if (! in && mi == from)
         {
             in = true;
-            start = at;
+            start = at + std::clamp<Tick> (fromTick, 0, cap);
         }
         at += cap;
         if (in && mi == to)
         {
-            end = at;
+            end = toTick > 0 ? at - cap + std::min (toTick, cap) : at;
             return end > start;
         }
     }
@@ -162,7 +162,7 @@ std::vector<LoopSpan> loopSpans (const Score& s)
     for (const auto& l : s.loops)
     {
         LoopSpan sp;
-        if (! l.on || ! measureRange (s, l.from, l.to, sp.start, sp.end)) continue;
+        if (! l.on || ! measureRange (s, l.from, l.to, sp.start, sp.end, l.fromTick, l.toTick)) continue;
         // (with repeat signs a later bracket can unroll before an earlier one; one that overlaps is left out)
         if (! out.empty() && sp.start < out.back().end) continue;
         sp.passes = l.passes;
@@ -201,7 +201,8 @@ Sequence performedSequence (const Score& s)
     const auto base = buildSequence (s);
     Sequence out;
     Tick at = 0;
-    auto copy = [&] (Tick from, Tick to, bool backwards) {
+    // cut: what still sounds at `to` stops there (playback jumps), as it does live
+    auto copy = [&] (Tick from, Tick to, bool backwards, bool cut = false) {
         if (to <= from) return;
         if (backwards)
         {
@@ -216,6 +217,7 @@ Sequence performedSequence (const Score& s)
             for (auto e : base.events)
                 if (e.start >= from && e.start < to)
                 {
+                    if (cut) e.length = std::min (e.length, to - e.start);
                     e.start += at - from;
                     out.events.push_back (e);
                 }
@@ -229,10 +231,10 @@ Sequence performedSequence (const Score& s)
         Tick src = 0;
         for (const auto& sp : loopSpans (s))
         {
-            copy (src, sp.start, false);
+            copy (src, sp.start, false, sp.direction == PlayDirection::Backwards);
             const int n = std::max (1, sp.passes);
             for (int p = 0; p < n; ++p)
-                copy (sp.start, sp.end, sp.direction == PlayDirection::Backwards || (sp.direction == PlayDirection::PingPong && p % 2 == 1));
+                copy (sp.start, sp.end, sp.direction == PlayDirection::Backwards || (sp.direction == PlayDirection::PingPong && p % 2 == 1), p + 1 < n);
             src = sp.end;
         }
         copy (src, base.length, false);

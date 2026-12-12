@@ -14,6 +14,7 @@
 
 #include <array>
 #include <functional>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -45,7 +46,7 @@ public:
     // a click on a playhead's handle without moving it: start or stop that track alone
     std::function<void (uint64_t key)> onPlayheadClicked;
     // The loop brackets: any number per track, side by side, over its staves, in this view's measures. Each end
-    // has a handle to drag (snapping to measures, stopping at the next bracket); the middle moves the whole
+    // has a handle to drag (snapping to the grid, or with the free grid to the notes; stopping at the next bracket); the middle moves the whole
     // bracket. A click without moving switches it on or off (one that is off is drawn as an outline). The result
     // goes to onLoopChanged / onLoopToggled; a right-click gives its menu.
     struct LoopBracket
@@ -53,14 +54,15 @@ public:
         uint64_t key = 0;
         int index = 0;        // which of that clip's brackets
         int from = 0, to = 0; // measures in this view, both included
-        int minFrom = 0, maxTo = 1 << 20; // where the brackets beside it are
+        staffpaper::Tick fromTick = 0, toTick = 0; // where in them it starts and ends (toTick 0 = the measure's end)
+        staffpaper::Tick minStart = 0, maxEnd = std::numeric_limits<staffpaper::Tick>::max(); // where the brackets beside it are (written ticks)
         bool on = true;
         staffpaper::PlayDirection direction = staffpaper::PlayDirection::Forward;
         int passes = 0;
         juce::Colour colour;
     };
     void setLoops (std::vector<LoopBracket> l) { if (dragLoop < 0) { loops = std::move (l); repaint(); } }
-    std::function<void (uint64_t key, int index, int from, int to)> onLoopChanged;
+    std::function<void (const LoopBracket&)> onLoopChanged;
     std::function<void (uint64_t key, int index)> onLoopToggled;
     std::function<void (uint64_t key, int index, juce::Rectangle<int> screenArea)> onLoopMenu; // a right-click on a bracket
     void setStaffSpace (float s);
@@ -194,7 +196,11 @@ private:
     float scrollX = 0, scrollY = 0;
     std::vector<Playhead> playheads;
     std::vector<LoopBracket> loops;
-    int dragLoop = -1, dragLoopPart = 0, dragLoopGrab = 0; // the loop dragged: 0 its start, 1 its end, 2 the whole
+    int dragLoop = -1, dragLoopPart = 0; // the loop dragged: 0 its start, 1 its end, 2 the whole
+    double dragLoopGrab = 0;               // where the mouse took it (written ticks)
+    LoopBracket dragLoopWas;               // and where it was then
+    staffpaper::Tick snapLoopTick (double tick) const;
+    void dragLoopTo (LoopBracket&, double mouseTick) const;
     bool dragLoopMoved = false;
     juce::Rectangle<float> loopBand (const LoopBracket&) const; // content coordinates, empty if not shown
     void drawLoops (juce::Graphics&);

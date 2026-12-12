@@ -41,8 +41,9 @@ VelocityTable computeVelocities (const Score& s);
 Sequence buildSequence (const Score& s);
 
 // Measures from..to in performance ticks [start, end): from the first time measure `from` plays to the end
-// of measure `to` after that (repeats unrolled). False when empty.
-bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end);
+// of measure `to` after that (repeats unrolled). fromTick: it starts that far into `from`; toTick: it ends that
+// far into `to` (0 = at its end). False when empty.
+bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end, Tick fromTick = 0, Tick toTick = 0);
 
 // The loop brackets that are on, in performance ticks, in order.
 struct LoopSpan

@@ -1870,8 +1870,91 @@ juce::Rectangle<float> StaffView::loopBand (const LoopBracket& l) const
     const int n = (int) geo.measures.size();
     const int from = juce::jlimit (0, n - 1, l.from), to = juce::jlimit (from, n - 1, l.to);
     // (a little in from the barlines, so two brackets side by side keep their handles apart)
-    const float x0 = geo.measures[(size_t) from].x + 5.0f, x1 = geo.measures[(size_t) to].x + geo.measures[(size_t) to].width - 5.0f;
-    return { x0, span.getY() - 22.0f, std::max (4.0f, x1 - x0), 7.0f };
+    // (inside a measure: from the note or grid line it starts on, to just before the one it ends at)
+    const float x0 = l.fromTick > 0 ? xForTick (from, l.fromTick) + 1.0f : geo.measures[(size_t) from].x + 5.0f;
+    const float x1 = l.toTick > 0 ? xForTick (to, l.toTick) - 9.0f : geo.measures[(size_t) to].x + geo.measures[(size_t) to].width - 5.0f;
+    return { x0, span.getY() - 22.0f, std::max (9.0f, x1 - x0), 7.0f };
+}
+
+Tick StaffView::snapLoopTick (double tick) const
+{
+    // the nearest grid line (or the measure's end); the measure grid: the nearest barline; the free grid: the
+    // nearest note, rest or barline
+    if (score->numMeasures() == 0) return 0;
+    const Tick total = score->measureStart (score->numMeasures());
+    tick = juce::jlimit (0.0, (double) total, tick);
+    const int m = score->measureAtTick ((Tick) tick);
+    const Tick ms = score->measureStart (m), cap = score->measureCapacity (m);
+    const double rel = tick - (double) ms;
+    Tick best = 0;
+    auto consider = [&] (Tick t) {
+        if (t >= 0 && t <= cap && std::abs ((double) t - rel) < std::abs ((double) best - rel)) best = t;
+    };
+    consider (cap);
+    if (grid > 0 && grid < 10)
+    {
+        const Tick g = std::max<Tick> (1, gridTicks (m));
+        consider ((Tick) std::llround (rel / (double) g) * g);
+    }
+    else if (grid <= 0 && m < (int) geo.measures.size())
+        for (const auto& c : geo.measures[(size_t) m].tickX) consider (c.first);
+    return ms + best;
+}
+
+void StaffView::dragLoopTo (LoopBracket& l, double mouseTick) const
+{
+    staffpaper::Score::LoopBracket b;
+    b.from = dragLoopWas.from;
+    b.to = dragLoopWas.to;
+    b.fromTick = dragLoopWas.fromTick;
+    b.toTick = dragLoopWas.toTick;
+    const Tick start0 = score->loopStart (b), end0 = score->loopEnd (b), total = score->measureStart (score->numMeasures());
+    const Tick lo = juce::jlimit<Tick> (0, start0, l.minStart), hi = juce::jlimit<Tick> (end0, std::max (end0, total), l.maxEnd);
+    const double by = mouseTick - dragLoopGrab;
+    Tick start = start0, end = end0;
+    if (dragLoopPart == 0)
+    {
+        // (it stops at the brackets beside it, and one step before its other end)
+        start = snapLoopTick ((double) start0 + by);
+        for (double t = (double) end0; start >= end0 && t > (double) lo; t -= PPQ / 32) start = snapLoopTick (t);
+        start = std::max (lo, start);
+        if (start >= end0) return;
+    }
+    else if (dragLoopPart == 1)
+    {
+        end = snapLoopTick ((double) end0 + by);
+        for (double t = (double) start0; end <= start0 && t < (double) hi; t += PPQ / 32) end = snapLoopTick (t);
+        end = std::min (hi, end);
+        if (end <= start0) return;
+    }
+    else
+    {
+        // the whole: its start snaps and it keeps its length (whole measures stay whole measures)
+        if (std::abs (by) >= 1.0) start = snapLoopTick ((double) start0 + by);
+        const int count = b.to - b.from + 1;
+        const bool whole = b.fromTick == 0 && b.toTick == 0;
+        auto barline = [&] (Tick t) { return t >= total || score->measureStart (score->measureAtTick (t)) == t; };
+        auto endFrom = [&] (Tick t) {
+            return whole && barline (t) ? score->measureStart (std::min (score->numMeasures(), score->measureAtTick (t) + count)) : t + end0 - start0;
+        };
+        auto startFrom = [&] (Tick t) {
+            return whole && barline (t) ? score->measureStart (std::max (0, score->measureAtTick (t - 1) + 1 - count)) : t - (end0 - start0);
+        };
+        // (it stops at the brackets beside it and the clip's ends)
+        const bool pastEnd = start >= hi || (whole && barline (start) && score->measureAtTick (start) + count > score->numMeasures());
+        start = std::max (lo, start);
+        end = endFrom (start);
+        if (end > hi || pastEnd)
+        {
+            end = hi;
+            start = std::max (lo, startFrom (hi));
+        }
+    }
+    score->placeLoop (b, start, end);
+    l.from = b.from;
+    l.to = b.to;
+    l.fromTick = b.fromTick;
+    l.toTick = b.toTick;
 }
 
 void StaffView::drawLoops (juce::Graphics& g)
@@ -2676,8 +2759,10 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             }
             dragLoop = i;
             dragLoopMoved = false;
-            dragLoopPart = std::abs (c.x - band.getX()) <= 8.0f ? 0 : std::abs (c.x - band.getRight()) <= 8.0f ? 1 : 2;
-            dragLoopGrab = measureAtX (c.x);
+            const float toStart = std::abs (c.x - band.getX()), toEnd = std::abs (c.x - band.getRight());
+            dragLoopPart = std::min (toStart, toEnd) > 8.0f ? 2 : toStart < toEnd ? 0 : 1;
+            dragLoopGrab = tickAtX (c.x);
+            dragLoopWas = loops[(size_t) i];
             drag = Drag::Loop;
             repaint();
             return;
@@ -2852,20 +2937,11 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
         if (dragLoop >= 0 && dragLoop < (int) loops.size() && ! geo.measures.empty())
         {
             auto& l = loops[(size_t) dragLoop];
-            const int lo = std::max (0, l.minFrom), hi = std::min ((int) geo.measures.size() - 1, l.maxTo);
-            const int m = juce::jlimit (0, (int) geo.measures.size() - 1, measureAtX (e.position.x + scrollX));
-            const int was = l.from * 65536 + l.to;
-            // (it stops at the brackets beside it)
-            if (dragLoopPart == 0) l.from = juce::jlimit (std::min (lo, l.to), l.to, m);
-            else if (dragLoopPart == 1) l.to = juce::jlimit (l.from, std::max (hi, l.from), m);
-            else
+            if (dragLoopMoved || e.getDistanceFromDragStart() > 4)
             {
-                const int d = juce::jlimit (std::min (0, lo - l.from), std::max (0, hi - l.to), m - dragLoopGrab);
-                l.from += d;
-                l.to += d;
-                dragLoopGrab += d;
+                dragLoopMoved = true;
+                dragLoopTo (l, tickAtX (e.position.x + scrollX));
             }
-            if (l.from * 65536 + l.to != was || e.getDistanceFromDragStart() > 4) dragLoopMoved = true;
         }
         repaint();
         return;
@@ -2936,7 +3012,7 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
             dragLoop = -1;
             // a click without moving: on or off
             if (! moved && onLoopToggled) onLoopToggled (l.key, l.index);
-            else if (moved && onLoopChanged) onLoopChanged (l.key, l.index, l.from, l.to);
+            else if (moved && onLoopChanged) onLoopChanged (l);
         }
         dragLoop = -1;
         repaint();
