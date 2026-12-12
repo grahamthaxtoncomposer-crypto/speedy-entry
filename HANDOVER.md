@@ -1,12 +1,12 @@
 # Handover: "F--k you, Piano Roll!" (Bitwig notation plugin)
 
-Updated December 11, 2026, 4:30 PM Berlin (newest commit c2ba098). This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
+Updated December 12, 2026, 4:30 PM Berlin (newest code: commit d757dcc, installed on Graham's Mac). This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
 
 **How to use it:** attach this file (or point to it in the repo) and say: "Read HANDOVER.md first. It is the full brief and your working rules for this project."
 
 ---
 
-> **Dec 12 update:** branch `claude/project-thread-bg3qm0` (from c27370f) adds several loop brackets per clip with play modes (Forwards, Backwards, Ping-pong), on/off without deleting, and the same modes for a whole clip. It contains everything in 3935ch and is now the newest branch. Playback was checked with a fake-transport console app (20 cases, including edits while playing).
+> **Dec 12 update:** branches `claude/project-thread-3935ch` and `claude/project-thread-bg3qm0` both now point at d757dcc (the same code), which is **installed** on Graham's Mac (old build in `~/Developer/replaced-plugins-2026-12-12/162050/`). d757dcc adds several loop brackets per clip with play modes (Forwards, Backwards, Ping-pong), on/off without deleting, and the same modes for a whole clip. It contains everything in 3935ch and is now the newest branch. Playback was checked with a fake-transport console app (20 cases, including edits while playing).
 
 ## Part 1: Working rules
 
@@ -29,10 +29,10 @@ Updated December 11, 2026, 4:30 PM Berlin (newest commit c2ba098). This replaces
 
 ### 1.3 Branches, pull requests and what is installed
 
-- **`claude/project-thread-3935ch` at c2ba098 is the newest code, and it contains every other branch.** It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
-- **Installed on Graham's Mac: c05cf5b** (Dec 11, 3:20 PM). It has everything except the loop bracket. **c2ba098 (the loop bracket) is not installed yet.** Graham installs it by saying "do the thing".
+- **`claude/project-thread-3935ch` (and `claude/project-thread-bg3qm0`) at d757dcc is the newest code, and it contains every other branch.** It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
+- **Installed on Graham's Mac: d757dcc** (Dec 12, 4:20 PM), the newest code, with everything. Graham installs a newer build by saying "do the thing".
 - Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-11/152003/`.
-- Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from c2ba098.
+- Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from d757dcc.
 - `main` holds only the initial commit. `staff-tool-wip` and `wip-mark-handles` are old and already folded in, so leave them alone.
 
 **Other open threads (not finished, may have newer work on their own branches):**
@@ -123,7 +123,7 @@ Name: **"F--k you, Piano Roll!"**
 
 ### 2.3 What it does today
 
-Everything below is in c2ba098. Only the loop bracket is not installed yet.
+Everything below is in d757dcc, which is installed.
 
 | Area | What's in |
 | --- | --- |
@@ -189,7 +189,7 @@ Everything below is in c2ba098. Only the loop bracket is not installed yet.
 
 ### 2.6 Open work and questions
 
-- **Not installed yet:** c2ba098 (the loop bracket).
+- **Not yet tried in Bitwig:** the loop bracket play modes and clip direction (d757dcc). The tests pass.
 - The two pending threads in 1.3: the My tools icon and command palette review, and the grand staff clef question.
 - Unanswered older questions: strip symbols in release builds ("encrypt")? Push or Overwrite as the default for a too-full measure in Dorico mode?
 - Ideas not started: hairpins, picking a single note of a chord, selection filters, deleting the opening clef or signatures, diagonal hatching on other tracks' staves, and whether the 3-ledger-line octave point should be a setting.
@@ -204,5 +204,6 @@ Everything below is in c2ba098. Only the loop bracket is not installed yet.
 
 - `README.md` in the repo lists every key and feature and is kept up to date with each change.
 - `docs/INSTALL-mac.txt` is the short manual install, and `docs/examples/` has test files such as a two-part MusicXML file.
+- `docs/clip-launcher-spec.md` describes the clip launcher (layout, play modes, Go to passes, links, SONG box, All play / All stop, loop bracket, colours, and how the code is built) so it can be rebuilt in Graham's iPad AUv3 piano roll app. It was written from c27370f, before the loop bracket play modes.
 - On Graham's Mac: `~/Documents/speedy-entry-brief.md` is the running brief with every install, and `~/Developer/replaced-plugins-*` holds the old builds.
 - Older handovers (Dec 1 and Dec 8, with the colour palette spec `auv3-2-palette.md` and screenshots) were uploaded to this project. Where they differ from this file, this file is current.
