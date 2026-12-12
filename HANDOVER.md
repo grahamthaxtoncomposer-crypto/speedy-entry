@@ -6,6 +6,8 @@ Updated December 11, 2026, 4:30 PM Berlin (newest commit c2ba098). This replaces
 
 ---
 
+> **Dec 12 update:** branch `claude/project-thread-bg3qm0` (from c27370f) adds several loop brackets per clip with play modes (Forwards, Backwards, Ping-pong), on/off without deleting, and the same modes for a whole clip. It contains everything in 3935ch and is now the newest branch. Playback was checked with a fake-transport console app (20 cases, including edits while playing).
+
 ## Part 1: Working rules
 
 ### 1.1 Who you work for and how
@@ -90,7 +92,7 @@ Graham then restarts Bitwig or rescans plugins. Tell him which commit is install
 | `plugin/HouseLook.*`, `Widgets.*`, `NumberedColours.h`, `Glyphs.*` | The look (his house style), widgets and icons, the 19 numbered colours, Bravura glyphs. |
 | `tools/RenderCheck.cpp` | Renders sample scores to PNG. |
 
-**Format numbers (raise them when saved data changes, and keep reading older versions):** project format **9** (follow track), score format **8** (loop bracket). The shared-memory name is `/fkypr.clipbus.5`. Raise its number whenever the shared layout changes.
+**Format numbers (raise them when saved data changes, and keep reading older versions):** project format **9** (follow track), score format **9** (several loop brackets with modes, clip direction; 8 still reads). The shared-memory name is `/fkypr.clipbus.5`. Raise its number whenever the shared layout changes.
 
 **How other windows reach a track** (ClipBus seek codes and mail):
 - Seek codes: kToggleAlone -4, kStopClips -5, kCancelCue -6, kBackToSong -7, kSetColour -200-n, kSetSelection -300-n, kSetSync -400 (minus 1 means synced), and kLaunchMail -1000-(id*4 + start + 2*withLinks).
@@ -136,7 +138,8 @@ Everything below is in c2ba098. Only the loop bracket is not installed yet.
 | Full score | Every instance shows all tracks' staves. Clicking a staff (or a track button) edits that track from this window, with its clip strip, clip buttons, Split, colour, sync, tempo, settings, hear buttons, import/export and next/previous clip. Notes typed on another track sound on that track's instrument. |
 | Transport | **All play / All stop** for all instances. The first start anywhere is instant and starts the clock, and later starts wait for the next quantize step. All play starts each track from its playhead. Each track has its own sync (Bitwig's transport and tempo, or its own), settable from any window. Meter follow is separate. Playheads can be dragged, and a click on one starts or stops that track alone. The default quantize is a measure. |
 | Follow track | In the staff name menu, "Follow track (tempo, play and stop)": a track takes a leader track's tempo and starts and stops with it, apart from Bitwig, while its meter stays its own. Leaders can form chains, and the menu prevents circles. |
-| Loop bracket | The loop button next to All stop, or "Loop bracket" in any staff name menu, turns it on for any track. It starts over the selection, or else over 4 measures from the insertion bar. Drag the end handles to stretch it and the middle to move it. Passes (right-click) are "until switched off" or 2-16, and after them playback carries on. It can go on and off during playback and works apart from repeat signs. Its colour is the track's number minus 6. |
+| Loop brackets | Any number per clip, side by side (never overlapping, Graham's choice), each with its own on/off, mode and passes. The loop button makes a new one (over the selection, else 4 measures from the insertion bar) or switches the one at the insertion bar; a click on a bracket switches it (off = outline, keeps its place); drag ends to stretch, the middle to move (stops at neighbours); right-click: On, Forwards / Backwards / Ping-pong, Passes ("until switched off" or 2-16), Delete. Ping-pong counts each direction as a pass. All of it is live while playing (when the playhead reaches a bracket it does what it is set to then; switching one off in a backwards pass plays on forwards from the playhead). Colour = track number minus 6. MIDI drag-out writes them out. |
+| Clip direction | Clip menu > Plays (or staff name menu > Whole clip plays): Forwards, Backwards, Ping-pong; the tile shows an arrow. Brackets apply only while the clip goes forwards. |
 | Import/Export | MusicXML (.musicxml/.xml/.mxl) and MIDI in; a file with several parts gives one clip per part (into the track shown). MusicXML, .mxl and MIDI out (the clip shown). |
 | Colours | 19 numbered colours per track, settable from any window. The selection colour is the track's number + 12, the playhead's the track's + 12, and the loop bracket's the track's - 6. Light and dark modes. |
 

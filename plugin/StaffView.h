@@ -44,17 +44,25 @@ public:
     std::function<void (uint64_t key, double writtenTick)> onPlayheadMoved;
     // a click on a playhead's handle without moving it: start or stop that track alone
     std::function<void (uint64_t key)> onPlayheadClicked;
-    // The loop brackets: one per track whose loop is on, over its staves, in this view's measures. Each end has a
-    // handle to drag (snapping to measures); the middle moves the whole loop. The result goes to onLoopChanged.
+    // The loop brackets: any number per track, side by side, over its staves, in this view's measures. Each end
+    // has a handle to drag (snapping to measures, stopping at the next bracket); the middle moves the whole
+    // bracket. A click without moving switches it on or off (one that is off is drawn as an outline). The result
+    // goes to onLoopChanged / onLoopToggled; a right-click gives its menu.
     struct LoopBracket
     {
         uint64_t key = 0;
+        int index = 0;        // which of that clip's brackets
         int from = 0, to = 0; // measures in this view, both included
+        int minFrom = 0, maxTo = 1 << 20; // where the brackets beside it are
+        bool on = true;
+        staffpaper::PlayDirection direction = staffpaper::PlayDirection::Forward;
+        int passes = 0;
         juce::Colour colour;
     };
     void setLoops (std::vector<LoopBracket> l) { if (dragLoop < 0) { loops = std::move (l); repaint(); } }
-    std::function<void (uint64_t key, int from, int to)> onLoopChanged;
-    std::function<void (uint64_t key, juce::Rectangle<int> screenArea)> onLoopMenu; // a right-click on a bracket
+    std::function<void (uint64_t key, int index, int from, int to)> onLoopChanged;
+    std::function<void (uint64_t key, int index)> onLoopToggled;
+    std::function<void (uint64_t key, int index, juce::Rectangle<int> screenArea)> onLoopMenu; // a right-click on a bracket
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
     // How far apart the notes are, as a factor of the normal spacing (kMinSpacing tight ... kMaxSpacing wide).
@@ -187,6 +195,7 @@ private:
     std::vector<Playhead> playheads;
     std::vector<LoopBracket> loops;
     int dragLoop = -1, dragLoopPart = 0, dragLoopGrab = 0; // the loop dragged: 0 its start, 1 its end, 2 the whole
+    bool dragLoopMoved = false;
     juce::Rectangle<float> loopBand (const LoopBracket&) const; // content coordinates, empty if not shown
     void drawLoops (juce::Graphics&);
     int draggedPlayhead = -1;

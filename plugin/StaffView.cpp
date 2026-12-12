@@ -2,6 +2,7 @@
 #include "StaffView.h"
 
 #include "Glyphs.h"
+#include "HouseLook.h"
 #include "staffpaper/Layout.h"
 
 #include <cmath>
@@ -1868,8 +1869,9 @@ juce::Rectangle<float> StaffView::loopBand (const LoopBracket& l) const
     if (span.isEmpty()) return {};
     const int n = (int) geo.measures.size();
     const int from = juce::jlimit (0, n - 1, l.from), to = juce::jlimit (from, n - 1, l.to);
-    const float x0 = geo.measures[(size_t) from].x, x1 = geo.measures[(size_t) to].x + geo.measures[(size_t) to].width;
-    return { x0, span.getY() - 22.0f, x1 - x0, 7.0f };
+    // (a little in from the barlines, so two brackets side by side keep their handles apart)
+    const float x0 = geo.measures[(size_t) from].x + 5.0f, x1 = geo.measures[(size_t) to].x + geo.measures[(size_t) to].width - 5.0f;
+    return { x0, span.getY() - 22.0f, std::max (4.0f, x1 - x0), 7.0f };
 }
 
 void StaffView::drawLoops (juce::Graphics& g)
@@ -1881,16 +1883,43 @@ void StaffView::drawLoops (juce::Graphics& g)
         Playhead p;
         p.key = l.key;
         const auto span = playheadSpan (p);
-        // the looped measures, lightly tinted
-        g.setColour (l.colour.withAlpha (0.07f));
-        g.fillRect (juce::Rectangle<float> (band.getX(), span.getY(), band.getWidth(), span.getHeight()));
-        // the bracket, and a handle at each end
-        g.setColour (l.colour);
-        g.fillRoundedRectangle (band, 2.0f);
+        const auto c = l.on ? l.colour : l.colour.withMultipliedAlpha (0.6f);
+        // the looped measures, lightly tinted (not while it is off)
+        if (l.on)
+        {
+            g.setColour (l.colour.withAlpha (0.07f));
+            g.fillRect (juce::Rectangle<float> (band.getX(), span.getY(), band.getWidth(), span.getHeight()));
+        }
+        // the bracket (an outline while off), and a handle at each end
+        g.setColour (c);
+        if (l.on) g.fillRoundedRectangle (band, 2.0f);
+        else g.drawRoundedRectangle (band.reduced (0.5f), 2.0f, 1.2f);
         for (float x : { band.getX(), band.getRight() })
         {
-            g.fillRoundedRectangle (juce::Rectangle<float> (x - 4.0f, band.getY() - 4.0f, 8.0f, band.getHeight() + 8.0f), 2.0f);
-            g.fillRect (juce::Rectangle<float> (x - 1.0f, band.getBottom(), 2.0f, span.getY() - band.getBottom() + 4.0f));
+            const juce::Rectangle<float> h (x - 4.0f, band.getY() - 4.0f, 8.0f, band.getHeight() + 8.0f);
+            if (l.on) g.fillRoundedRectangle (h, 2.0f);
+            else g.drawRoundedRectangle (h.reduced (0.6f), 2.0f, 1.2f);
+            if (l.on) g.fillRect (juce::Rectangle<float> (x - 1.0f, band.getBottom(), 2.0f, span.getY() - band.getBottom() + 4.0f));
+        }
+        // above it, after its start handle: how it plays (arrows) and its passes
+        const float y = band.getY() - 11.0f, h = 7.0f;
+        float x = band.getX() + 8.0f;
+        auto arrow = [&] (bool right) {
+            juce::Path t;
+            if (right) t.addTriangle (x, y, x, y + h, x + 6.0f, y + h * 0.5f);
+            else t.addTriangle (x + 6.0f, y, x + 6.0f, y + h, x, y + h * 0.5f);
+            g.fillPath (t);
+            x += 7.5f;
+        };
+        using staffpaper::PlayDirection;
+        if (l.direction == PlayDirection::Forward) arrow (true);
+        else if (l.direction == PlayDirection::Backwards) arrow (false);
+        else { arrow (false); arrow (true); }
+        if (l.passes > 0 && band.getWidth() > 40.0f)
+        {
+            g.setFont (juce::FontOptions (HouseLook::uiFontName(), 10.0f, juce::Font::bold));
+            g.drawText (juce::String (l.passes) + juce::String::fromUTF8 ("\xc3\x97"), juce::Rectangle<float> (x + 2.0f, y - 2.0f, 30.0f, h + 4.0f),
+                        juce::Justification::centredLeft);
         }
     }
 }
@@ -2642,10 +2671,11 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             if (band.isEmpty() || ! band.expanded (8.0f, 3.0f).contains (c)) continue;
             if (e.mods.isPopupMenu())
             {
-                if (onLoopMenu) onLoopMenu (loops[(size_t) i].key, juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 1, 1));
+                if (onLoopMenu) onLoopMenu (loops[(size_t) i].key, loops[(size_t) i].index, juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 1, 1));
                 return;
             }
             dragLoop = i;
+            dragLoopMoved = false;
             dragLoopPart = std::abs (c.x - band.getX()) <= 8.0f ? 0 : std::abs (c.x - band.getRight()) <= 8.0f ? 1 : 2;
             dragLoopGrab = measureAtX (c.x);
             drag = Drag::Loop;
@@ -2822,17 +2852,20 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
         if (dragLoop >= 0 && dragLoop < (int) loops.size() && ! geo.measures.empty())
         {
             auto& l = loops[(size_t) dragLoop];
-            const int last = (int) geo.measures.size() - 1;
-            const int m = juce::jlimit (0, last, measureAtX (e.position.x + scrollX));
-            if (dragLoopPart == 0) l.from = std::min (m, l.to);
-            else if (dragLoopPart == 1) l.to = std::max (m, l.from);
+            const int lo = std::max (0, l.minFrom), hi = std::min ((int) geo.measures.size() - 1, l.maxTo);
+            const int m = juce::jlimit (0, (int) geo.measures.size() - 1, measureAtX (e.position.x + scrollX));
+            const int was = l.from * 65536 + l.to;
+            // (it stops at the brackets beside it)
+            if (dragLoopPart == 0) l.from = juce::jlimit (std::min (lo, l.to), l.to, m);
+            else if (dragLoopPart == 1) l.to = juce::jlimit (l.from, std::max (hi, l.from), m);
             else
             {
-                const int d = juce::jlimit (-l.from, last - l.to, m - dragLoopGrab);
+                const int d = juce::jlimit (std::min (0, lo - l.from), std::max (0, hi - l.to), m - dragLoopGrab);
                 l.from += d;
                 l.to += d;
                 dragLoopGrab += d;
             }
+            if (l.from * 65536 + l.to != was || e.getDistanceFromDragStart() > 4) dragLoopMoved = true;
         }
         repaint();
         return;
@@ -2896,11 +2929,14 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
     if (drag == Drag::Loop)
     {
         drag = Drag::None;
-        if (dragLoop >= 0 && dragLoop < (int) loops.size() && onLoopChanged)
+        if (dragLoop >= 0 && dragLoop < (int) loops.size())
         {
             const auto l = loops[(size_t) dragLoop];
+            const bool moved = dragLoopMoved;
             dragLoop = -1;
-            onLoopChanged (l.key, l.from, l.to);
+            // a click without moving: on or off
+            if (! moved && onLoopToggled) onLoopToggled (l.key, l.index);
+            else if (moved && onLoopChanged) onLoopChanged (l.key, l.index, l.from, l.to);
         }
         dragLoop = -1;
         repaint();

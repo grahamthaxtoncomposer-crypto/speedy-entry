@@ -1696,31 +1696,112 @@ static void testGridCursor()
 
 static void testLoopRange()
 {
-    // a 4/4 clip of 4 measures, a note at the start of each; the loop goes round measures 2 and 3
+    // a 4/4 clip of 4 measures, a whole note on C, D, E, F; brackets go round measures 2 and 3, and 4
     Score s = Score::makeEmpty (4);
     for (int m = 0; m < 4; ++m)
     {
         Entry e;
         e.value = 7; // whole note
-        e.notes.push_back (Note {});
+        Note n;
+        n.pitch.dia = 28 + m;
+        e.notes.push_back (n);
         s.staves[0].measures[(size_t) m].layers[0].push_back (e);
     }
-    Tick a = 0, b = 0;
-    CHECK (! loopRange (s, a, b));
-    s.loopOn = true;
-    s.loopFrom = 1;
-    s.loopTo = 2;
     const Tick bar = s.measureCapacity (0);
-    CHECK (loopRange (s, a, b) && a == bar && b == 3 * bar);
-    // saved and read back
-    s.loopPasses = 3;
+    CHECK (loopSpans (s).empty());
+    Tick a = 0, b = 0;
+    CHECK (measureRange (s, 1, 2, a, b) && a == bar && b == 3 * bar);
+
+    Score::LoopBracket l;
+    l.from = 1;
+    l.to = 2;
+    l.passes = 3;
+    s.loops.push_back (l);
+    l.from = 3;
+    l.to = 3;
+    l.on = false;
+    l.direction = PlayDirection::PingPong;
+    s.loops.push_back (l);
+    auto spans = loopSpans (s);
+    CHECK (spans.size() == 1 && spans[0].start == bar && spans[0].end == 3 * bar && spans[0].passes == 3);
+
+    // saved and read back, the one that is off too
+    s.direction = PlayDirection::Backwards;
     Score t;
-    CHECK (scoreFromText (scoreToText (s), t) && t.loopOn && t.loopFrom == 1 && t.loopTo == 2 && t.loopPasses == 3);
-    // a measure put in before it moves it on; one taken out inside makes it shorter
+    CHECK (scoreFromText (scoreToText (s), t) && t.loops.size() == 2 && t.loops[0] == s.loops[0] && t.loops[1] == s.loops[1]
+           && t.direction == PlayDirection::Backwards);
+    s.direction = PlayDirection::Forward;
+
+    // a version 8 score (one bracket) still reads
+    {
+        auto text = scoreToText (s);
+        text.replace (text.find ("score 9"), 7, "score 8");
+        const auto at = text.find ("loops ");
+        const auto end = text.find ("playback");
+        text.replace (at, end - at, "loop 1 1 2 4\n");
+        Score v8;
+        CHECK (scoreFromText (text, v8) && v8.loops.size() == 1 && v8.loops[0].on && v8.loops[0].from == 1 && v8.loops[0].to == 2
+               && v8.loops[0].passes == 4 && v8.loops[0].direction == PlayDirection::Forward);
+    }
+
+    // side by side: one that would overlap the one before is shortened
+    {
+        Score o = s;
+        o.loops[1].from = 2;
+        o.tidyLoops();
+        CHECK (o.loops.size() == 2 && o.loops[1].from == 3 && o.loopAt (2) == 0 && o.loopAt (3) == 1 && o.loopAt (0) == -1);
+        o.loops[1].from = 1;
+        o.loops[1].to = 2;
+        o.tidyLoops();
+        CHECK (o.loops.size() == 1); // nothing of it was left
+    }
+
+    // what plays, written out (the first note of each measure's pitch)
+    auto pitches = [] (const Sequence& q) {
+        std::vector<int> v;
+        for (const auto& e : q.events) v.push_back (e.note);
+        return v;
+    };
+    const int C = buildSequence (s).events[0].note, D = C + 2, E = C + 4, F = C + 5;
+    CHECK (pitches (performedSequence (s)) == (std::vector<int> { C, D, E, D, E, D, E, F }));
+    s.loops[0].direction = PlayDirection::Backwards;
+    CHECK (pitches (performedSequence (s)) == (std::vector<int> { C, E, D, E, D, E, D, F }));
+    s.loops[0].direction = PlayDirection::PingPong;
+    s.loops[0].passes = 4;
+    CHECK (pitches (performedSequence (s)) == (std::vector<int> { C, D, E, E, D, D, E, E, D, F }));
+    CHECK (performedSequence (s).length == 10 * bar);
+    // backwards notes keep their place in time: each whole note fills its measure
+    for (const auto& e : performedSequence (s).events) CHECK (e.start % bar == 0);
+    // a second bracket, switched on
+    s.loops[1].on = true;
+    s.loops[1].passes = 2;
+    s.loops[1].direction = PlayDirection::Backwards;
+    CHECK (pitches (performedSequence (s)) == (std::vector<int> { C, D, E, E, D, D, E, E, D, F, F }));
+
+    // the whole clip backwards (its brackets don't apply), and ping-pong
+    s.direction = PlayDirection::Backwards;
+    CHECK (pitches (playSequence (s)) == (std::vector<int> { F, E, D, C }));
+    CHECK (pitches (performedSequence (s)) == (std::vector<int> { F, E, D, C }));
+    s.direction = PlayDirection::PingPong;
+    CHECK (pitches (playSequence (s)) == (std::vector<int> { C, D, E, F, F, E, D, C }) && playSequence (s).length == 8 * bar);
+
+    // a short note backwards: written 1 beat at the start of a measure, it plays in that measure's last beat
+    {
+        Sequence q;
+        q.length = 4 * PPQ;
+        q.events.push_back ({ 0, PPQ / 2, PPQ, 60, 80, 1 });
+        const auto r = reverseSequence (q, 0, 4 * PPQ);
+        CHECK (r.events.size() == 1 && r.events[0].start == 3 * PPQ && r.events[0].length == PPQ / 2);
+    }
+
+    // a measure put in before them moves them on; one taken out inside makes one shorter
     s.insertMeasure (0);
-    CHECK (s.loopFrom == 2 && s.loopTo == 3);
+    CHECK (s.loops[0].from == 2 && s.loops[0].to == 3 && s.loops[1].from == 4);
     s.removeMeasure (3);
-    CHECK (s.loopFrom == 2 && s.loopTo == 2);
+    CHECK (s.loops[0].from == 2 && s.loops[0].to == 2 && s.loops[1].from == 3 && s.loops[1].to == 3);
+    // its only measure taken out: the bracket goes
+    s.removeMeasure (3);
+    CHECK (s.loops.size() == 1);
 }
 
 static void testClipPlayModes()

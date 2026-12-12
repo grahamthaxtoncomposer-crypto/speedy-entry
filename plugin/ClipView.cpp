@@ -283,11 +283,26 @@ void ClipView::paint (juce::Graphics& g)
                 g.setColour (ink.withAlpha (0.75f));
                 drawIcon (g, Icon::Link, mb.translated (-15, 0).withSizeKeepingCentre (12, 12), 1.2f);
             }
+            // a clip that plays backwards (one arrow) or ping-pong (two)
+            if (c.score.direction != PlayDirection::Forward)
+            {
+                const auto ab = mb.translated (c.links.empty() ? -15.0f : -30.0f, 0).withSizeKeepingCentre (12, 7);
+                g.setColour (ink.withAlpha (0.75f));
+                juce::Path t;
+                if (c.score.direction == PlayDirection::Backwards)
+                    t.addTriangle (ab.getCentreX() + 3, ab.getY(), ab.getCentreX() + 3, ab.getBottom(), ab.getCentreX() - 3, ab.getCentreY());
+                else
+                {
+                    t.addTriangle (ab.getCentreX() - 0.5f, ab.getY(), ab.getCentreX() - 0.5f, ab.getBottom(), ab.getX(), ab.getCentreY());
+                    t.addTriangle (ab.getCentreX() + 0.5f, ab.getY(), ab.getCentreX() + 0.5f, ab.getBottom(), ab.getRight(), ab.getCentreY());
+                }
+                g.fillPath (t);
+            }
         }
 
         // own name along the bottom, then small marks for song and where a Next clip goes
         auto textArea = r.reduced (5, 0).withTrimmedTop (21).withTrimmedBottom (isPlaying ? 7 : 3)
-                            .withTrimmedRight (c.links.empty() ? 16 : 31);
+                            .withTrimmedRight ((c.links.empty() ? 16 : 31) + (c.score.direction != PlayDirection::Forward ? 15 : 0));
         juce::String marks;
         if (prj->songClip == i) marks << "song";
         else if (c.mode == PlayMode::Next && ! c.goTo.empty())
@@ -649,6 +664,16 @@ void ClipView::showClipMenu (int i)
     m.addItem ("Loop", true, mode == PlayMode::Loop, [this, i] { setMode (i, PlayMode::Loop); });
     m.addItem ("Once (plays, then stops)", true, mode == PlayMode::Once, [this, i] { setMode (i, PlayMode::Once); });
     m.addItem ("Next (goes on to another clip)", true, mode == PlayMode::Next, [this, i] { setMode (i, PlayMode::Next); });
+    {
+        // which way it plays (its loop brackets apply while it goes forwards)
+        juce::PopupMenu dir;
+        const auto d = prj->clips[(size_t) i].score.direction;
+        auto setDir = [this, i, changed] (PlayDirection nd) { prj->clips[(size_t) i].score.direction = nd; changed(); };
+        dir.addItem ("Forwards", true, d == PlayDirection::Forward, [setDir] { setDir (PlayDirection::Forward); });
+        dir.addItem ("Backwards", true, d == PlayDirection::Backwards, [setDir] { setDir (PlayDirection::Backwards); });
+        dir.addItem ("Ping-pong (forwards, then backwards)", true, d == PlayDirection::PingPong, [setDir] { setDir (PlayDirection::PingPong); });
+        m.addSubMenu ("Plays", dir);
+    }
     {
         // Go to: where a Next clip goes each time it ends: 1st pass, 2nd pass... (Add pass adds one). Each pass goes
         // to a clip, to the next clip in the list, or stops; after the last pass the last one holds, so a pass that

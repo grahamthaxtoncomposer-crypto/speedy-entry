@@ -261,8 +261,11 @@ private:
     // the loop bracket of a track's clip in this view (the one shown, or the one its staff shows)
     const staffpaper::Score* loopScore (uint64_t key, int& shift) const;
     void changeLoop (uint64_t key, const std::function<void (staffpaper::Score&)>& change);
-    void toggleLoop (uint64_t key);
-    void showLoopMenu (uint64_t key, juce::Rectangle<int> screenArea);
+    void toggleLoop (uint64_t key);       // the loop button: the bracket at the insertion bar on/off, else a new one
+    void addLoop (uint64_t key);          // a new bracket: over the selection, else 4 measures from the insertion bar
+    void showLoopMenu (uint64_t key, int index, juce::Rectangle<int> screenArea); // one bracket's menu
+    void showLoopMenu (uint64_t key, juce::Rectangle<int> screenArea);            // all of them
+    void addBracketItems (juce::PopupMenu& m, uint64_t key, int index);
     void addLoopItems (juce::PopupMenu& m, uint64_t key);
     int colourNumberOf (uint64_t key) const;
     staffpaper::Clef clefTarget (juce::String& where);

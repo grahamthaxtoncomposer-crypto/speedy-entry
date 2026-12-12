@@ -1139,10 +1139,11 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                     if (x.direction != PlayDirection::Forward && x.start < revTo - 1e-9 && x.end > revFrom + 1e-9) { br = &x; break; }
                 if (br == nullptr)
                 {
-                    // switched off, deleted or now Forward: on from its end
+                    // switched off, deleted or now Forward: on forwards from where the playhead is
+                    const double here = juce::jlimit (revFrom, revTo, revTo - (segBeat - revStart));
                     cut (start);
-                    shiftTo (segBeat - base - revTo);
-                    loopGuard = revTo;
+                    shiftTo (segBeat - base - here);
+                    loopGuard = here;
                     loopPassesDone = 0;
                     loopCounted = -1;
                     continue;
@@ -1150,12 +1151,12 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                 revFrom = br->start;
                 revTo = br->end;
                 const double passEnd = revStart + (br->end - br->start);
-                if (passEnd >= segEnd - 1e-9)
+                if (passEnd > segEnd + 1e-7) // (one that ends right at the end of this part ends here)
                 {
                     runBackwards (*br, start, count, segBeat);
                     return;
                 }
-                const int split = juce::jlimit (0, count, (int) std::ceil ((passEnd - segBeat) / bps - 1e-9));
+                const int split = juce::jlimit (0, count, (int) std::ceil ((passEnd - segBeat) / bps - 1e-4));
                 if (split > 0) runBackwards (*br, start, split, segBeat);
                 cut (start + split);
                 ++loopPassesDone;
@@ -1197,8 +1198,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                 for (int cyc = 0; cyc < (cycles ? 2 : 1); ++cyc)
                 {
                     const double d = point + cyc * len - pos;
-                    // (a point right at the start of this part counts here; one right at its end, in the next part)
-                    if (d < -1e-7 || d >= span - 1e-7) continue;
+                    // (a point right at the end of this part counts here, before a clip end that waits there)
+                    if (d < -1e-7 || d > span + 1e-7) continue;
                     // an end right where the playhead was just put (or just went on past) was dealt with already
                     if (d < 1e-7 && br.direction != PlayDirection::Backwards && loopGuard >= 0 && std::abs (point - loopGuard) < 1e-7) continue;
                     if (d < bestD) { bestD = d; best = k; }
@@ -1211,7 +1212,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                 return;
             }
             const auto& br = brs[(size_t) best];
-            const int split = juce::jlimit (0, count, (int) std::ceil (std::max (0.0, bestD) / bps - 1e-9));
+            // (a point a hair after a sample starts there: what follows it must not begin a sample late)
+            const int split = juce::jlimit (0, count, (int) std::ceil (std::max (0.0, bestD) / bps - 1e-4));
             if (split > 0)
             {
                 runSegment (start, split, segBeat);
@@ -1304,13 +1306,22 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     }
     else if (pendingClip != -3 && playing && pendingAt < blockEnd)
     {
-        const int split = juce::jlimit (0, n, (int) std::floor ((pendingAt - beat) / bps));
+        const int split = juce::jlimit (0, n, (int) std::ceil ((pendingAt - beat) / bps - 1e-4));
+        const double was = pendingAt;
         if (split > 0) playSegment (0, split, beat);
-        applyPending (pendingAt, split);
-        if (split < n)
+        if (autoPending && pendingAt > was + 1e-9)
         {
-            scheduler.reset();
-            playSegment (split, n - split, beat + split * bps);
+            // a loop bracket that ends with the clip went round: its end comes later
+            if (split < n) playSegment (split, n - split, beat + split * bps);
+        }
+        else
+        {
+            applyPending (pendingAt, split);
+            if (split < n)
+            {
+                scheduler.reset();
+                playSegment (split, n - split, beat + split * bps);
+            }
         }
     }
     else

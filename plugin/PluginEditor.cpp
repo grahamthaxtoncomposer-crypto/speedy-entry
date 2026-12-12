@@ -1371,19 +1371,27 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     stopButton.onClick = [this] { proc.allStop(); staff.grabKeyboardFocus(); };
     playButton.setConnectedEdges (juce::Button::ConnectedOnRight);
     stopButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
-    // the loop bracket of the clip shown (right-click: its passes); it can go on and off while playing
+    // the loop brackets of the clip shown (right-click: their menu); all of it works while playing
     loopButton.toggleLook = true;
     loopButton.onClick = [this] { toggleLoop (remote.active ? remote.uid : proc.scoreUid); staff.grabKeyboardFocus(); };
     loopButton.onRightClick = [this] { showLoopMenu (remote.active ? remote.uid : proc.scoreUid, loopButton.getScreenBounds()); };
-    staff.onLoopChanged = [this] (uint64_t key, int from, int to) {
+    staff.onLoopChanged = [this] (uint64_t key, int index, int from, int to) {
         int shift = 0;
         if (loopScore (key, shift) == nullptr) return;
-        changeLoop (key, [from, to, shift] (Score& s) {
-            s.loopFrom = std::max (0, from + shift);
-            s.loopTo = std::max (s.loopFrom, to + shift);
+        changeLoop (key, [index, from, to, shift] (Score& s) {
+            if (index < 0 || index >= (int) s.loops.size()) return;
+            auto& l = s.loops[(size_t) index];
+            l.from = std::max (0, from + shift);
+            l.to = std::max (l.from, to + shift);
+            s.tidyLoops();
         });
     };
-    staff.onLoopMenu = [this] (uint64_t key, juce::Rectangle<int> area) { showLoopMenu (key, area); };
+    staff.onLoopToggled = [this] (uint64_t key, int index) {
+        changeLoop (key, [index] (Score& s) {
+            if (index >= 0 && index < (int) s.loops.size()) s.loops[(size_t) index].on = ! s.loops[(size_t) index].on;
+        });
+    };
+    staff.onLoopMenu = [this] (uint64_t key, int index, juce::Rectangle<int> area) { showLoopMenu (key, index, area); };
     tempoSlider.setSliderStyle (juce::Slider::LinearBar);
     tempoSlider.setRange (20, 300, 0.1);
     tempoSlider.setValue (proc.ownTempo.load(), juce::dontSendNotification);
@@ -1847,12 +1855,13 @@ void StaffPaperEditor::refreshToolbar()
         tempoSlider.setValue (shownSynced ? proc.hostTempo.load() : set.tempo, juce::dontSendNotification);
     {
         const auto& sc = shownScore();
-        loopButton.setToggleState (sc.loopOn, juce::dontSendNotification);
-        const juce::String passes = sc.loopPasses > 0 ? juce::String (sc.loopPasses) + " passes" : juce::String ("until switched off");
-        loopButton.setTooltip (whose + (sc.loopOn ? "Loop: on, measures " + juce::String (sc.loopFrom + 1) + " to " + juce::String (sc.loopTo + 1)
-                                                        + ", " + passes + " (click to switch off; right-click for the passes)"
-                                                  : juce::String ("Loop: off (click for a loop bracket: over the selection, else 4 measures from the "
-                                                                  "insertion bar; drag its ends; right-click for the passes)")));
+        loopButton.setToggleState (sc.anyLoopOn(), juce::dontSendNotification);
+        int on = 0;
+        for (const auto& l : sc.loops) on += l.on ? 1 : 0;
+        loopButton.setTooltip (whose + (sc.loops.empty() ? juce::String ("Loop: click for a loop bracket (over the selection, else 4 measures from the insertion bar)")
+                                                         : juce::String ((int) sc.loops.size()) + (sc.loops.size() == 1 ? " loop bracket" : " loop brackets")
+                                                               + ", " + juce::String (on) + " on (click: the one at the insertion bar on or off, "
+                                                               "else a new one; click a bracket to switch it; right-click for modes)"));
     }
     hearButton.setToggleState (set.audition, juce::dontSendNotification);
     hearMoveButton.setToggleState (set.auditionMove, juce::dontSendNotification);
@@ -3501,16 +3510,27 @@ void StaffPaperEditor::updatePlayheads()
     {
         int shift = 0;
         const auto* sc = loopScore (r.key, shift);
-        if (sc == nullptr || ! sc->loopOn) continue;
-        StaffView::LoopBracket l;
-        l.key = r.key;
-        l.from = sc->loopFrom - shift;
-        l.to = sc->loopTo - shift;
-        if (l.to < 0 || l.from >= target.numMeasures()) continue;
-        l.from = std::max (0, l.from);
-        l.to = std::min (target.numMeasures() - 1, l.to);
-        l.colour = NumberedColours::colour (NumberedColours::wrap (colourNumberOf (r.key) - 6));
-        loops.push_back (l);
+        if (sc == nullptr) continue;
+        const auto colour = NumberedColours::colour (NumberedColours::wrap (colourNumberOf (r.key) - 6));
+        for (int i = 0; i < (int) sc->loops.size(); ++i)
+        {
+            const auto& b = sc->loops[(size_t) i];
+            StaffView::LoopBracket l;
+            l.key = r.key;
+            l.index = i;
+            l.from = b.from - shift;
+            l.to = b.to - shift;
+            if (l.to < 0 || l.from >= target.numMeasures()) continue;
+            l.from = std::max (0, l.from);
+            l.to = std::min (target.numMeasures() - 1, l.to);
+            l.minFrom = i > 0 ? sc->loops[(size_t) i - 1].to + 1 - shift : 0;
+            l.maxTo = i + 1 < (int) sc->loops.size() ? sc->loops[(size_t) i + 1].from - 1 - shift : sc->numMeasures() - 1 - shift;
+            l.on = b.on;
+            l.direction = b.direction;
+            l.passes = b.passes;
+            l.colour = colour;
+            loops.push_back (l);
+        }
     }
     staff.setLoops (std::move (loops));
 }
@@ -3573,30 +3593,94 @@ void StaffPaperEditor::toggleLoop (uint64_t key)
     const auto* sc = loopScore (key, shift);
     if (sc == nullptr) return;
     const bool shown = key == (remote.active ? remote.uid : proc.scoreUid);
-    int from = sc->loopFrom, to = sc->loopTo;
-    const int last = std::max (0, sc->numMeasures() - 1);
-    if (! sc->loopOn)
+    int at = -1;
+    if (shown && editor && editor->selection().active) at = sc->measureAtTick (editor->selection().start);
+    else if (shown && editor) at = editor->cursor().measure;
+    const int index = at >= 0 ? sc->loopAt (at) : -1;
+    if (index < 0)
     {
-        if (shown && editor && editor->selection().active)
-        {
-            // over the selection's measures
-            const auto& sel = editor->selection();
-            from = sc->measureAtTick (sel.start);
-            to = sc->measureAtTick (std::max<Tick> (sel.start, sel.end - 1));
-        }
-        else if (! (to > from || from > 0))
-        {
-            // never set: four measures from the insertion bar
-            from = shown && editor ? editor->cursor().measure : 0;
-            to = from + 3;
-        }
-        from = juce::jlimit (0, last, from);
-        to = juce::jlimit (from, last, to);
+        addLoop (key);
+        return;
     }
+    changeLoop (key, [index] (Score& s) {
+        if (index < (int) s.loops.size()) s.loops[(size_t) index].on = ! s.loops[(size_t) index].on;
+    });
+}
+
+void StaffPaperEditor::addLoop (uint64_t key)
+{
+    int shift = 0;
+    const auto* sc = loopScore (key, shift);
+    if (sc == nullptr || sc->numMeasures() == 0) return;
+    const bool shown = key == (remote.active ? remote.uid : proc.scoreUid);
+    const int last = sc->numMeasures() - 1;
+    int from = 0, to = -1;
+    if (shown && editor && editor->selection().active)
+    {
+        // over the selection's measures
+        const auto& sel = editor->selection();
+        from = sc->measureAtTick (sel.start);
+        to = sc->measureAtTick (std::max<Tick> (sel.start, sel.end - 1));
+    }
+    else if (shown && editor)
+        from = editor->cursor().measure;
+    from = juce::jlimit (0, last, from);
+    if (to < 0) to = from + 3;
+    // in the free measures from there (brackets sit side by side): after a bracket it starts in, up to the next one
+    for (const auto& l : sc->loops)
+        if (from >= l.from && from <= l.to) from = l.to + 1;
+    if (from > last || sc->loopAt (from) >= 0)
+    {
+        // no room there: the first free measure in the clip
+        from = -1;
+        for (int m = 0; m <= last && from < 0; ++m)
+            if (sc->loopAt (m) < 0) from = m;
+        if (from < 0) return;
+        to = from + 3;
+    }
+    to = juce::jlimit (from, last, to);
+    for (const auto& l : sc->loops)
+        if (l.from > from) to = std::min (to, l.from - 1);
     changeLoop (key, [from, to] (Score& s) {
-        s.loopOn = ! s.loopOn;
-        s.loopFrom = from;
-        s.loopTo = to;
+        Score::LoopBracket l;
+        l.from = from;
+        l.to = to;
+        s.loops.push_back (l);
+        s.tidyLoops();
+    });
+}
+
+static juce::String directionName (PlayDirection d)
+{
+    return d == PlayDirection::Backwards ? "Backwards" : d == PlayDirection::PingPong ? "Ping-pong (forwards, then backwards)" : "Forwards";
+}
+
+void StaffPaperEditor::addBracketItems (juce::PopupMenu& m, uint64_t key, int index)
+{
+    int shift = 0;
+    const auto* sc = loopScore (key, shift);
+    if (sc == nullptr || index < 0 || index >= (int) sc->loops.size()) return;
+    const auto b = sc->loops[(size_t) index];
+    auto change = [this, key, index] (std::function<void (Score::LoopBracket&)> f) {
+        changeLoop (key, [index, f] (Score& s) {
+            if (index < (int) s.loops.size()) f (s.loops[(size_t) index]);
+        });
+    };
+    m.addItem ("On", true, b.on, [change] { change ([] (Score::LoopBracket& l) { l.on = ! l.on; }); });
+    m.addSeparator();
+    for (auto d : { PlayDirection::Forward, PlayDirection::Backwards, PlayDirection::PingPong })
+        m.addItem (directionName (d), true, b.direction == d, [change, d] { change ([d] (Score::LoopBracket& l) { l.direction = d; }); });
+    juce::PopupMenu passes;
+    auto pick = [change] (int n) { change ([n] (Score::LoopBracket& l) { l.passes = n; }); };
+    passes.addItem ("Until switched off", true, b.passes == 0, [pick] { pick (0); });
+    for (int n : { 2, 3, 4, 5, 6, 8, 12, 16 })
+        passes.addItem (juce::String (n) + " passes", true, b.passes == n, [pick, n] { pick (n); });
+    m.addSubMenu ("Passes", passes);
+    m.addSeparator();
+    m.addItem ("Delete loop bracket", [this, key, index] {
+        changeLoop (key, [index] (Score& s) {
+            if (index < (int) s.loops.size()) s.loops.erase (s.loops.begin() + index);
+        });
     });
 }
 
@@ -3605,13 +3689,29 @@ void StaffPaperEditor::addLoopItems (juce::PopupMenu& m, uint64_t key)
     int shift = 0;
     const auto* sc = loopScore (key, shift);
     if (sc == nullptr) return;
-    m.addItem ("Loop bracket", true, sc->loopOn, [this, key] { toggleLoop (key); staff.grabKeyboardFocus(); });
-    juce::PopupMenu passes;
-    auto pick = [this, key] (int n) { changeLoop (key, [n] (Score& s) { s.loopPasses = n; }); };
-    passes.addItem ("Until switched off", true, sc->loopPasses == 0, [pick] { pick (0); });
-    for (int n : { 2, 3, 4, 5, 6, 8, 12, 16 })
-        passes.addItem (juce::String (n) + " passes", true, sc->loopPasses == n, [pick, n] { pick (n); });
-    m.addSubMenu ("Loop passes", passes);
+    m.addItem ("New loop bracket", [this, key] { addLoop (key); staff.grabKeyboardFocus(); });
+    for (int i = 0; i < (int) sc->loops.size(); ++i)
+    {
+        const auto& l = sc->loops[(size_t) i];
+        juce::PopupMenu sub;
+        addBracketItems (sub, key, i);
+        m.addSubMenu ("Loop bracket, measures " + juce::String (l.from + 1) + "-" + juce::String (l.to + 1) + (l.on ? "" : " (off)"), sub);
+    }
+    // the whole clip
+    juce::PopupMenu whole;
+    for (auto d : { PlayDirection::Forward, PlayDirection::Backwards, PlayDirection::PingPong })
+        whole.addItem (directionName (d), true, sc->direction == d, [this, key, d] { changeLoop (key, [d] (Score& s) { s.direction = d; }); });
+    m.addSubMenu ("Whole clip plays", whole);
+}
+
+void StaffPaperEditor::showLoopMenu (uint64_t key, int index, juce::Rectangle<int> screenArea)
+{
+    juce::PopupMenu m;
+    addBracketItems (m, key, index);
+    m.addSeparator();
+    m.addItem ("New loop bracket", [this, key] { addLoop (key); staff.grabKeyboardFocus(); });
+    juce::PopupMenu::Options o;
+    m.showMenuAsync (screenArea.isEmpty() ? o : o.withTargetScreenArea (screenArea));
 }
 
 void StaffPaperEditor::showLoopMenu (uint64_t key, juce::Rectangle<int> screenArea)

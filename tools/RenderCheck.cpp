@@ -101,6 +101,28 @@ int main (int argc, char** argv)
     view.setStaffSpace (14.0f);
     shoot ("zoomed.png", 1600, 700);
 
+    // loop brackets: forwards (on, 4 passes), backwards (off), ping-pong (on, until switched off)
+    {
+        using staffpaper::PlayDirection;
+        std::vector<StaffView::LoopBracket> loops;
+        auto add = [&] (int i, int from, int to, bool on, PlayDirection d, int passes) {
+            StaffView::LoopBracket l;
+            l.index = i; l.from = from; l.to = to; l.on = on; l.direction = d; l.passes = passes;
+            l.colour = juce::Colour (0xff3bb6c4);
+            loops.push_back (l);
+        };
+        add (0, 0, 0, true, PlayDirection::Forward, 4);
+        add (1, 1, 1, false, PlayDirection::Backwards, 2);
+        add (2, 2, 3, true, PlayDirection::PingPong, 0);
+        view.setStaffSpace (10.0f);
+        view.setLoops (loops);
+        view.setTheme (StaffView::Theme::dark (lime));
+        shoot ("loops-dark.png", 1600, 560);
+        view.setTheme (StaffView::Theme::light (lime));
+        shoot ("loops-light.png", 1600, 560);
+        view.setLoops ({});
+    }
+
     // unisons and seconds between layers on one staff (layer 1 stems up, layer 2 stems down)
     {
         Score u = Score::makeEmpty (4);

@@ -92,13 +92,25 @@ see `resources/fonts/OFL.txt`).
 - Tempo and meter follow Bitwig, each switchable; own BPM when the tempo is
   not synced. A clip with music in it keeps its own time signature when the
   track follows Bitwig's (the hint line says so); empty clips take Bitwig's.
-- Loop bracket (the loop button, or a staff name's menu, for any track): a
-  bracket over that track's staves, in the colour six numbers before the
-  track's. Drag either end's handle to stretch it, the middle to move it.
-  Playing the clip goes back from the bracket's end to its start, for the
-  passes set (right-click the bracket or the button; "until switched off" by
-  default), then plays on. It can go on and off while playing, and works
-  apart from repeat signs.
+- Loop brackets (the loop button, or a staff name's menu, for any track):
+  any number per clip, side by side, over that track's staves, in the colour
+  six numbers before the track's. The loop button makes a new one (over the
+  selection, else 4 measures from the insertion bar), or switches the one at
+  the insertion bar on or off. Click a bracket to switch it on or off (one
+  that is off is drawn as an outline and keeps its place); drag either end's
+  handle to stretch it, the middle to move it (it stops at the next bracket).
+  Right-click a bracket for its menu: On, how it plays, Passes, Delete. How it
+  plays: Forwards (back to its start at its end), Backwards (its notes back
+  to front each pass) or Ping-pong (forwards, then backwards, and so on; each
+  way is a pass). Passes are "until switched off" (the default) or 2-16; then
+  playback goes on past it. A small arrow above each bracket shows its mode,
+  with its passes. Everything works while playing: when the playhead gets to
+  a bracket, it does what the bracket is set to then; switching one off in a
+  backwards pass plays on forwards from where the playhead is. Brackets work
+  apart from repeat signs, and a MIDI file dragged out has them written out.
+- A whole clip can play Forwards, Backwards or Ping-pong too (clip menu >
+  Plays, or "Whole clip plays" in the staff name menu); its tile shows an
+  arrow. Its loop brackets apply while it goes forwards.
 - Follow track (staff name menu): a track takes another track's tempo and
   starts and stops with it, apart from Bitwig; its time signature stays its
   own. A leader can follow Bitwig or another track, so tracks form a chain;
