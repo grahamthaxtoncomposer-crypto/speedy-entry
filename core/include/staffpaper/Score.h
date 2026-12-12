@@ -37,6 +37,16 @@ Pitch spellMidi (int midiNote, int keyFifths);
 
 // ---------------------------------------------------------------- clefs, keys, meters
 
+// How a loop bracket's passes, or a whole clip, play: forwards each time, backwards each time, or
+// forwards and backwards in turn.
+enum class PlayDirection
+{
+    Forward,
+    Backwards,
+    PingPong,
+    Count
+};
+
 enum class Clef
 {
     Treble,
@@ -270,11 +280,30 @@ struct Score
     // spread apart, 0 = not at all ... kSpreadSteps = as far as they go without reaching the next note's
     static constexpr int kSpreadSteps = 1000;
     int velocitySpread = 0;
-    // the loop: while on, playing this clip goes back from the end of measure loopTo to the start of loopFrom
-    // (both included), loopPasses times in all (0 = until it is switched off), then plays on; apart from repeat signs
-    bool loopOn = false;
-    int loopFrom = 0, loopTo = 0;
-    int loopPasses = 0;
+    // Loop brackets: each one, while on, makes playing this clip go round measures from..to (both included)
+    // `passes` times in all (0 = until it is switched off), then play on past it; apart from repeat signs.
+    // Brackets sit side by side (never overlapping), sorted by their first measure; one that is off keeps
+    // its place. `direction` says how each pass goes: Forward repeats it, Backwards plays it back to front,
+    // PingPong goes forwards, then backwards, and so on (each way is one pass).
+    // The clip's own `direction` works the same way on the whole clip.
+    struct LoopBracket
+    {
+        bool on = true;
+        int from = 0, to = 0;
+        int passes = 0;
+        PlayDirection direction = PlayDirection::Forward;
+        bool operator== (const LoopBracket& o) const
+        {
+            return on == o.on && from == o.from && to == o.to && passes == o.passes && direction == o.direction;
+        }
+    };
+    std::vector<LoopBracket> loops;
+    PlayDirection direction = PlayDirection::Forward;
+    // puts the brackets in order inside the clip, and shortens (or drops) one that would overlap the one before
+    void tidyLoops();
+    // the bracket over measure m, else -1
+    int loopAt (int m) const;
+    bool anyLoopOn() const;
     std::vector<MeasureInfo> measures;
     std::vector<Staff> staves;
     PlaybackSettings playback;

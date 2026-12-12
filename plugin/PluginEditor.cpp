@@ -4395,7 +4395,7 @@ juce::File StaffPaperEditor::writeMidiFile (int clipIndex)
     for (const int ci : route)
     {
         const auto& sc = prj.clips[(size_t) ci].score;
-        const auto seq = buildSequence (sc);
+        const auto seq = performedSequence (sc); // loop brackets written out, the clip's direction applied
         // meter and key in the played order (a jump back can return to an earlier one); only changes are written
         const auto order = playbackOrder (sc);
         double at = offset;

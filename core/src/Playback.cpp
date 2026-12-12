@@ -129,11 +129,11 @@ VelocityTable computeVelocities (const Score& s)
     return table;
 }
 
-bool loopRange (const Score& s, Tick& start, Tick& end)
+bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end)
 {
-    if (! s.loopOn || s.numMeasures() == 0) return false;
-    const int from = std::clamp (s.loopFrom, 0, s.numMeasures() - 1);
-    const int to = std::clamp (s.loopTo, from, s.numMeasures() - 1);
+    if (s.numMeasures() == 0) return false;
+    from = std::clamp (from, 0, s.numMeasures() - 1);
+    to = std::clamp (to, from, s.numMeasures() - 1);
     Tick at = 0;
     bool in = false;
     for (int mi : playbackOrder (s))
@@ -154,6 +154,110 @@ bool loopRange (const Score& s, Tick& start, Tick& end)
     if (! in) return false;
     end = at; // its last measure never came after its first: to the end of the clip
     return end > start;
+}
+
+std::vector<LoopSpan> loopSpans (const Score& s)
+{
+    std::vector<LoopSpan> out;
+    for (const auto& l : s.loops)
+    {
+        LoopSpan sp;
+        if (! l.on || ! measureRange (s, l.from, l.to, sp.start, sp.end)) continue;
+        // (with repeat signs a later bracket can unroll before an earlier one; one that overlaps is left out)
+        if (! out.empty() && sp.start < out.back().end) continue;
+        sp.passes = l.passes;
+        sp.direction = l.direction;
+        out.push_back (sp);
+    }
+    return out;
+}
+
+Sequence reverseSequence (const Sequence& seq, Tick from, Tick to)
+{
+    Sequence r;
+    r.length = std::max<Tick> (0, to - from);
+    for (const auto& e : seq.events)
+    {
+        if (e.start < from || e.start >= to) continue;
+        const Tick written = std::max<Tick> (1, e.written > 0 ? e.written : e.length);
+        NoteEvent n = e;
+        n.start = to - e.start - written;
+        if (n.start < 0)
+        {
+            // it runs past the end: it starts the reversed part, as long as it fits
+            n.length = std::max<Tick> (10, n.length + n.start);
+            n.written = std::max<Tick> (1, written + n.start);
+            n.start = 0;
+        }
+        n.length = std::min (n.length, std::max<Tick> (10, r.length - n.start));
+        r.events.push_back (n);
+    }
+    std::stable_sort (r.events.begin(), r.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.start < b.start; });
+    return r;
+}
+
+Sequence performedSequence (const Score& s)
+{
+    const auto base = buildSequence (s);
+    Sequence out;
+    Tick at = 0;
+    auto copy = [&] (Tick from, Tick to, bool backwards) {
+        if (to <= from) return;
+        if (backwards)
+        {
+            for (auto e : reverseSequence (base, from, to).events)
+            {
+                e.start += at;
+                out.events.push_back (e);
+            }
+        }
+        else
+        {
+            for (auto e : base.events)
+                if (e.start >= from && e.start < to)
+                {
+                    e.start += at - from;
+                    out.events.push_back (e);
+                }
+        }
+        at += to - from;
+    };
+    if (s.direction == PlayDirection::Backwards)
+        copy (0, base.length, true);
+    else
+    {
+        Tick src = 0;
+        for (const auto& sp : loopSpans (s))
+        {
+            copy (src, sp.start, false);
+            const int n = std::max (1, sp.passes);
+            for (int p = 0; p < n; ++p)
+                copy (sp.start, sp.end, sp.direction == PlayDirection::Backwards || (sp.direction == PlayDirection::PingPong && p % 2 == 1));
+            src = sp.end;
+        }
+        copy (src, base.length, false);
+        if (s.direction == PlayDirection::PingPong) copy (0, base.length, true);
+    }
+    std::stable_sort (out.events.begin(), out.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.start < b.start; });
+    out.length = at;
+    return out;
+}
+
+Sequence playSequence (const Score& s)
+{
+    auto seq = buildSequence (s);
+    if (s.direction == PlayDirection::Backwards) return reverseSequence (seq, 0, seq.length);
+    if (s.direction == PlayDirection::PingPong && seq.length > 0)
+    {
+        auto back = reverseSequence (seq, 0, seq.length);
+        for (auto e : back.events)
+        {
+            e.start += seq.length;
+            seq.events.push_back (e);
+        }
+        seq.length *= 2;
+    }
+    return seq;
 }
 
 Sequence buildSequence (const Score& s)
@@ -243,7 +347,7 @@ Sequence buildSequence (const Score& s)
         else if (p.slurLast) f = pb.slurEndLength;
         if (p.slurred && p.staccato) f = std::max (pb.staccatoLength, 0.75); // portato under a slur
         const Tick len = std::max<Tick> (10, (Tick) std::llround ((double) p.written * f));
-        seq.events.push_back ({ p.start, len, (uint8_t) p.note, (uint8_t) p.velocity, (uint8_t) p.channel });
+        seq.events.push_back ({ p.start, len, p.written, (uint8_t) p.note, (uint8_t) p.velocity, (uint8_t) p.channel });
     }
     std::stable_sort (seq.events.begin(), seq.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.start < b.start; });
 

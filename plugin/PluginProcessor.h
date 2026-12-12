@@ -188,9 +188,18 @@ private:
     {
         std::vector<staffpaper::Sequence> sequences; // one per clip
         std::vector<double> lengthBeats;
-        // its loop (bracket) while on: from where to where it goes back (beats in the clip), how many passes (0 = on and on)
-        std::vector<double> loopStart, loopEnd;      // loopEnd <= 0: no loop
-        std::vector<int> loopPasses;
+        // its loop brackets that are on (beats in the clip, in order): passes (0 = on and on), direction, and
+        // its notes back to front for the passes that go backwards
+        struct Bracket
+        {
+            double start = 0, end = 0;
+            int passes = 0;
+            staffpaper::PlayDirection direction = staffpaper::PlayDirection::Forward;
+            staffpaper::Sequence reversed;
+        };
+        std::vector<std::vector<Bracket>> brackets;
+        std::vector<double> forwardBeats;              // how much of the clip goes forwards (brackets apply there)
+        std::vector<staffpaper::PlayDirection> direction; // the clip's own direction
         std::vector<bool> loop;
         std::vector<std::vector<int>> goTo;    // Next: the clip to go to on each pass (empty = no Next)
         int songClip = -1;
@@ -220,8 +229,16 @@ private:
     double pendingAt = 0;
     bool pendingOnPlay = false; // cued while stopped: starts where playback starts
     bool wasPlaying = false;
-    double loopShift = 0;  // beats the loop bracket took the playing clip back (its position = beat - start - loopShift)
+    // loop brackets (audio thread): going forwards, the clip's position is beat - start - loopShift;
+    // a pass that goes backwards plays the bracket [revFrom, revTo) back to front from host beat revStart
+    double loopShift = 0;
     int loopPassesDone = 0;
+    double loopCounted = -1;   // the start of the bracket whose passes loopPassesDone counts
+    bool revActive = false;
+    double revStart = 0, revFrom = 0, revTo = 0;
+    double revCredit = 0;      // beats a backwards pass has already added to a clip end that waits (pendingAt)
+    double loopGuard = -1;     // a bracket point right here was just dealt with (clip beats): not again
+    void resetLoops() { loopShift = 0; loopPassesDone = 0; loopCounted = -1; revActive = false; revCredit = 0; loopGuard = -1; }
 
     // own transport
     std::atomic<bool> rewindRequest { false };

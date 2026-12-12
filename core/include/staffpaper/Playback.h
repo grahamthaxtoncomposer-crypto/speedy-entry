@@ -15,7 +15,8 @@ namespace staffpaper
 struct NoteEvent
 {
     Tick start = 0;
-    Tick length = 0;
+    Tick length = 0;  // how long it sounds
+    Tick written = 0; // its written length (where the next note would start): playing backwards turns on this
     uint8_t note = 60;
     uint8_t velocity = 80;
     uint8_t channel = 1; // 1..16
@@ -39,9 +40,31 @@ VelocityTable computeVelocities (const Score& s);
 // Flatten the score into notes: ties merged, articulations and slurs applied.
 Sequence buildSequence (const Score& s);
 
-// The score's loop in performance ticks [start, end): from the first time its first measure plays to the end
-// of its last measure after that (repeats unrolled). False when the loop is off or empty.
-bool loopRange (const Score& s, Tick& start, Tick& end);
+// Measures from..to in performance ticks [start, end): from the first time measure `from` plays to the end
+// of measure `to` after that (repeats unrolled). False when empty.
+bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end);
+
+// The loop brackets that are on, in performance ticks, in order.
+struct LoopSpan
+{
+    Tick start = 0, end = 0;
+    int passes = 0; // 0 = until switched off
+    PlayDirection direction = PlayDirection::Forward;
+};
+std::vector<LoopSpan> loopSpans (const Score& s);
+
+// The notes of [from, to) back to front, from tick 0 (length to - from): a note written at t for d ticks
+// starts at to - t - d. Notes that start before `from` are left out.
+Sequence reverseSequence (const Sequence& seq, Tick from, Tick to);
+
+// What playing the clip plays, its direction applied: Forward as written, Backwards the whole clip back to
+// front, PingPong forwards and then backwards (twice as long).
+Sequence playSequence (const Score& s);
+
+// The clip played once through with its loop brackets written out (a bracket "until switched off" goes
+// round once) and its direction applied: what a MIDI file of the clip holds. While the clip itself goes
+// backwards, its brackets don't apply.
+Sequence performedSequence (const Score& s);
 
 // Real-time scheduler: no allocation after construction.
 class Scheduler

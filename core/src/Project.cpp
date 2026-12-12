@@ -220,11 +220,14 @@ namespace
 
     void writeScore (Writer& w, const Score& s)
     {
-        w.tok ("score").num (8).nl();
+        w.tok ("score").num (9).nl();
         w.tok ("title").str (s.title).nl();
         w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok (meterToken (s.timeSig)).tok ("key").num (s.keyFifths).num (s.keyName).nl();
         w.tok ("spread").num (s.velocitySpread).nl();
-        w.tok ("loop").num (s.loopOn).num (s.loopFrom).num (s.loopTo).num (s.loopPasses).nl(); // version 8
+        // version 9: the clip's direction and its loop brackets (version 8 had one bracket)
+        w.tok ("loops").num ((int) s.direction).num ((long long) s.loops.size()).nl();
+        for (const auto& l : s.loops)
+            w.tok ("lb").num (l.on).num (l.from).num (l.to).num (l.passes).num ((int) l.direction).nl();
         const auto& pb = s.playback;
         w.tok ("playback").real (pb.normalLength).real (pb.staccatoLength).num (pb.staccatoVelocity)
             .real (pb.tenutoLength).real (pb.legatoOverlap).real (pb.slurEndLength)
@@ -279,7 +282,7 @@ namespace
         s = Score {};
         r.expect ("score");
         const auto version = r.num();
-        if (version < 1 || version > 8) r.fail ("unsupported score version");
+        if (version < 1 || version > 9) r.fail ("unsupported score version");
         r.expect ("title");
         s.title = r.str();
         r.expect ("meter");
@@ -294,13 +297,33 @@ namespace
             r.expect ("spread");
             s.velocitySpread = (int) std::clamp<long long> (r.num(), 0, Score::kSpreadSteps);
         }
-        if (version >= 8)
+        if (version == 8)
         {
+            // one bracket: kept (on or off) once it was ever set
             r.expect ("loop");
-            s.loopOn = r.num() != 0;
-            s.loopFrom = (int) std::max (0LL, r.num());
-            s.loopTo = (int) std::max ((long long) s.loopFrom, r.num());
-            s.loopPasses = (int) std::clamp<long long> (r.num(), 0, 999);
+            Score::LoopBracket l;
+            l.on = r.num() != 0;
+            l.from = (int) std::max (0LL, r.num());
+            l.to = (int) std::max ((long long) l.from, r.num());
+            l.passes = (int) std::clamp<long long> (r.num(), 0, 999);
+            if (l.on || l.to > l.from || l.from > 0) s.loops.push_back (l);
+        }
+        else if (version >= 9)
+        {
+            r.expect ("loops");
+            s.direction = clampEnum (r.num(), PlayDirection::Count);
+            const auto n = std::clamp<long long> (r.num(), 0, 999);
+            for (long long i = 0; i < n; ++i)
+            {
+                r.expect ("lb");
+                Score::LoopBracket l;
+                l.on = r.num() != 0;
+                l.from = (int) std::max (0LL, r.num());
+                l.to = (int) std::max ((long long) l.from, r.num());
+                l.passes = (int) std::clamp<long long> (r.num(), 0, 999);
+                l.direction = clampEnum (r.num(), PlayDirection::Count);
+                s.loops.push_back (l);
+            }
         }
         r.expect ("playback");
         auto& pb = s.playback;
@@ -419,6 +442,7 @@ namespace
             s.staves.push_back (st);
         }
         r.expect ("endscore");
+        s.tidyLoops();
     }
 } // namespace
 
