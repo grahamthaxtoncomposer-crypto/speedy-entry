@@ -102,17 +102,20 @@ see `resources/fonts/OFL.txt`).
   Both snap to the grid, also inside a measure; with the free grid they snap
   to the notes, with the measure grid to the barlines.
   Right-click a bracket for its menu: On, how it plays, Passes, Delete. How it
-  plays: Forwards (back to its start at its end), Backwards (its notes back
+  plays (also a click on the small arrow button above it, which goes on to the
+  next way): Forwards (back to its start at its end), Backwards (its notes back
   to front each pass) or Ping-pong (forwards, then backwards, and so on; each
   way is a pass). Passes are "until switched off" (the default) or 2-16; then
   playback goes on past it. A small arrow above each bracket shows its mode,
   with its passes. Everything works while playing: when the playhead gets to
-  a bracket, it does what the bracket is set to then; switching one off in a
-  backwards pass plays on forwards from where the playhead is. Brackets work
+  a bracket, it does what the bracket is set to then, and changing it while
+  the playhead is inside counts at once; switching one off plays on the clip's
+  way from where the playhead is. Brackets work
   apart from repeat signs, and a MIDI file dragged out has them written out.
-- A whole clip can play Forwards, Backwards or Ping-pong too (clip menu >
-  Plays, or "Whole clip plays" in the staff name menu); its tile shows an
-  arrow. Its loop brackets apply while it goes forwards.
+- A whole clip can play Forwards, Backwards or Ping-pong too (the arrow button
+  on its tile, clip menu > Plays, or "Whole clip plays" in the staff name
+  menu). Inside a loop bracket that is on, the bracket's own way counts; past
+  it the clip goes on its own way.
 - Follow track (staff name menu): a track takes another track's tempo and
   starts and stops with it, apart from Bitwig; its time signature stays its
   own. A leader can follow Bitwig or another track, so tracks form a chain;

@@ -196,50 +196,78 @@ Sequence reverseSequence (const Sequence& seq, Tick from, Tick to)
     return r;
 }
 
+std::vector<PlayBracket> playBrackets (const Score& s)
+{
+    std::vector<PlayBracket> out;
+    const auto spans = loopSpans (s);
+    if (spans.empty()) return out;
+    const auto written = buildSequence (s);
+    const Tick len = written.length;
+    if (s.direction != PlayDirection::Backwards)
+        for (const auto& sp : spans)
+        {
+            PlayBracket b { sp.start, sp.end, sp.passes, sp.direction, {} };
+            if (b.direction != PlayDirection::Forward) b.against = reverseSequence (written, sp.start, sp.end);
+            out.push_back (std::move (b));
+        }
+    if (s.direction != PlayDirection::Forward)
+    {
+        // going back: from the last bracket to the first, each from its end to its start
+        const Tick total = s.direction == PlayDirection::PingPong ? 2 * len : len;
+        for (auto it = spans.rbegin(); it != spans.rend(); ++it)
+        {
+            PlayBracket b { total - it->end, total - it->start, it->passes, it->direction, {} };
+            if (it->direction == PlayDirection::Forward) b.direction = PlayDirection::Backwards;
+            else if (it->direction == PlayDirection::Backwards) b.direction = PlayDirection::Forward;
+            if (b.direction != PlayDirection::Forward)
+            {
+                b.against.length = it->end - it->start;
+                for (auto e : written.events)
+                    if (e.start >= it->start && e.start < it->end)
+                    {
+                        e.length = std::min (e.length, it->end - e.start); // what sounds at its end stops there
+                        e.start -= it->start;
+                        b.against.events.push_back (e);
+                    }
+            }
+            out.push_back (std::move (b));
+        }
+    }
+    return out;
+}
+
 Sequence performedSequence (const Score& s)
 {
-    const auto base = buildSequence (s);
+    const auto base = playSequence (s);
     Sequence out;
     Tick at = 0;
     // cut: what still sounds at `to` stops there (playback jumps), as it does live
-    auto copy = [&] (Tick from, Tick to, bool backwards, bool cut = false) {
+    auto copy = [&] (const Sequence& seq, Tick from, Tick to, bool cut) {
         if (to <= from) return;
-        if (backwards)
-        {
-            for (auto e : reverseSequence (base, from, to).events)
+        for (auto e : seq.events)
+            if (e.start >= from && e.start < to)
             {
-                e.start += at;
+                if (cut) e.length = std::min (e.length, to - e.start);
+                e.start += at - from;
                 out.events.push_back (e);
             }
-        }
-        else
-        {
-            for (auto e : base.events)
-                if (e.start >= from && e.start < to)
-                {
-                    if (cut) e.length = std::min (e.length, to - e.start);
-                    e.start += at - from;
-                    out.events.push_back (e);
-                }
-        }
         at += to - from;
     };
-    if (s.direction == PlayDirection::Backwards)
-        copy (0, base.length, true);
-    else
+    Tick src = 0;
+    for (const auto& b : playBrackets (s))
     {
-        Tick src = 0;
-        for (const auto& sp : loopSpans (s))
+        copy (base, src, b.start, b.direction == PlayDirection::Backwards);
+        const int n = std::max (1, b.passes);
+        for (int p = 0; p < n; ++p)
         {
-            copy (src, sp.start, false, sp.direction == PlayDirection::Backwards);
-            const int n = std::max (1, sp.passes);
-            for (int p = 0; p < n; ++p)
-                copy (sp.start, sp.end, sp.direction == PlayDirection::Backwards || (sp.direction == PlayDirection::PingPong && p % 2 == 1), p + 1 < n);
-            src = sp.end;
+            if (b.direction == PlayDirection::Backwards || (b.direction == PlayDirection::PingPong && p % 2 == 1))
+                copy (b.against, 0, b.end - b.start, true);
+            else
+                copy (base, b.start, b.end, p + 1 < n);
         }
-        copy (src, base.length, false);
-        if (s.direction == PlayDirection::PingPong) copy (0, base.length, true);
+        src = b.end;
     }
+    copy (base, src, base.length, false);
     std::stable_sort (out.events.begin(), out.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.start < b.start; });
     out.length = at;
     return out;

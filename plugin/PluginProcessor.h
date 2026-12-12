@@ -188,8 +188,9 @@ private:
     {
         std::vector<staffpaper::Sequence> sequences; // one per clip
         std::vector<double> lengthBeats;
-        // its loop brackets that are on (beats in the clip, in order): passes (0 = on and on), direction, and
-        // its notes back to front for the passes that go backwards
+        // its loop brackets that are on (staffpaper::playBrackets: beats in what the clip plays, in order): passes
+        // (0 = on and on), direction (Backwards = against the way the clip goes there), and the notes of the passes
+        // that go against it. "Backwards" in the audio code below means against the clip's way.
         struct Bracket
         {
             double start = 0, end = 0;
@@ -198,7 +199,7 @@ private:
             staffpaper::Sequence reversed;
         };
         std::vector<std::vector<Bracket>> brackets;
-        std::vector<double> forwardBeats;              // how much of the clip goes forwards (brackets apply there)
+        std::vector<double> forwardBeats;              // how much of the clip goes forwards
         std::vector<staffpaper::PlayDirection> direction; // the clip's own direction
         std::vector<bool> loop;
         std::vector<std::vector<int>> goTo;    // Next: the clip to go to on each pass (empty = no Next)
@@ -238,6 +239,11 @@ private:
     double revStart = 0, revFrom = 0, revTo = 0;
     double revCredit = 0;      // beats a backwards pass has already added to a clip end that waits (pendingAt)
     double loopGuard = -1;     // a bracket point right here was just dealt with (clip beats): not again
+    // the clip that played in the last block and which way it went: changed while it plays, it goes on from the
+    // same place in the music
+    int dirClip = -1;
+    staffpaper::PlayDirection dirWas = staffpaper::PlayDirection::Forward;
+    double dirLen = 0, dirForward = 0;
     void resetLoops() { loopShift = 0; loopPassesDone = 0; loopCounted = -1; revActive = false; revCredit = 0; loopGuard = -1; }
 
     // own transport

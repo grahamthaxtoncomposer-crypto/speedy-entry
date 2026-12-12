@@ -46,6 +46,8 @@ enum class PlayDirection
     PingPong,
     Count
 };
+// the order a click on the play direction buttons goes through
+inline PlayDirection nextDirection (PlayDirection d) { return (PlayDirection) (((int) d + 1) % (int) PlayDirection::Count); }
 
 enum class Clef
 {
@@ -287,7 +289,8 @@ struct Score
     // Brackets sit side by side (never overlapping), sorted by their first measure; one that is off keeps
     // its place. `direction` says how each pass goes: Forward repeats it, Backwards plays it back to front,
     // PingPong goes forwards, then backwards, and so on (each way is one pass).
-    // The clip's own `direction` works the same way on the whole clip.
+    // The clip's own `direction` works the same way on the whole clip; inside a bracket that is on, the bracket's
+    // direction counts instead.
     struct LoopBracket
     {
         bool on = true;

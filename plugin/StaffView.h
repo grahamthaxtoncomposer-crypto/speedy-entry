@@ -47,7 +47,8 @@ public:
     std::function<void (uint64_t key)> onPlayheadClicked;
     // The loop brackets: any number per track, side by side, over its staves, in this view's measures. Each end
     // has a handle to drag (snapping to the grid, or with the free grid to the notes; stopping at the next bracket); the middle moves the whole
-    // bracket. A click without moving switches it on or off (one that is off is drawn as an outline). The result
+    // bracket. A click without moving switches it on or off (one that is off is drawn as an outline). The small
+    // button above its start shows how it plays; a click goes on to the next way (onLoopDirection). The result
     // goes to onLoopChanged / onLoopToggled; a right-click gives its menu.
     struct LoopBracket
     {
@@ -64,6 +65,7 @@ public:
     void setLoops (std::vector<LoopBracket> l) { if (dragLoop < 0) { loops = std::move (l); repaint(); } }
     std::function<void (const LoopBracket&)> onLoopChanged;
     std::function<void (uint64_t key, int index)> onLoopToggled;
+    std::function<void (uint64_t key, int index)> onLoopDirection;
     std::function<void (uint64_t key, int index, juce::Rectangle<int> screenArea)> onLoopMenu; // a right-click on a bracket
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
@@ -145,6 +147,8 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
@@ -203,6 +207,10 @@ private:
     void dragLoopTo (LoopBracket&, double mouseTick) const;
     bool dragLoopMoved = false;
     juce::Rectangle<float> loopBand (const LoopBracket&) const; // content coordinates, empty if not shown
+    juce::Rectangle<float> loopModeButton (const LoopBracket&) const; // the button above its start, empty if not shown
+    int loopModeAt (juce::Point<float> contentPos) const;             // the bracket whose button is there, else -1
+    int hoverLoopMode = -1;
+    void setHoverLoopMode (int i);
     void drawLoops (juce::Graphics&);
     int draggedPlayhead = -1;
     double draggedPlayheadTick = -1;

@@ -62,6 +62,7 @@ public:
     void toggleLoop (int i);
     void setMode (int i, staffpaper::PlayMode);
     void cycleMode (int i); // Loop, Once, Next
+    void cycleDirection (int i); // the whole clip: forwards, backwards, ping-pong
     void startRename (int i);
     // The name to show: the clip's own, or "Clip n".
     juce::String displayName (int i) const;
@@ -98,7 +99,7 @@ private:
     float scroll = 0;
 
     int hover = -1;
-    bool hoverPlay = false, hoverMode = false; // the mouse is on the hovered clip's play button / play mode
+    bool hoverPlay = false, hoverMode = false, hoverDirection = false; // the mouse is on the hovered clip's play button / play mode / direction
     int renaming = -1;
     IconButton song { Icon::None, "SONG" }, quantize { Icon::GridValue, "Q" };
     juce::TextEditor nameEditor;
@@ -108,6 +109,7 @@ private:
     juce::Rectangle<int> slotArea (int i) const; // i >= size() are empty slots
     juce::Rectangle<int> launchButton (int i) const;
     juce::Rectangle<int> modeButton (int i) const;   // the play mode picture, bottom right
+    juce::Rectangle<int> directionButton (int i) const; // which way it plays, top middle
     int slotAt (juce::Point<int>) const; // -1 = none; >= size() = an empty slot
     int visibleSlots() const;
     void showClipMenu (int i);

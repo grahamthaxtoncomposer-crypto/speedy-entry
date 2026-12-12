@@ -955,3 +955,17 @@ void ColourPanel::resized()
     sameAsTrack.setBounds (getWidth() - 12 - 230, 84, 230, 22);
     selection.setBounds (12, 106, getWidth() - 24, 54);
 }
+
+void drawPlayDirection (juce::Graphics& g, juce::Rectangle<float> r, staffpaper::PlayDirection d)
+{
+    using staffpaper::PlayDirection;
+    const float w = 6.0f, h = 7.0f, cx = r.getCentreX(), cy = r.getCentreY();
+    juce::Path t;
+    auto arrow = [&] (float x, bool right) {
+        if (right) t.addTriangle (x, cy - h * 0.5f, x, cy + h * 0.5f, x + w, cy);
+        else t.addTriangle (x + w, cy - h * 0.5f, x + w, cy + h * 0.5f, x, cy);
+    };
+    if (d == PlayDirection::PingPong) { arrow (cx - w - 0.75f, false); arrow (cx + 0.75f, true); }
+    else arrow (cx - w * 0.5f, d == PlayDirection::Forward);
+    g.fillPath (t);
+}

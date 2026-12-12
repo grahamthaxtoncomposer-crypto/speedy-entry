@@ -62,9 +62,21 @@ Sequence reverseSequence (const Sequence& seq, Tick from, Tick to);
 // front, PingPong forwards and then backwards (twice as long).
 Sequence playSequence (const Score& s);
 
+// The brackets that are on, placed on what playSequence plays (so a clip that goes backwards meets them from
+// their ends, and a ping-pong clip meets each twice). `direction` is seen from there: Forward = the way the clip
+// is going at that point, Backwards = against it, PingPong = with it first, then against it, and so on. So a
+// bracket always plays its own direction in the written music, whichever way the clip goes.
+struct PlayBracket
+{
+    Tick start = 0, end = 0;
+    int passes = 0; // 0 = until switched off
+    PlayDirection direction = PlayDirection::Forward;
+    Sequence against; // its notes the other way round, from tick 0 (empty when direction is Forward)
+};
+std::vector<PlayBracket> playBrackets (const Score& s);
+
 // The clip played once through with its loop brackets written out (a bracket "until switched off" goes
-// round once) and its direction applied: what a MIDI file of the clip holds. While the clip itself goes
-// backwards, its brackets don't apply.
+// round once) and its direction applied: what a MIDI file of the clip holds.
 Sequence performedSequence (const Score& s);
 
 // Real-time scheduler: no allocation after construction.

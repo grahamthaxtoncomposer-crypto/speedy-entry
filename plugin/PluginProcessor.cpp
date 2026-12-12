@@ -503,18 +503,16 @@ void StaffPaperProcessor::projectChanged()
         set->loop.push_back (c.loops());
         set->direction.push_back (c.score.direction);
         std::vector<PlaySet::Bracket> brackets;
-        // while the clip itself goes backwards its brackets don't apply
-        if (c.score.direction != PlayDirection::Backwards)
-            for (const auto& sp : loopSpans (c.score))
-            {
-                PlaySet::Bracket b;
-                b.start = (double) sp.start / (double) PPQ;
-                b.end = (double) sp.end / (double) PPQ;
-                b.passes = sp.passes;
-                b.direction = sp.direction;
-                if (sp.direction != PlayDirection::Forward) b.reversed = reverseSequence (forward, sp.start, sp.end);
-                brackets.push_back (std::move (b));
-            }
+        for (auto& pb : playBrackets (c.score))
+        {
+            PlaySet::Bracket b;
+            b.start = (double) pb.start / (double) PPQ;
+            b.end = (double) pb.end / (double) PPQ;
+            b.passes = pb.passes;
+            b.direction = pb.direction;
+            b.reversed = std::move (pb.against);
+            brackets.push_back (std::move (b));
+        }
         set->brackets.push_back (std::move (brackets));
         set->forwardBeats.push_back (c.score.direction == PlayDirection::Backwards ? 0.0 : (double) forward.length / (double) PPQ);
         std::vector<int> go;
@@ -808,6 +806,56 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     double blockEnd = beat + n * bps;
     hostRunning.store (hostIsPlaying);
 
+    // ---- the clip's direction was changed: it goes on from the same place in the music, the new way. Inside a
+    // loop bracket nothing changes yet: the bracket's own direction counts there.
+    if (const int c = activeClip >= 0 ? activeClip : (set->sync ? -1 : set->selectedClip);
+        c >= 0 && c == dirClip && c < (int) set->direction.size() && set->direction[(size_t) c] != dirWas && dirLen > 0)
+    {
+        const auto ci = (size_t) c;
+        const double base = activeClip >= 0 ? clipStartBeat : 0.0, len = set->lengthBeats[ci];
+        const bool inPass = revActive && playing;
+        double t = inPass ? juce::jlimit (revFrom, revTo, revTo - (beat - revStart)) : beat - base - loopShift;
+        if (! inPass && set->loop[ci] && t > 0) t = std::fmod (t, dirLen);
+        if (t >= 0 && t <= dirLen)
+        {
+            const bool back = dirWas == PlayDirection::Backwards || (dirWas == PlayDirection::PingPong && t >= dirForward);
+            const double at = back ? dirLen - t : t; // in the written music
+            const bool goingBack = back != inPass;
+            const bool backNow = set->direction[ci] == PlayDirection::Backwards || (set->direction[ci] == PlayDirection::PingPong && back);
+            double now = juce::jlimit (0.0, len, backNow ? len - at : at);
+            if (! playing && t < 1e-9) now = 0; // waiting at its start: it starts at the new start
+            const PlaySet::Bracket* in = nullptr;
+            for (const auto& br : set->brackets[ci])
+                if (now > br.start + 1e-9 && now < br.end - 1e-9) { in = &br; break; }
+            revActive = playing && in != nullptr && goingBack != backNow;
+            revCredit = 0;
+            loopShift = beat - base - now;
+            if (revActive)
+            {
+                revFrom = in->start;
+                revTo = in->end;
+                revStart = beat - (revTo - now);
+                revCredit = revTo - revFrom;
+            }
+            else if (goingBack != backNow)
+            {
+                scheduler.allNotesOff (0, [this] (int s, bool, int ch, int note, int) { out.addEvent (juce::MidiMessage::noteOff (ch, note), s); });
+                scheduler.reset();
+            }
+            if (in != nullptr) loopCounted = in->start; // (its passes so far still count)
+            else { loopCounted = -1; loopPassesDone = 0; }
+            loopGuard = -1;
+            if (autoPending) pendingAt = base + len + loopShift + revCredit;
+            if (! playing && activeClip < 0)
+            {
+                // stopped, on its own transport: the playhead waits there
+                beat = ownBeat = now;
+                blockEnd = beat + n * bps;
+                resetLoops();
+            }
+        }
+    }
+
     // the launch quantize in beats (0 = at once); "clip length" counts as a measure where no clip plays
     auto quantBeats = [&] (double barBeats) {
         const auto lq = project.quantize;
@@ -1080,7 +1128,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     };
 
     // the loop brackets of the clip that plays: when the playhead gets to one, it does what the bracket says,
-    // its passes counted, then plays on past it. Forward: at its end, back to its start. Backwards: from its
+    // its passes counted, then plays on past it, the clip's way. Forward: at its end, back to its start. Backwards: from its
     // start, its notes back to front. PingPong: at its end, back to front, then forwards again, and so on.
     // The brackets are read afresh every time, so they can be made, moved, switched or deleted while playing.
     // Not on Bitwig's timeline (the song clip follows Bitwig there).
@@ -1187,6 +1235,21 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             const double len = set->lengthBeats[ci];
             const bool cycles = set->loop[ci] && len > 0;
             if (cycles) pos = std::fmod (std::max (0.0, pos), len);
+            // inside a bracket that goes the other way (it was switched on or turned round just now, or the playhead
+            // was put there): it counts at once, from where the playhead is
+            const PlaySet::Bracket* turn = nullptr;
+            for (const auto& x : brs)
+                if (x.direction == PlayDirection::Backwards && pos > x.start + 1e-6 && pos < x.end - 1e-6) { turn = &x; break; }
+            if (turn != nullptr)
+            {
+                cut (start);
+                if (loopCounted < 0 || std::abs (loopCounted - turn->start) > 1e-9) loopPassesDone = 0;
+                loopCounted = turn->start;
+                shiftTo (segBeat - base - pos);
+                backwardsPass (*turn, segBeat - (turn->end - pos));
+                loopGuard = -1;
+                continue;
+            }
             const double span = count * bps;
             // the first bracket point this part reaches: a Backwards bracket's start, any other's end
             int best = -1;
@@ -1376,11 +1439,21 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
     if (! playing) runStartMs.store (-1.0);
     wasPlaying = playing;
 
+    dirClip = activeClip >= 0 ? activeClip : (set->sync ? -1 : set->selectedClip);
+    if (dirClip >= 0 && dirClip < (int) set->direction.size())
+    {
+        dirWas = set->direction[(size_t) dirClip];
+        dirLen = set->lengthBeats[(size_t) dirClip];
+        dirForward = set->forwardBeats[(size_t) dirClip];
+    }
+    else
+        dirClip = -1;
+
     // ---- report for the UI
     playingClip.store (stopped ? -2 : activeClip);
     // where in the written music: a pass backwards and a clip going backwards run the playhead back
     auto written = [&] (size_t ci, double rel) {
-        if (revActive && playing) return juce::jlimit (revFrom, revTo, revTo - (beat - revStart));
+        if (revActive && playing) rel = juce::jlimit (revFrom, revTo, revTo - (beat - revStart));
         if (set->direction[ci] == PlayDirection::Backwards && rel >= 0) return std::max (0.0, set->lengthBeats[ci] - rel);
         const double fwd = set->forwardBeats[ci];
         if (set->direction[ci] == PlayDirection::PingPong && rel > fwd) return std::max (0.0, 2.0 * fwd - rel);

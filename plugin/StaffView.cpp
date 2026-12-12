@@ -1973,39 +1973,86 @@ void StaffView::drawLoops (juce::Graphics& g)
             g.setColour (l.colour.withAlpha (0.07f));
             g.fillRect (juce::Rectangle<float> (band.getX(), span.getY(), band.getWidth(), span.getHeight()));
         }
-        // the bracket (an outline while off), and a handle at each end
-        g.setColour (c);
-        if (l.on) g.fillRoundedRectangle (band, 2.0f);
-        else g.drawRoundedRectangle (band.reduced (0.5f), 2.0f, 1.2f);
-        for (float x : { band.getX(), band.getRight() })
+        // the bracket with a handle at each end, as one shape: solid, or its outline while it is off
+        const float left = band.getX() - 4.0f, right = band.getRight() + 4.0f, top = band.getY() - 4.0f, bottom = band.getBottom() + 4.0f;
+        juce::Path shape;
+        if (band.getWidth() <= 10.0f)
+            shape.addRectangle (left, top, right - left, bottom - top);
+        else
         {
-            const juce::Rectangle<float> h (x - 4.0f, band.getY() - 4.0f, 8.0f, band.getHeight() + 8.0f);
-            if (l.on) g.fillRoundedRectangle (h, 2.0f);
-            else g.drawRoundedRectangle (h.reduced (0.6f), 2.0f, 1.2f);
-            if (l.on) g.fillRect (juce::Rectangle<float> (x - 1.0f, band.getBottom(), 2.0f, span.getY() - band.getBottom() + 4.0f));
+            shape.startNewSubPath (left, top);
+            shape.lineTo (left + 8.0f, top);
+            shape.lineTo (left + 8.0f, band.getY());
+            shape.lineTo (right - 8.0f, band.getY());
+            shape.lineTo (right - 8.0f, top);
+            shape.lineTo (right, top);
+            shape.lineTo (right, bottom);
+            shape.lineTo (right - 8.0f, bottom);
+            shape.lineTo (right - 8.0f, band.getBottom());
+            shape.lineTo (left + 8.0f, band.getBottom());
+            shape.lineTo (left + 8.0f, bottom);
+            shape.lineTo (left, bottom);
+            shape.closeSubPath();
         }
-        // above it, after its start handle: how it plays (arrows) and its passes
-        const float y = band.getY() - 11.0f, h = 7.0f;
-        float x = band.getX() + 8.0f;
-        auto arrow = [&] (bool right) {
-            juce::Path t;
-            if (right) t.addTriangle (x, y, x, y + h, x + 6.0f, y + h * 0.5f);
-            else t.addTriangle (x + 6.0f, y, x + 6.0f, y + h, x, y + h * 0.5f);
-            g.fillPath (t);
-            x += 7.5f;
-        };
-        using staffpaper::PlayDirection;
-        if (l.direction == PlayDirection::Forward) arrow (true);
-        else if (l.direction == PlayDirection::Backwards) arrow (false);
-        else { arrow (false); arrow (true); }
+        shape = shape.createPathWithRoundedCorners (2.0f);
+        g.setColour (c);
+        if (l.on)
+        {
+            g.fillPath (shape);
+            for (float x : { band.getX(), band.getRight() })
+                g.fillRect (juce::Rectangle<float> (x - 1.0f, band.getBottom(), 2.0f, span.getY() - band.getBottom() + 4.0f));
+        }
+        else
+            g.strokePath (shape, juce::PathStrokeType (1.3f));
+
+        // above its start: the button with how it plays (a click goes on to the next way), then its passes
+        const auto b = loopModeButton (l);
+        const bool hot = hoverLoopMode >= 0 && hoverLoopMode < (int) loops.size() && &l == &loops[(size_t) hoverLoopMode];
+        g.setColour (l.colour.withAlpha (hot ? 0.4f : l.on ? 0.2f : 0.08f));
+        g.fillRoundedRectangle (b, 3.5f);
+        g.setColour (hot ? l.colour : c);
+        g.drawRoundedRectangle (b.reduced (0.5f), 3.5f, 1.0f);
+        drawPlayDirection (g, b, l.direction);
         if (l.passes > 0 && band.getWidth() > 40.0f)
         {
+            g.setColour (c);
             g.setFont (juce::FontOptions (HouseLook::uiFontName(), 10.0f, juce::Font::bold));
-            g.drawText (juce::String (l.passes) + juce::String::fromUTF8 ("\xc3\x97"), juce::Rectangle<float> (x + 2.0f, y - 2.0f, 30.0f, h + 4.0f),
+            g.drawText (juce::String (l.passes) + juce::String::fromUTF8 ("\xc3\x97"), b.withX (b.getRight() + 4.0f).withWidth (30.0f),
                         juce::Justification::centredLeft);
         }
     }
 }
+
+juce::Rectangle<float> StaffView::loopModeButton (const LoopBracket& l) const
+{
+    const auto band = loopBand (l);
+    if (band.isEmpty()) return {};
+    return { band.getX() - 4.0f, band.getY() - 20.0f, 24.0f, 14.0f };
+}
+
+int StaffView::loopModeAt (juce::Point<float> p) const
+{
+    for (int i = (int) loops.size() - 1; i >= 0; --i)
+        if (loopModeButton (loops[(size_t) i]).contains (p)) return i;
+    return -1;
+}
+
+void StaffView::setHoverLoopMode (int i)
+{
+    if (i == hoverLoopMode) return;
+    hoverLoopMode = i;
+    setMouseCursor (i >= 0 ? juce::MouseCursor::PointingHandCursor
+                           : tool == Tool::Select ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    repaint();
+}
+
+void StaffView::mouseMove (const juce::MouseEvent& e)
+{
+    const bool inLane = showLane && laneArea().contains (e.position);
+    setHoverLoopMode (inLane ? -1 : loopModeAt (e.position + juce::Point<float> (scrollX, scrollY)));
+}
+
+void StaffView::mouseExit (const juce::MouseEvent&) { setHoverLoopMode (-1); }
 
 double StaffView::snapToGrid (double tick) const
 {
@@ -2748,6 +2795,18 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
     if (! (showLane && laneArea().contains (e.position)))
     {
         const auto c = e.position + juce::Point<float> (scrollX, scrollY);
+        if (const int i = loopModeAt (c); i >= 0)
+        {
+            // its button: the next way to play (a right-click: its menu)
+            const auto l = loops[(size_t) i];
+            if (e.mods.isPopupMenu())
+            {
+                if (onLoopMenu) onLoopMenu (l.key, l.index, juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 1, 1));
+            }
+            else if (onLoopDirection)
+                onLoopDirection (l.key, l.index);
+            return;
+        }
         for (int i = (int) loops.size() - 1; i >= 0; --i)
         {
             const auto band = loopBand (loops[(size_t) i]);
@@ -3106,6 +3165,8 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
 void StaffView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (! editor || ! score) return;
+    if (! (showLane && laneArea().contains (e.position)) && loopModeAt (e.position + juce::Point<float> (scrollX, scrollY)) >= 0)
+        return; // quick clicks on a bracket's button
     if (picked.active && (picked.kind == 7 || picked.kind == 8))
     {
         // double-click a key or time signature: straight to its dropdowns

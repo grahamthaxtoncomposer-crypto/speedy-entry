@@ -1853,10 +1853,25 @@ static void testLoopRange()
     s.loops[1].direction = PlayDirection::Backwards;
     CHECK (pitches (performedSequence (s)) == (std::vector<int> { C, D, E, E, D, D, E, E, D, F, F }));
 
-    // the whole clip backwards (its brackets don't apply), and ping-pong
+    // the whole clip backwards: its brackets play their own way in it, then it goes on backwards; and ping-pong
     s.direction = PlayDirection::Backwards;
     CHECK (pitches (playSequence (s)) == (std::vector<int> { F, E, D, C }));
-    CHECK (pitches (performedSequence (s)) == (std::vector<int> { F, E, D, C }));
+    CHECK (pitches (performedSequence (s)) == (std::vector<int> { F, F, E, D, D, E, E, D, D, E, C }));
+    {
+        Score d = s;
+        d.loops[1].on = false;
+        d.loops[0].passes = 2;
+        d.loops[0].direction = PlayDirection::Forward;
+        CHECK (pitches (performedSequence (d)) == (std::vector<int> { F, D, E, D, E, C }));
+        d.loops[0].direction = PlayDirection::Backwards;
+        CHECK (pitches (performedSequence (d)) == (std::vector<int> { F, E, D, E, D, C }));
+        d.direction = PlayDirection::PingPong; // it meets the bracket both ways
+        CHECK (pitches (performedSequence (d)) == (std::vector<int> { C, E, D, E, D, F, F, E, D, E, D, C }));
+        d.loops[0].direction = PlayDirection::Forward;
+        CHECK (pitches (performedSequence (d)) == (std::vector<int> { C, D, E, D, E, F, F, D, E, D, E, C }));
+        d.loops[0].on = false;
+        CHECK (pitches (performedSequence (d)) == (std::vector<int> { C, D, E, F, F, E, D, C }));
+    }
     s.direction = PlayDirection::PingPong;
     CHECK (pitches (playSequence (s)) == (std::vector<int> { C, D, E, F, F, E, D, C }) && playSequence (s).length == 8 * bar);
 

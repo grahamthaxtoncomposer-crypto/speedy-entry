@@ -3,6 +3,11 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "staffpaper/Score.h"
+
+// How something plays, as small arrows in the middle of r: right = forwards, left = backwards, both = ping-pong.
+void drawPlayDirection (juce::Graphics&, juce::Rectangle<float> r, staffpaper::PlayDirection);
+
 enum class Icon
 {
     None,

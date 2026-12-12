@@ -1393,6 +1393,11 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
             if (index >= 0 && index < (int) s.loops.size()) s.loops[(size_t) index].on = ! s.loops[(size_t) index].on;
         });
     };
+    staff.onLoopDirection = [this] (uint64_t key, int index) {
+        changeLoop (key, [index] (Score& s) {
+            if (index >= 0 && index < (int) s.loops.size()) s.loops[(size_t) index].direction = nextDirection (s.loops[(size_t) index].direction);
+        });
+    };
     staff.onLoopMenu = [this] (uint64_t key, int index, juce::Rectangle<int> area) { showLoopMenu (key, index, area); };
     tempoSlider.setSliderStyle (juce::Slider::LinearBar);
     tempoSlider.setRange (20, 300, 0.1);

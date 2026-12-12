@@ -126,6 +126,12 @@ juce::Rectangle<int> ClipView::launchButton (int i) const
     return slotArea (i).withSize (22, 22);
 }
 
+juce::Rectangle<int> ClipView::directionButton (int i) const
+{
+    const auto r = slotArea (i);
+    return { r.getX() + 21, r.getY() + 4, 18, 14 };
+}
+
 juce::Rectangle<int> ClipView::modeButton (int i) const
 {
     const auto r = slotArea (i);
@@ -283,26 +289,21 @@ void ClipView::paint (juce::Graphics& g)
                 g.setColour (ink.withAlpha (0.75f));
                 drawIcon (g, Icon::Link, mb.translated (-15, 0).withSizeKeepingCentre (12, 12), 1.2f);
             }
-            // a clip that plays backwards (one arrow) or ping-pong (two)
-            if (c.score.direction != PlayDirection::Forward)
-            {
-                const auto ab = mb.translated (c.links.empty() ? -15.0f : -30.0f, 0).withSizeKeepingCentre (12, 7);
-                g.setColour (ink.withAlpha (0.75f));
-                juce::Path t;
-                if (c.score.direction == PlayDirection::Backwards)
-                    t.addTriangle (ab.getCentreX() + 3, ab.getY(), ab.getCentreX() + 3, ab.getBottom(), ab.getCentreX() - 3, ab.getCentreY());
-                else
-                {
-                    t.addTriangle (ab.getCentreX() - 0.5f, ab.getY(), ab.getCentreX() - 0.5f, ab.getBottom(), ab.getX(), ab.getCentreY());
-                    t.addTriangle (ab.getCentreX() + 0.5f, ab.getY(), ab.getCentreX() + 0.5f, ab.getBottom(), ab.getRight(), ab.getCentreY());
-                }
-                g.fillPath (t);
-            }
+        }
+
+        // which way the whole clip plays, top middle (a click goes on to the next way)
+        {
+            const auto db = directionButton (i).toFloat();
+            const bool hotDir = hot && hoverDirection;
+            g.setColour (ink.withAlpha (hotDir ? 0.28f : 0.12f));
+            g.fillRoundedRectangle (db, 3.5f);
+            g.setColour (ink.withAlpha (hotDir ? 1.0f : 0.8f));
+            drawPlayDirection (g, db, c.score.direction);
         }
 
         // own name along the bottom, then small marks for song and where a Next clip goes
         auto textArea = r.reduced (5, 0).withTrimmedTop (21).withTrimmedBottom (isPlaying ? 7 : 3)
-                            .withTrimmedRight ((c.links.empty() ? 16 : 31) + (c.score.direction != PlayDirection::Forward ? 15 : 0));
+                            .withTrimmedRight (c.links.empty() ? 16 : 31);
         juce::String marks;
         if (prj->songClip == i) marks << "song";
         else if (c.mode == PlayMode::Next && ! c.goTo.empty())
@@ -464,6 +465,15 @@ void ClipView::cycleMode (int i)
     setMode (i, m == PlayMode::Loop ? PlayMode::Once : m == PlayMode::Once ? PlayMode::Next : PlayMode::Loop);
 }
 
+void ClipView::cycleDirection (int i)
+{
+    if (i < 0 || i >= (int) prj->clips.size()) return;
+    auto& d = prj->clips[(size_t) i].score.direction;
+    d = nextDirection (d);
+    changed();
+    repaint();
+}
+
 void ClipView::showQuantizeMenu()
 {
     juce::PopupMenu m;
@@ -489,10 +499,12 @@ void ClipView::mouseMove (const juce::MouseEvent& e)
     const int h = slotAt (e.getPosition());
     const bool onPlay = h >= 0 && launchButton (h).contains (e.getPosition());
     const bool onMode = h >= 0 && h < (int) prj->clips.size() && modeButton (h).contains (e.getPosition());
-    if (onPlay != hoverPlay || onMode != hoverMode)
+    const bool onDirection = h >= 0 && h < (int) prj->clips.size() && directionButton (h).contains (e.getPosition());
+    if (onPlay != hoverPlay || onMode != hoverMode || onDirection != hoverDirection)
     {
         hoverPlay = onPlay;
         hoverMode = onMode;
+        hoverDirection = onDirection;
         repaint();
     }
     if (h != hover)
@@ -505,7 +517,7 @@ void ClipView::mouseMove (const juce::MouseEvent& e)
 
 void ClipView::mouseExit (const juce::MouseEvent&)
 {
-    hoverPlay = hoverMode = false;
+    hoverPlay = hoverMode = hoverDirection = false;
     if (hover != -1) { hover = -1; repaint(); }
 }
 
@@ -524,6 +536,7 @@ void ClipView::mouseDown (const juce::MouseEvent& e)
         return;
     }
     if (e.mods.isPopupMenu()) { showClipMenu (slot); return; }
+    if (directionButton (slot).contains (pos)) { cycleDirection (slot); return; }
     if (launchButton (slot).contains (pos))
     {
         // the clip's play button: starts it (with the launch quantize); on a playing clip it stops it,
@@ -599,7 +612,7 @@ void ClipView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int slot = slotAt (e.getPosition());
     if (slot >= 0 && slot < (int) prj->clips.size() && ! launchButton (slot).contains (e.getPosition())
-        && ! modeButton (slot).contains (e.getPosition()))
+        && ! modeButton (slot).contains (e.getPosition()) && ! directionButton (slot).contains (e.getPosition()))
     {
         // the first click of the double-click cued it: take that back
         if (cuedByClick == slot && onCancelCue) onCancelCue();
@@ -665,7 +678,7 @@ void ClipView::showClipMenu (int i)
     m.addItem ("Once (plays, then stops)", true, mode == PlayMode::Once, [this, i] { setMode (i, PlayMode::Once); });
     m.addItem ("Next (goes on to another clip)", true, mode == PlayMode::Next, [this, i] { setMode (i, PlayMode::Next); });
     {
-        // which way it plays (its loop brackets apply while it goes forwards)
+        // which way it plays (inside a loop bracket that is on, the bracket's own way counts)
         juce::PopupMenu dir;
         const auto d = prj->clips[(size_t) i].score.direction;
         auto setDir = [this, i, changed] (PlayDirection nd) { prj->clips[(size_t) i].score.direction = nd; changed(); };
