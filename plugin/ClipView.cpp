@@ -1,4 +1,5 @@
 #include "ClipView.h"
+#include "CustomLoopMenu.h"
 
 #include "HouseLook.h"
 
@@ -278,7 +279,8 @@ void ClipView::paint (juce::Graphics& g)
                 g.fillRoundedRectangle (mb, 3.0f);
             }
             g.setColour (ink.withAlpha (hotMode ? 1.0f : 0.75f));
-            const auto icon = c.mode == PlayMode::Loop ? Icon::Loop : c.mode == PlayMode::Once ? Icon::PlayOnce : Icon::PlayNext;
+            const auto icon = c.mode == PlayMode::Loop ? Icon::Loop : c.mode == PlayMode::Once ? Icon::PlayOnce
+                              : c.mode == PlayMode::Next ? Icon::PlayNext : Icon::PlayCustom;
             drawIcon (g, icon, mb.withTop (mb.getBottom() - 16.0f).withSizeKeepingCentre (13, 13), 1.3f);
             if (c.score.direction != PlayDirection::Forward) drawPlayDirection (g, mb.withHeight (14.0f), c.score.direction);
             if (! c.links.empty())
@@ -293,16 +295,17 @@ void ClipView::paint (juce::Graphics& g)
                             .withTrimmedRight (c.links.empty() ? 16 : 31);
         juce::String marks;
         if (prj->songClip == i) marks << "song";
-        else if (c.mode == PlayMode::Next && ! c.goTo.empty())
+        else if (c.goesOn() && (c.mode == PlayMode::Custom || ! c.goTo.empty()))
         {
-            // where it goes: "to 3", "to 3, 5, stop"
+            // where it goes: "to 3", "to 3, 5, stop"; a custom loop's passes first: "4x to 3"
             juce::StringArray to;
-            for (auto g : c.goTo)
+            for (auto g : c.goToList())
             {
                 const int k = prj->indexOfId (g);
                 to.add (g == Clip::kGoNext ? juce::String ("next") : k >= 0 ? juce::String (k + 1) : juce::String ("stop"));
             }
-            marks << "to " << to.joinIntoString (",");
+            if (c.mode == PlayMode::Custom) marks << c.custom.passes << juce::String::fromUTF8 ("\xc3\x97 ");
+            if (! to.isEmpty()) marks << "to " << to.joinIntoString (",");
         }
         if (hasOwnName (i))
         {
@@ -434,26 +437,24 @@ int ClipView::gapAt (int x) const
 void ClipView::toggleLoop (int i)
 {
     if (i < 0 || i >= (int) prj->clips.size()) return;
-    setMode (i, prj->clips[(size_t) i].loops() ? PlayMode::Once : PlayMode::Loop);
+    setMode (i, prj->clips[(size_t) i].mode == PlayMode::Loop ? PlayMode::Once : PlayMode::Loop);
 }
 
 void ClipView::setMode (int i, PlayMode m, PlayDirection d)
 {
     if (i < 0 || i >= (int) prj->clips.size()) return;
-    prj->clips[(size_t) i].mode = m;
-    prj->clips[(size_t) i].score.direction = d;
+    prj->clips[(size_t) i].setMode (m, d);
     changed();
     repaint();
 }
 
 void ClipView::cycleMode (int i)
 {
-    // Loop, Loop backwards, Loop ping-pong, Once, Next
+    // Loop, Loop backwards, Loop ping-pong, Once, Next, Custom
     if (i < 0 || i >= (int) prj->clips.size()) return;
-    const auto& c = prj->clips[(size_t) i];
-    if (c.mode == PlayMode::Loop && c.score.direction != PlayDirection::PingPong) setMode (i, PlayMode::Loop, nextDirection (c.score.direction));
-    else if (c.mode == PlayMode::Loop) setMode (i, PlayMode::Once);
-    else setMode (i, c.mode == PlayMode::Once ? PlayMode::Next : PlayMode::Loop);
+    prj->clips[(size_t) i].nextMode();
+    changed();
+    repaint();
 }
 
 void ClipView::showQuantizeMenu()
@@ -651,14 +652,38 @@ void ClipView::showClipMenu (int i)
     });
     m.addItem ("Rename", [this, i] { startRename (i); });
     m.addSeparator();
-    // what the clip does at its end
     const auto mode = prj->clips[(size_t) i].mode;
+    if (mode == PlayMode::Custom)
+    {
+        // its custom loop: direction, passes, and what comes after them
+        CustomLoopMenu c;
+        c.direction = prj->clips[(size_t) i].score.direction;
+        c.loop = prj->clips[(size_t) i].custom;
+        c.endless = "Until it is stopped";
+        c.usual = Clip::kGoNext;
+        c.targets.push_back ({ "The next clip in the list", Clip::kGoNext });
+        c.targets.push_back ({ "Stop", Clip::kGoStop });
+        for (int k = 0; k < (int) prj->clips.size(); ++k)
+            c.targets.push_back ({ juce::String (k + 1) + "  " + nameOf (*prj, k) + (k == i ? " (this clip again)" : ""), prj->clips[(size_t) k].id, k == 0 });
+        c.change = [this, i, changed] (CustomLoopMenu::Change f) {
+            if (i >= (int) prj->clips.size()) return;
+            f (prj->clips[(size_t) i].score.direction, prj->clips[(size_t) i].custom);
+            changed();
+        };
+        c.addTo (m);
+        m.addSeparator();
+    }
+    // what the clip does at its end
     const auto way = prj->clips[(size_t) i].score.direction;
     m.addItem ("Loop", true, mode == PlayMode::Loop && way == PlayDirection::Forward, [this, i] { setMode (i, PlayMode::Loop); });
     m.addItem ("Loop backwards", true, mode == PlayMode::Loop && way == PlayDirection::Backwards, [this, i] { setMode (i, PlayMode::Loop, PlayDirection::Backwards); });
     m.addItem ("Loop ping-pong (forwards, then backwards)", true, mode == PlayMode::Loop && way == PlayDirection::PingPong, [this, i] { setMode (i, PlayMode::Loop, PlayDirection::PingPong); });
     m.addItem ("Once (plays, then stops)", true, mode == PlayMode::Once, [this, i] { setMode (i, PlayMode::Once); });
     m.addItem ("Next (goes on to another clip)", true, mode == PlayMode::Next, [this, i] { setMode (i, PlayMode::Next); });
+    m.addItem ("Custom loop (right-click to set it up)", true, mode == PlayMode::Custom, [this, i] {
+        if (prj->clips[(size_t) i].mode != PlayMode::Custom) setMode (i, PlayMode::Custom, prj->clips[(size_t) i].custom.direction);
+    });
+    if (mode != PlayMode::Custom)
     {
         // Go to: where a Next clip goes each time it ends: 1st pass, 2nd pass... (Add pass adds one). Each pass goes
         // to a clip, to the next clip in the list, or stops; after the last pass the last one holds, so a pass that

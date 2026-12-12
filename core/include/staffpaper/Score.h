@@ -273,6 +273,18 @@ struct PlaybackSettings
     std::array<int, (size_t) Dynamic::Count> dynamicVelocity { 12, 22, 34, 46, 58, 70, 84, 98, 112, 124 };
 };
 
+// The custom loop mode of a loop bracket or a clip, set up in its right-click menu: `passes` times (0 = on and on;
+// ping-pong counts each way as a pass), then where it goes each time it is done (1st time, 2nd time...; the last entry
+// holds): a bracket's or clip's id, or one of the kGo values there. `direction` is only its memory while another mode
+// is on: what plays is the bracket's or clip's own direction.
+struct CustomLoop
+{
+    int passes = 2;
+    std::vector<uint32_t> goTo;
+    PlayDirection direction = PlayDirection::Forward;
+    bool operator== (const CustomLoop& o) const { return passes == o.passes && goTo == o.goTo && direction == o.direction; }
+};
+
 struct Score
 {
     TimeSig timeSig;   // opening meter
@@ -295,7 +307,8 @@ struct Score
     // Next goes to another bracket: `goTo` says where each time it is done (1st time, 2nd time...): a bracket's id,
     // kGoNext (the next bracket that is on), kGoOn (on past it) or kGoStop; past the last entry the last one holds.
     // Empty = the next bracket. With no passes given (0), Next plays it once.
-    enum class BracketMode { Loop, Once, Next, Count };
+    // Custom: the bracket's own `custom` loop: its passes, then where it goes (empty = on past it).
+    enum class BracketMode { Loop, Once, Next, Custom, Count };
     struct LoopBracket
     {
         static constexpr uint32_t kGoStop = 0, kGoNext = 0xffffffffu, kGoOn = 0xfffffffeu;
@@ -307,10 +320,11 @@ struct Score
         Tick fromTick = 0, toTick = 0;
         int passes = 0;
         PlayDirection direction = PlayDirection::Forward;
+        CustomLoop custom;
         bool operator== (const LoopBracket& o) const
         {
             return on == o.on && from == o.from && to == o.to && fromTick == o.fromTick && toTick == o.toTick && passes == o.passes && direction == o.direction
-                   && mode == o.mode && goTo == o.goTo;
+                   && mode == o.mode && goTo == o.goTo && custom == o.custom;
         }
     };
     std::vector<LoopBracket> loops;
@@ -319,7 +333,9 @@ struct Score
     PlayDirection direction = PlayDirection::Forward;
     // puts the brackets in order inside the clip, and shortens (or drops) one that would overlap the one before
     void tidyLoops();
-    static void nextLoopMode (LoopBracket& l); // Loop, Loop backwards, Loop ping-pong, Once, Next, and round again
+    // changes how a bracket plays; a custom loop keeps its direction for the next time it is picked
+    static void setLoopMode (LoopBracket& l, BracketMode m, PlayDirection d = PlayDirection::Forward);
+    static void nextLoopMode (LoopBracket& l); // Loop, Loop backwards, Loop ping-pong, Once, Next, Custom, and round again
     // the bracket over measure m, else -1
     int loopAt (int m) const;
     // the bracket over a written position, else -1

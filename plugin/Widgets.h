@@ -32,7 +32,8 @@ enum class Icon
     Custom, // a wrench: the My tools bars
     MoveLayers, // "1 -> 2": two layer numbers with an arrow between them, drawn large
     // a clip's play mode: Loop, then Once (an arrow up to a bar) and Next (an arrow into the next clip); clips linked
-    PlayOnce, PlayNext, Link
+    PlayOnce, PlayNext, Link,
+    PlayCustom // the custom loop: a round arrow with a dot in it
 };
 
 // The icon drawn into a box (strokes and fills in the current colour).

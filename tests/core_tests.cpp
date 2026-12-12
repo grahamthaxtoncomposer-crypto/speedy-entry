@@ -455,6 +455,8 @@ static void testLayerSerializationAndXml()
         {
             old.replace (b, with.size(), without);
             old.replace (a, now.size(), then);
+            for (size_t at = old.find ("clipplay"); at != std::string::npos; at = old.find ("clipplay", at + 1))
+                old.erase (old.find ('\n', at) - 6, 6); // (and no custom loops: " 2 0 0")
             Project o;
             CHECK (Project::fromText (old, o));
             CHECK (o.colourNumber == 7 && o.selectNumber == 19 && o.playheadNumber == 0 && o.loopNumber == 0);
@@ -1967,7 +1969,7 @@ static void testLoopRange()
         q.loops[1].goTo = { 1, L::kGoOn };
         CHECK (plays (q) == "012451245" "67");
         q.loops[1].goTo = { 1 };
-        CHECK (plays (q) == "0124512" "45"); // for ever: once round
+        CHECK (plays (q) == "01245"); // for ever: once round
         q.loops[1].goTo = { 1, 2, L::kGoStop };
         CHECK (plays (q) == "01245124545");
         Score back;
@@ -1975,16 +1977,32 @@ static void testLoopRange()
         q.loops[1].goTo = { 1, L::kGoOn };
         q.direction = PlayDirection::Backwards;
         q.loops[0].mode = M::Loop;
-        CHECK (plays (q) == "765" "4" "21" "0"); // from the second bracket back to the first
+        CHECK (plays (q) == "76" "45" "12" "0"); // the second bracket, then back to the first (a bracket keeps its own direction)
         q.direction = PlayDirection::Forward;
         q.loopsOn = false;
         CHECK (! q.loopsShown() && loopSpans (q).empty() && plays (q) == "01234567");
         CHECK (scoreFromText (scoreToText (q), back) && ! back.loopsOn && back.loops.size() == 2);
-        // the button on a bracket goes through the same five as a clip's
+        // a custom loop: its own passes and direction, then on past it, or where it was told to go
+        q = back;
+        q.loopsOn = true;
+        q.direction = PlayDirection::Forward;
+        for (auto& b : q.loops) { b.mode = M::Loop; b.passes = 0; b.goTo.clear(); }
+        Score::setLoopMode (q.loops[0], M::Custom, PlayDirection::PingPong);
+        CHECK (q.loops[0].custom.passes == 2 && plays (q) == "01221" "34567");
+        q.loops[0].custom.passes = 3;
+        q.loops[0].custom.goTo = { 2, L::kGoStop };
+        q.loops[1].mode = M::Custom;
+        q.loops[1].custom.passes = 1;
+        q.loops[1].custom.goTo = { 1 };
+        CHECK (plays (q) == "0122112" "45" "122112");
+        CHECK (scoreFromText (scoreToText (q), back) && back.loops == q.loops && back.loops[0].custom.goTo.size() == 2);
+        Score::nextLoopMode (q.loops[0]); // on to Loop: the custom loop is kept for the next time
+        CHECK (q.loops[0].direction == PlayDirection::Forward && q.loops[0].custom.direction == PlayDirection::PingPong);
+        // the button on a bracket goes through the same six as a clip's
         L l;
         std::string seen;
-        for (int i = 0; i < 5; ++i) { seen += (char) ('0' + (int) l.mode * 3 + (int) l.direction); Score::nextLoopMode (l); }
-        CHECK (l == L() && seen == "01236");
+        for (int i = 0; i < 6; ++i) { seen += (char) ('0' + (int) l.mode * 3 + (int) l.direction); Score::nextLoopMode (l); }
+        CHECK (l == L() && seen == "012369");
     }
 }
 
@@ -2032,6 +2050,24 @@ static void testClipPlayModes()
         CHECK ((r.route (0) == std::vector<int> { 0, 1 }));
     }
 
+    {
+        // a custom loop: its passes, then the next clip, or where it was told to go each time
+        Project r = p;
+        auto& c = r.clips[0];
+        c.setMode (PlayMode::Custom, PlayDirection::Backwards);
+        CHECK (! c.loops() && c.passes() == 2 && c.score.direction == PlayDirection::Backwards && r.nextAfter (0) == 1);
+        c.custom.goTo = { r.clips[2].id, Clip::kGoStop };
+        CHECK (r.nextAfter (0, 0) == 2 && r.nextAfter (0, 1) == -1 && (r.route (0) == std::vector<int> { 0, 2 }));
+        Project back;
+        std::string e2;
+        CHECK (Project::fromText (r.toText(), back, &e2) && back.clips[0].mode == PlayMode::Custom && back.clips[0].custom == c.custom);
+        c.custom.passes = 0;
+        CHECK (c.loops() && r.nextAfter (0) == -1 && (r.route (0) == std::vector<int> { 0 }));
+        std::string seen;
+        for (int i = 0; i < 6; ++i) { c.nextMode(); seen += (char) ('0' + (int) c.mode * 3 + (int) c.score.direction); }
+        CHECK (seen == "34506" ":" && c.mode == PlayMode::Custom && c.custom.passes == 0);
+    }
+
     Project q;
     std::string err;
     CHECK (Project::fromText (p.toText(), q, &err));
@@ -2052,6 +2088,7 @@ static void testClipPlayModes()
     std::string v7 = p.toText();
     v7.replace (v7.find ("staffpaper-project 10"), 21, "staffpaper-project 7");
     v7.erase (v7.find ("follow "), v7.find ('\n', v7.find ("follow ")) - v7.find ("follow ") + 1);
+    v7.replace (v7.find ("colours "), v7.find ('\n', v7.find ("colours ")) - v7.find ("colours "), "colours 0 0");
     for (size_t at; (at = v7.find ("clipplay")) != std::string::npos;)
         v7.erase (at, v7.find ('\n', at) - at + 1);
     CHECK (Project::fromText (v7, q, &err));

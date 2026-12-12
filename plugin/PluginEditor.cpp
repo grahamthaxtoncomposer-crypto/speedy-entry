@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "CustomLoopMenu.h"
 #include "NumberedColours.h"
 
 #include "Glyphs.h"
@@ -3602,7 +3603,7 @@ void StaffPaperEditor::updatePlayheads()
             }
             l.on = b.on;
             l.direction = b.direction;
-            l.passes = b.passes;
+            l.passes = b.mode == Score::BracketMode::Custom ? b.custom.passes : b.passes;
             l.mode = b.mode;
             l.colour = colour;
             loops.push_back (l);
@@ -3822,14 +3823,36 @@ void StaffPaperEditor::addBracketItems (juce::PopupMenu& m, uint64_t key, int in
     // how it plays and what comes after, as a clip's play mode
     using Mode = Score::BracketMode;
     using L = Score::LoopBracket;
+    if (b.mode == Mode::Custom)
+    {
+        // its custom loop: direction, passes, and what comes after them
+        CustomLoopMenu c;
+        c.direction = b.direction;
+        c.loop = b.custom;
+        c.endless = "Until switched off";
+        c.usual = L::kGoOn;
+        c.targets.push_back ({ "On past it", L::kGoOn });
+        c.targets.push_back ({ "The next bracket", L::kGoNext });
+        c.targets.push_back ({ "Stop", L::kGoStop });
+        for (int i = 0; i < (int) sc->loops.size(); ++i)
+            c.targets.push_back ({ "The bracket at " + bracketPlace (*sc, i) + (i == index ? " (this one again)" : ""), sc->loops[(size_t) i].id, i == 0 });
+        c.change = [change] (CustomLoopMenu::Change f) { change ([f] (L& l) { f (l.direction, l.custom); }); };
+        c.addTo (m);
+        m.addSeparator();
+    }
     auto mode = [&] (const char* name, Mode md, PlayDirection d) {
-        m.addItem (name, true, b.mode == md && (md != Mode::Loop || b.direction == d), [change, md, d] { change ([md, d] (L& l) { l.mode = md; l.direction = d; }); });
+        m.addItem (name, true, b.mode == md && (md != Mode::Loop || b.direction == d), [change, md, d] { change ([md, d] (L& l) { Score::setLoopMode (l, md, d); }); });
     };
     mode ("Loop", Mode::Loop, PlayDirection::Forward);
     mode ("Loop backwards", Mode::Loop, PlayDirection::Backwards);
     mode ("Loop ping-pong (forwards, then backwards)", Mode::Loop, PlayDirection::PingPong);
     mode ("Once (plays, then stops)", Mode::Once, PlayDirection::Forward);
     mode ("Next (goes on to another bracket)", Mode::Next, PlayDirection::Forward);
+    m.addItem ("Custom loop (right-click to set it up)", true, b.mode == Mode::Custom, [change] {
+        change ([] (L& l) { if (l.mode != Mode::Custom) Score::setLoopMode (l, Mode::Custom, l.custom.direction); });
+    });
+    if (b.mode != Mode::Custom)
+    {
     juce::PopupMenu passes;
     auto pick = [change] (int n) { change ([n] (L& l) { l.passes = n; }); };
     const bool next = b.mode == Mode::Next;
@@ -3837,6 +3860,8 @@ void StaffPaperEditor::addBracketItems (juce::PopupMenu& m, uint64_t key, int in
     for (int n : { 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32 })
         passes.addItem (juce::String (n) + " passes", true, b.passes == n, [pick, n] { pick (n); });
     m.addSubMenu ("Passes", passes, b.mode != Mode::Once);
+    }
+    if (b.mode != Mode::Custom)
     {
         // where Next goes each time the bracket is done: 1st time, 2nd time... (as a clip's Go to)
         auto nameOf = [this, key] (int i) {
@@ -4699,16 +4724,29 @@ juce::File StaffPaperEditor::writeMidiFile (int clipIndex)
     const auto prj = shownProject();
     if (clipIndex < 0 || clipIndex >= (int) prj.clips.size()) return {};
     const auto& clip = prj.clips[(size_t) clipIndex];
-    const auto route = clip.mode == PlayMode::Next ? prj.route (clipIndex) : std::vector<int> { clipIndex };
+    const auto route = clip.goesOn() ? prj.route (clipIndex) : std::vector<int> { clipIndex };
     juce::MidiMessageSequence track;
     track.addEvent (juce::MidiMessage::textMetaEvent (3, juce::String (clip.name)), 0);
     track.addEvent (juce::MidiMessage::tempoMetaEvent ((int) (60000000.0 / std::max (1.0, proc.hostTempo.load()))), 0);
     double offset = 0;
     TimeSig meter { 0, 0, {} };
     int key = 1000;
+    // a custom loop's passes are written out (ping-pong: each way is a pass)
+    std::vector<Score> played;
     for (const int ci : route)
     {
-        const auto& sc = prj.clips[(size_t) ci].score;
+        const auto& c = prj.clips[(size_t) ci];
+        int passes = std::max (1, c.passes());
+        const bool both = c.score.direction == PlayDirection::PingPong;
+        if (both && c.mode != PlayMode::Custom) passes = 2;
+        for (int p = 0; p < passes; p += both ? 2 : 1)
+        {
+            played.push_back (c.score);
+            if (both && p + 1 == passes && c.mode == PlayMode::Custom && c.custom.passes > 0) played.back().direction = PlayDirection::Forward;
+        }
+    }
+    for (const auto& sc : played)
+    {
         const auto seq = performedSequence (sc); // loop brackets written out, the clip's direction applied
         // meter and key in the played order (a jump back can return to an earlier one); only changes are written
         const auto order = playbackOrder (sc);

@@ -169,7 +169,8 @@ std::vector<LoopSpan> loopSpans (const Score& s)
         if (! l.on || ! measureRange (s, l.from, l.to, sp.start, sp.end, l.fromTick, l.toTick)) continue;
         // (with repeat signs a later bracket can unroll before an earlier one; one that overlaps is left out)
         if (! out.empty() && sp.start < out.back().end) continue;
-        sp.passes = l.mode == Score::BracketMode::Once ? 1 : l.mode == Score::BracketMode::Next ? std::max (1, l.passes) : l.passes;
+        sp.passes = l.mode == Score::BracketMode::Once ? 1 : l.mode == Score::BracketMode::Next ? std::max (1, l.passes)
+                  : l.mode == Score::BracketMode::Custom ? l.custom.passes : l.passes;
         sp.direction = l.direction;
         out.push_back (sp);
     }
@@ -216,7 +217,9 @@ std::vector<PlayBracket> playBrackets (const Score& s)
         if (l.mode == Score::BracketMode::Loop) return;
         if (l.mode == Score::BracketMode::Once) { b.goTo = { PlayBracket::kStop }; return; }
         auto startOf = [&] (Tick start, Tick end) { return back ? whole - end : start; };
-        for (auto g : l.goTo.empty() ? std::vector<uint32_t> { L::kGoNext } : l.goTo)
+        const bool custom = l.mode == Score::BracketMode::Custom;
+        if (custom && l.custom.goTo.empty()) return; // on past it
+        for (auto g : custom ? l.custom.goTo : l.goTo.empty() ? std::vector<uint32_t> { L::kGoNext } : l.goTo)
         {
             Tick to = PlayBracket::kOn;
             if (g == L::kGoStop) to = PlayBracket::kStop;
@@ -296,12 +299,17 @@ Sequence performedSequence (const Score& s)
     Tick src = 0;
     const auto brackets = playBrackets (s);
     std::vector<int> done (brackets.size(), 0);       // how often each was played
-    std::set<std::pair<Tick, std::vector<int>>> seen; // where a jump went, with those counts: the same again goes round for ever
+    // where a bracket was reached from, with those counts: the same again goes round for ever
+    std::set<std::pair<std::pair<size_t, Tick>, std::vector<int>>> seen;
     bool stopped = false;
     for (size_t k = 0; k < brackets.size();)
     {
         const auto& b = brackets[k];
         if (b.start < src) { ++k; continue; }
+        const bool round = seen.count ({ { k, src }, done }) > 0 || seen.size() > 4000;
+        if (round) { stopped = true; break; }
+        seen.insert ({ { k, src }, done });
+        seen.insert ({ { k, b.start }, done });
         copy (base, src, b.start, b.direction == PlayDirection::Backwards);
         const auto& go = b.goTo;
         const Tick to = go.empty() ? PlayBracket::kOn : go[(size_t) std::min (done[k], (int) go.size() - 1)];
@@ -315,7 +323,7 @@ Sequence performedSequence (const Score& s)
                 copy (base, b.start, b.end, p + 1 < n || to != PlayBracket::kOn);
         }
         src = b.end;
-        if (to == PlayBracket::kStop || (to >= 0 && (! seen.insert ({ to, done }).second || seen.size() > 2000))) { stopped = true; break; }
+        if (to == PlayBracket::kStop) { stopped = true; break; }
         if (to >= 0) { src = to; k = 0; }
         else ++k;
     }

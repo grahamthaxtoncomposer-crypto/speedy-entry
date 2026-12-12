@@ -2038,12 +2038,20 @@ void StaffView::drawLoop (juce::Graphics& g, const LoopBracket& l, bool hot, boo
         g.drawRoundedRectangle (b.reduced (0.5f), 3.5f, 1.0f);
         using Mode = staffpaper::Score::BracketMode;
         if (l.mode == Mode::Loop) drawPlayDirection (g, b, l.direction);
-        else drawIcon (g, l.mode == Mode::Once ? Icon::PlayOnce : Icon::PlayNext, b.withSizeKeepingCentre (11.0f, 11.0f), 1.3f);
+        else drawIcon (g, l.mode == Mode::Once ? Icon::PlayOnce : l.mode == Mode::Next ? Icon::PlayNext : Icon::PlayCustom,
+                       b.withSizeKeepingCentre (11.0f, 11.0f), 1.3f);
+        auto beside = b.withX (b.getRight() + 4.0f);
+        if (l.mode == Mode::Custom && l.direction != staffpaper::PlayDirection::Forward && band.getWidth() > 72.0f)
+        {
+            g.setColour (c);
+            drawPlayDirection (g, beside, l.direction); // a custom loop that goes backwards or ping-pong
+            beside = beside.withX (beside.getRight() + 3.0f);
+        }
         if (l.passes > 0 && l.mode != Mode::Once && band.getWidth() > 72.0f)
         {
             g.setColour (c);
             g.setFont (juce::FontOptions (HouseLook::uiFontName(), 10.0f, juce::Font::bold));
-            g.drawText (juce::String (l.passes) + juce::String::fromUTF8 ("\xc3\x97"), b.withX (b.getRight() + 4.0f).withWidth (30.0f),
+            g.drawText (juce::String (l.passes) + juce::String::fromUTF8 ("\xc3\x97"), beside.withWidth (30.0f),
                         juce::Justification::centredLeft);
         }
         // above its end: the x that deletes it

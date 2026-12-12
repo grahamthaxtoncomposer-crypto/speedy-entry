@@ -602,6 +602,18 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> box, float s
             rrect (10, 3.5f, 5, 9, 1.2f);
             fillIt();
             return;
+        case Icon::PlayCustom:
+            p.addCentredArc (P (8, 8).x, P (8, 8).y, P (13.8f, 8).x - P (8, 8).x, P (8, 13.8f).y - P (8, 8).y, 0.0f,
+                             juce::MathConstants<float>::pi * 0.42f, juce::MathConstants<float>::pi * 1.95f, true);
+            strokeIt();
+            p.clear();
+            p.startNewSubPath (P (6.6f, -0.6f)); // its head
+            p.lineTo (P (12.2f, 2.4f));
+            p.lineTo (P (6.6f, 5.4f));
+            p.closeSubPath();
+            p.addEllipse (juce::Rectangle<float> (P (5.8f, 5.8f), P (10.2f, 10.2f)).translated (0, 0));
+            fillIt();
+            return;
         case Icon::Link:
             rrect (1.5f, 5.5f, 8, 5, 2.5f);
             rrect (6.5f, 5.5f, 8, 5, 2.5f);

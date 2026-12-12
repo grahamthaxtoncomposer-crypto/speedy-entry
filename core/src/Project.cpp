@@ -73,6 +73,28 @@ int Project::indexOfId (uint32_t id) const
     return -1;
 }
 
+void Clip::setMode (PlayMode m, PlayDirection d)
+{
+    if (mode == PlayMode::Custom) custom.direction = score.direction;
+    mode = m;
+    score.direction = d;
+    if (m == PlayMode::Custom) custom.direction = d;
+}
+
+void Clip::nextMode()
+{
+    switch (mode)
+    {
+        case PlayMode::Loop:
+            if (score.direction == PlayDirection::PingPong) setMode (PlayMode::Once);
+            else setMode (PlayMode::Loop, nextDirection (score.direction));
+            break;
+        case PlayMode::Once: setMode (PlayMode::Next); break;
+        case PlayMode::Next: setMode (PlayMode::Custom, custom.direction); break;
+        default: setMode (PlayMode::Loop); break;
+    }
+}
+
 std::vector<int> Project::route (int start) const
 {
     std::vector<int> out;
@@ -85,12 +107,12 @@ std::vector<int> Project::route (int start) const
     {
         const auto& c = clips[(size_t) cur];
         std::vector<int> held (clips.size());
-        for (size_t k = 0; k < clips.size(); ++k) held[k] = std::min (passes[k], std::max (0, (int) clips[k].goTo.size() - 1));
+        for (size_t k = 0; k < clips.size(); ++k) held[k] = std::min (passes[k], std::max (0, (int) clips[k].goToList().size() - 1));
         auto state = std::make_pair (cur, std::move (held));
         if (std::find (seen.begin(), seen.end(), state) != seen.end()) break;
         seen.push_back (std::move (state));
         out.push_back (cur);
-        if (c.mode != PlayMode::Next) break;
+        if (! c.goesOn()) break;
         const int next = nextAfter (cur, passes[(size_t) cur]);
         passes[(size_t) cur]++;
         cur = next;
@@ -102,8 +124,9 @@ int Project::nextAfter (int clip, int pass) const
 {
     if (clip < 0 || clip >= (int) clips.size()) return -1;
     const auto& c = clips[(size_t) clip];
-    if (c.mode != PlayMode::Next) return -1;
-    const uint32_t to = c.goTo.empty() ? Clip::kGoNext : c.goTo[(size_t) std::clamp (pass, 0, (int) c.goTo.size() - 1)];
+    if (! c.goesOn()) return -1;
+    const auto& list = c.goToList();
+    const uint32_t to = list.empty() ? Clip::kGoNext : list[(size_t) std::clamp (pass, 0, (int) list.size() - 1)];
     if (to == Clip::kGoNext) return clip + 1 < (int) clips.size() ? clip + 1 : -1;
     return indexOfId (to); // Stop, or a clip that was deleted: it stops
 }
@@ -218,6 +241,22 @@ namespace
         if (parseMeter (text, parsed, error) && parsed.num == t.num && parsed.den == t.den) t = parsed;
     }
 
+    // the custom loop of a bracket or a clip
+    void writeCustom (Writer& w, const CustomLoop& c)
+    {
+        w.num (c.passes).num ((int) c.direction).num ((long long) c.goTo.size());
+        for (auto g : c.goTo) w.num (g);
+    }
+
+    void readCustom (Reader& r, CustomLoop& c)
+    {
+        c.passes = (int) std::clamp<long long> (r.num(), 0, 999);
+        c.direction = clampEnum (r.num(), PlayDirection::Count);
+        const auto n = r.num();
+        if (n < 0 || n > 4096) r.fail ("bad pass count");
+        for (long long k = 0; k < n && r.ok; ++k) c.goTo.push_back ((uint32_t) r.num());
+    }
+
     void writeScore (Writer& w, const Score& s)
     {
         w.tok ("score").num (11).nl();
@@ -233,6 +272,7 @@ namespace
             // version 11: its id, mode and where Next goes
             w.num (l.id).num ((int) l.mode).num ((long long) l.goTo.size());
             for (auto g : l.goTo) w.num (g);
+            writeCustom (w, l.custom);
             w.nl();
         }
         const auto& pb = s.playback;
@@ -342,6 +382,7 @@ namespace
                     const auto ng = r.num();
                     if (ng < 0 || ng > 4096) r.fail ("bad pass count");
                     for (long long k = 0; k < ng && r.ok; ++k) l.goTo.push_back ((uint32_t) r.num());
+                    readCustom (r, l.custom);
                 }
                 s.loops.push_back (l);
             }
@@ -507,6 +548,7 @@ std::string Project::toText() const
         for (auto g : c.goTo) w.num (g);
         w.num ((long long) c.links.size());
         for (const auto& l : c.links) w.tok (std::to_string (l.track)).num (l.clip);
+        writeCustom (w, c.custom); // version 10
         w.nl();
         writeScore (w, c.score);
     }
@@ -573,7 +615,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
         Clip c;
         c.name = r.str();
         c.colour = (uint32_t) r.num();
-        // 0 once, 1 loop (and from version 8, 2 next)
+        // 0 once, 1 loop (from version 8, 2 next; from version 10, 3 custom)
         c.mode = clampEnum (r.num(), PlayMode::Count);
         if (pv >= 8)
         {
@@ -593,6 +635,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
                 l.clip = (uint32_t) r.num();
                 c.links.push_back (l);
             }
+            if (pv >= 10) readCustom (r, c.custom);
         }
         readScore (r, c.score);
         p.clips.push_back (c);

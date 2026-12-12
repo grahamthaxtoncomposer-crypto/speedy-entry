@@ -203,7 +203,9 @@ private:
         std::vector<std::vector<Bracket>> brackets;
         std::vector<double> forwardBeats;              // how much of the clip goes forwards
         std::vector<staffpaper::PlayDirection> direction; // the clip's own direction
-        std::vector<bool> loop;
+        std::vector<bool> loop;                // its notes repeat (a custom loop too)
+        std::vector<double> plays;             // how long it plays until its end counts (all its passes), 0 = on and on
+        std::vector<double> passBeats;         // one pass (ping-pong: one way)
         std::vector<std::vector<int>> goTo;    // Next: the clip to go to on each pass (empty = no Next)
         int songClip = -1;
         int selectedClip = 0;  // the clip shown: what the own transport plays when nothing is launched
@@ -240,6 +242,7 @@ private:
     bool revActive = false;
     double revStart = 0, revFrom = 0, revTo = 0;
     double revCredit = 0;      // beats a backwards pass has already added to a clip end that waits (pendingAt)
+    double cycleBeats = 0;     // the whole rounds of a looping clip before the one it is in (a custom loop counts them)
     double loopGuard = -1;     // a bracket point right here was just dealt with (clip beats): not again
     // the clip that played in the last block and which way it went: changed while it plays, it goes on from the
     // same place in the music
@@ -247,7 +250,7 @@ private:
     staffpaper::PlayDirection dirWas = staffpaper::PlayDirection::Forward;
     double dirLen = 0, dirForward = 0;
     bool dirLoop = false;        // and whether it looped
-    void resetLoops() { loopShift = 0; loopPassesDone = 0; loopCounted = -1; revActive = false; revCredit = 0; loopGuard = -1; loopTimes.fill ({}); }
+    void resetLoops() { loopShift = 0; cycleBeats = 0; loopPassesDone = 0; loopCounted = -1; revActive = false; revCredit = 0; loopGuard = -1; loopTimes.fill ({}); }
     std::array<std::pair<uint32_t, int>, 64> loopTimes {}; // how often each bracket was done (its id + 1), since the clip started
 
     // own transport

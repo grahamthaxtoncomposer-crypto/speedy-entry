@@ -61,7 +61,7 @@ public:
     void moveClip (int from, int to); // to = its index afterwards
     void toggleLoop (int i);
     void setMode (int i, staffpaper::PlayMode, staffpaper::PlayDirection = staffpaper::PlayDirection::Forward);
-    void cycleMode (int i); // Loop, Loop backwards, Loop ping-pong, Once, Next
+    void cycleMode (int i); // Loop, Loop backwards, Loop ping-pong, Once, Next, Custom
     void startRename (int i);
     // The name to show: the clip's own, or "Clip n".
     juce::String displayName (int i) const;

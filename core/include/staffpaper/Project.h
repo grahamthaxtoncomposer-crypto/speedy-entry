@@ -29,6 +29,7 @@ enum class PlayMode
     Once,
     Loop,
     Next,
+    Custom, // the clip's own `custom` loop: its passes, then where it goes
     Count
 };
 
@@ -50,10 +51,19 @@ struct Clip
     std::vector<uint32_t> goTo;
     static constexpr uint32_t kGoStop = 0;
     static constexpr uint32_t kGoNext = 0xffffffffu;
+    CustomLoop custom; // (nowhere picked = the next clip in the list)
     std::vector<ClipLink> links;
     Score score;
 
-    bool loops() const { return mode == PlayMode::Loop; }
+    // it goes round until it is stopped
+    bool loops() const { return mode == PlayMode::Loop || (mode == PlayMode::Custom && custom.passes == 0); }
+    // how many passes it plays before its end counts (0 = it loops)
+    int passes() const { return mode == PlayMode::Loop ? 0 : mode == PlayMode::Custom ? custom.passes : 1; }
+    bool goesOn() const { return mode == PlayMode::Next || (mode == PlayMode::Custom && custom.passes > 0); }
+    const std::vector<uint32_t>& goToList() const { return mode == PlayMode::Custom ? custom.goTo : goTo; }
+    // changes its play mode and direction; a custom loop keeps its direction for the next time it is picked
+    void setMode (PlayMode m, PlayDirection d = PlayDirection::Forward);
+    void nextMode(); // Loop, Loop backwards, Loop ping-pong, Once, Next, Custom, and round again
 };
 
 struct Project

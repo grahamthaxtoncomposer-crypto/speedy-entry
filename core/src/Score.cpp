@@ -253,6 +253,7 @@ void Score::tidyLoops()
         l.from = std::clamp (l.from, 0, last);
         l.to = std::clamp (l.to, l.from, last);
         l.passes = std::clamp (l.passes, 0, 999);
+        l.custom.passes = std::clamp (l.custom.passes, 0, 999);
     }
     std::stable_sort (loops.begin(), loops.end(), [this] (const LoopBracket& a, const LoopBracket& b) { return loopStart (a) < loopStart (b); });
     std::vector<LoopBracket> kept;
@@ -280,9 +281,24 @@ void Score::tidyLoops()
 
 void Score::nextLoopMode (LoopBracket& l)
 {
-    if (l.mode == BracketMode::Loop && l.direction != PlayDirection::PingPong) { l.direction = nextDirection (l.direction); return; }
-    l.direction = PlayDirection::Forward;
-    l.mode = l.mode == BracketMode::Loop ? BracketMode::Once : l.mode == BracketMode::Once ? BracketMode::Next : BracketMode::Loop;
+    switch (l.mode)
+    {
+        case BracketMode::Loop:
+            if (l.direction == PlayDirection::PingPong) setLoopMode (l, BracketMode::Once);
+            else setLoopMode (l, BracketMode::Loop, nextDirection (l.direction));
+            break;
+        case BracketMode::Once: setLoopMode (l, BracketMode::Next); break;
+        case BracketMode::Next: setLoopMode (l, BracketMode::Custom, l.custom.direction); break;
+        default: setLoopMode (l, BracketMode::Loop); break;
+    }
+}
+
+void Score::setLoopMode (LoopBracket& l, BracketMode m, PlayDirection d)
+{
+    if (l.mode == BracketMode::Custom) l.custom.direction = l.direction;
+    l.mode = m;
+    l.direction = d;
+    if (m == BracketMode::Custom) l.custom.direction = d;
 }
 
 int Score::loopAtTick (Tick t) const
