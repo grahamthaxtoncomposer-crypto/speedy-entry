@@ -1,6 +1,6 @@
 # Handover: "F--k you, Piano Roll!" (Bitwig notation plugin)
 
-Updated December 12, 2026, 9:05 PM Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
+Updated December 12, 2026, 9:42 PM Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
 
 **How to use it:** attach this file (or point to it in the repo) and say: "Read HANDOVER.md first. It is the full brief and your working rules for this project."
 
@@ -14,7 +14,14 @@ This part wins wherever the text further down differs.
 
 **The handover lives here:** this file in the repo, on that branch, is the current handover. Update it and push after every install, so a new account only needs to pull the repo. Copies elsewhere (Desktop, Downloads, zips) are older snapshots.
 
-**Installed on Graham's Mac:** 7718505 (Dec 12, 8:59 PM), which is also the newest code. Before it: ddad8b5 (7:46 PM), kept in `~/Developer/replaced-plugins-2026-12-12/205920/`.
+**Installed on Graham's Mac:** b3d3b1c (Dec 12, 9:42 PM), which is also the newest code. Before it: 7718505 (8:59 PM), kept in `~/Developer/replaced-plugins-2026-12-12/214211/`.
+
+### New in b3d3b1c (asked by Graham on Dec 12, waiting for his feedback)
+
+- The Passes menus of brackets and custom loops (clips too) list 1 to 10, then Custom…, which opens a small window for any number up to 9999. "Until switched off" / "Until it is stopped" stays on top.
+- The custom loop button shows its passes in parentheses, "(4)", or "(∞)" without an end: inside the button on a bracket, above the icon on a clip. A bracket too short for it shows only the icon.
+
+Checked off-screen: the menu items, the window, saving and the labels. Not checked inside Bitwig.
 
 ### New in 7718505 (all asked by Graham on Dec 12, waiting for his feedback)
 
@@ -60,7 +67,7 @@ Also unanswered: whether a new bracket on the Free grid should begin exactly at 
 
 - **`claude/project-thread-3935ch` is the newest code (see Part 0), and it contains every other branch** (`claude/project-thread-bg3qm0` stands at d757dcc). It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
 - What is installed: see Part 0. Graham installs a newer build by saying "do the thing".
-- Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-12/205920/`.
+- Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-12/214211/`.
 - Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from its newest commit.
 - `main` holds only the initial commit. `staff-tool-wip` and `wip-mark-handles` are old and already folded in, so leave them alone.
 
