@@ -184,6 +184,18 @@ void StaffPaperProcessor::timerCallback()
             colourChanged = true;
             projectChanged();
         }
+        else if (t <= ClipBus::kSetPlayheadColour + 0.5 && t >= ClipBus::kSetPlayheadColour - 19.5)
+        {
+            // another window picked this track's playhead colour
+            project.playheadNumber = (int) std::lround (ClipBus::kSetPlayheadColour - t);
+            projectChanged();
+        }
+        else if (t <= ClipBus::kSetLoopColour + 0.5 && t >= ClipBus::kSetLoopColour - 19.5)
+        {
+            // another window picked this track's loop bracket colour
+            project.loopNumber = (int) std::lround (ClipBus::kSetLoopColour - t);
+            projectChanged();
+        }
         else if (t <= ClipBus::kSetColour - 0.5 && t >= ClipBus::kSetColour - 19.5)
         {
             // another window picked this track's colour
@@ -511,6 +523,8 @@ void StaffPaperProcessor::projectChanged()
             b.passes = pb.passes;
             b.direction = pb.direction;
             b.reversed = std::move (pb.against);
+            b.id = pb.id;
+            for (auto t : pb.goTo) b.goTo.push_back (t >= 0 ? (double) t / (double) PPQ : t == PlayBracket::kStop ? -2.0 : -1.0);
             brackets.push_back (std::move (b));
         }
         set->brackets.push_back (std::move (brackets));
@@ -1177,7 +1191,48 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         b.offsetBeats = revStart;
         scheduler.process (&br.reversed, b, emit (start));
     };
+    // a bracket's passes are done: where it goes now. False: on past it.
+    auto leaveBracket = [&] (const PlaySet::Bracket& br, double base, double at, int sample) {
+        if (br.goTo.empty()) return false;
+        int times = 0;
+        for (auto& t : loopTimes)
+            if (t.first == br.id + 1 || t.first == 0)
+            {
+                t.first = br.id + 1;
+                times = t.second;
+                if (t.second < 60000) ++t.second;
+                break;
+            }
+        const double go = br.goTo[(size_t) std::min (times, (int) br.goTo.size() - 1)];
+        if (go > -1.5 && go < 0) return false;
+        cut (sample);
+        if (go < 0)
+        {
+            // the clip stops here, as a Once clip does at its end (a clip that is cued still comes)
+            resetLoops();
+            if (pendingClip != -3 && ! autoPending)
+            {
+                activeClip = -1;
+                stopped = true;
+            }
+            else
+            {
+                pendingClip = -1;
+                autoPending = false;
+                applyPending (at, sample);
+            }
+            return true;
+        }
+        shiftTo (at - base - go);
+        loopGuard = go; // (a bracket that ends where this one starts)
+        loopPassesDone = 0;
+        loopCounted = -1;
+        return true;
+    };
+    // plays a part of the block; stops early after a jump to another bracket (a clip end that waits may come sooner
+    // then). Returns how many samples it played.
     auto playSegment = [&] (int start, int count, double segBeat) {
+        const int total = count, first = start;
         for (int steps = 0; count > 0 && steps < 256; ++steps)
         {
             int c = -1;
@@ -1218,7 +1273,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                 if (passEnd > segEnd + 1e-7) // (one that ends right at the end of this part ends here)
                 {
                     runBackwards (*br, start, count, segBeat);
-                    return;
+                    return total;
                 }
                 const int split = juce::jlimit (0, count, (int) std::ceil ((passEnd - segBeat) / bps - 1e-4));
                 if (split > 0) runBackwards (*br, start, split, segBeat);
@@ -1232,6 +1287,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                     shiftTo (passEnd - base - br->start); // ping-pong: forwards again from its start
                     loopGuard = br->start;
                 }
+                else if (leaveBracket (*br, base, passEnd, start + split))
+                    return start + split - first;
                 else
                 {
                     shiftTo (passEnd - base - br->end); // its passes are done: on from its end
@@ -1288,7 +1345,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             {
                 runSegment (start, count, segBeat);
                 loopGuard = -1;
-                return;
+                return total;
             }
             const auto& br = brs[(size_t) best];
             // (a point a hair after a sample starts there: what follows it must not begin a sample late)
@@ -1327,6 +1384,8 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                     shiftTo (loopShift + (br.end - br.start));
                     loopGuard = br.start; // (a bracket just before this one ends here)
                 }
+                else if (leaveBracket (br, base, at, start + split))
+                    return start + split - first;
                 else
                 {
                     loopPassesDone = 0; // its passes are done: on past it (next time round it loops again)
@@ -1339,6 +1398,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             segBeat += split * bps;
         }
         if (count > 0) runSegment (start, count, segBeat);
+        return total;
     };
 
     // the own transport playing the showing clip once: at its end, it stops and goes back to the start
@@ -1376,35 +1436,23 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
             applyPending (beat, 0);
             if (! set->sync) scheduler.reset();
         }
-        playSegment (0, n, beat);
     }
-    else if (pendingClip != -3 && pendingAt <= beat + 1e-9)
+    // up to a clip end or launch that waits in this block, that change, and on (a bracket can move a clip's end)
+    for (int done = 0, steps = 0; done < n && steps < 256; ++steps)
     {
-        applyPending (beat, 0);
-        playSegment (0, n, beat);
-    }
-    else if (pendingClip != -3 && playing && pendingAt < blockEnd)
-    {
-        const int split = juce::jlimit (0, n, (int) std::ceil ((pendingAt - beat) / bps - 1e-4));
-        const double was = pendingAt;
-        if (split > 0) playSegment (0, split, beat);
-        if (autoPending && pendingAt > was + 1e-9)
+        const double at = beat + done * bps;
+        const bool waits = pendingClip != -3 && ! pendingOnPlay;
+        int to = n;
+        if (waits && pendingAt <= at + 1e-9) to = done;
+        else if (waits && playing && pendingAt < blockEnd) to = juce::jlimit (done, n, (int) std::ceil ((pendingAt - beat) / bps - 1e-4));
+        if (to > done)
         {
-            // a loop bracket that ends with the clip went round: its end comes later
-            if (split < n) playSegment (split, n - split, beat + split * bps);
+            done += playSegment (done, to - done, at);
+            continue;
         }
-        else
-        {
-            applyPending (pendingAt, split);
-            if (split < n)
-            {
-                scheduler.reset();
-                playSegment (split, n - split, beat + split * bps);
-            }
-        }
+        applyPending (done == 0 ? beat : pendingAt, done);
+        if (done > 0) scheduler.reset();
     }
-    else
-        playSegment (0, n, beat);
 
     // ---- audition: entered notes sound once, short, whether or not anything plays
     {

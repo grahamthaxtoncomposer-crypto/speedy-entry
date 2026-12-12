@@ -1,6 +1,7 @@
 #include "staffpaper/Playback.h"
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <map>
 
@@ -159,13 +160,16 @@ bool measureRange (const Score& s, int from, int to, Tick& start, Tick& end, Tic
 std::vector<LoopSpan> loopSpans (const Score& s)
 {
     std::vector<LoopSpan> out;
-    for (const auto& l : s.loops)
+    if (! s.loopsOn) return out; // the loop button is off
+    for (int i = 0; i < (int) s.loops.size(); ++i)
     {
+        const auto& l = s.loops[(size_t) i];
         LoopSpan sp;
+        sp.index = i;
         if (! l.on || ! measureRange (s, l.from, l.to, sp.start, sp.end, l.fromTick, l.toTick)) continue;
         // (with repeat signs a later bracket can unroll before an earlier one; one that overlaps is left out)
         if (! out.empty() && sp.start < out.back().end) continue;
-        sp.passes = l.passes;
+        sp.passes = l.mode == Score::BracketMode::Once ? 1 : l.mode == Score::BracketMode::Next ? std::max (1, l.passes) : l.passes;
         sp.direction = l.direction;
         out.push_back (sp);
     }
@@ -203,20 +207,56 @@ std::vector<PlayBracket> playBrackets (const Score& s)
     if (spans.empty()) return out;
     const auto written = buildSequence (s);
     const Tick len = written.length;
-    if (s.direction != PlayDirection::Backwards)
-        for (const auto& sp : spans)
+    const Tick whole = s.direction == PlayDirection::PingPong ? 2 * len : len;
+    // after its passes: on past it, stop, or another bracket (its start, the way the clip goes there)
+    auto after = [&] (PlayBracket& b, size_t k, bool back) {
+        const auto& l = s.loops[(size_t) spans[k].index];
+        using L = Score::LoopBracket;
+        b.id = l.id;
+        if (l.mode == Score::BracketMode::Loop) return;
+        if (l.mode == Score::BracketMode::Once) { b.goTo = { PlayBracket::kStop }; return; }
+        auto startOf = [&] (Tick start, Tick end) { return back ? whole - end : start; };
+        for (auto g : l.goTo.empty() ? std::vector<uint32_t> { L::kGoNext } : l.goTo)
         {
-            PlayBracket b { sp.start, sp.end, sp.passes, sp.direction, {} };
+            Tick to = PlayBracket::kOn;
+            if (g == L::kGoStop) to = PlayBracket::kStop;
+            else if (g == L::kGoNext)
+            {
+                if (back ? k > 0 : k + 1 < spans.size()) to = startOf (spans[back ? k - 1 : k + 1].start, spans[back ? k - 1 : k + 1].end);
+            }
+            else if (g != L::kGoOn)
+                for (const auto& o : s.loops)
+                {
+                    Tick start = 0, end = 0;
+                    if (o.id == g && measureRange (s, o.from, o.to, start, end, o.fromTick, o.toTick)) { to = startOf (start, end); break; }
+                }
+            b.goTo.push_back (to);
+        }
+    };
+    if (s.direction != PlayDirection::Backwards)
+        for (size_t k = 0; k < spans.size(); ++k)
+        {
+            const auto& sp = spans[k];
+            PlayBracket b;
+            b.start = sp.start;
+            b.end = sp.end;
+            b.passes = sp.passes;
+            b.direction = sp.direction;
+            after (b, k, false);
             if (b.direction != PlayDirection::Forward) b.against = reverseSequence (written, sp.start, sp.end);
             out.push_back (std::move (b));
         }
     if (s.direction != PlayDirection::Forward)
     {
         // going back: from the last bracket to the first, each from its end to its start
-        const Tick total = s.direction == PlayDirection::PingPong ? 2 * len : len;
         for (auto it = spans.rbegin(); it != spans.rend(); ++it)
         {
-            PlayBracket b { total - it->end, total - it->start, it->passes, it->direction, {} };
+            PlayBracket b;
+            b.start = whole - it->end;
+            b.end = whole - it->start;
+            b.passes = it->passes;
+            b.direction = it->direction;
+            after (b, (size_t) (spans.rend() - it) - 1, true);
             if (it->direction == PlayDirection::Forward) b.direction = PlayDirection::Backwards;
             else if (it->direction == PlayDirection::Backwards) b.direction = PlayDirection::Forward;
             if (b.direction != PlayDirection::Forward)
@@ -254,20 +294,32 @@ Sequence performedSequence (const Score& s)
         at += to - from;
     };
     Tick src = 0;
-    for (const auto& b : playBrackets (s))
+    const auto brackets = playBrackets (s);
+    std::vector<int> done (brackets.size(), 0);       // how often each was played
+    std::set<std::pair<Tick, std::vector<int>>> seen; // where a jump went, with those counts: the same again goes round for ever
+    bool stopped = false;
+    for (size_t k = 0; k < brackets.size();)
     {
+        const auto& b = brackets[k];
+        if (b.start < src) { ++k; continue; }
         copy (base, src, b.start, b.direction == PlayDirection::Backwards);
+        const auto& go = b.goTo;
+        const Tick to = go.empty() ? PlayBracket::kOn : go[(size_t) std::min (done[k], (int) go.size() - 1)];
+        done[k] = std::min (done[k] + 1, std::max (0, (int) go.size() - 1)); // (past the last entry nothing changes)
         const int n = std::max (1, b.passes);
         for (int p = 0; p < n; ++p)
         {
             if (b.direction == PlayDirection::Backwards || (b.direction == PlayDirection::PingPong && p % 2 == 1))
                 copy (b.against, 0, b.end - b.start, true);
             else
-                copy (base, b.start, b.end, p + 1 < n);
+                copy (base, b.start, b.end, p + 1 < n || to != PlayBracket::kOn);
         }
         src = b.end;
+        if (to == PlayBracket::kStop || (to >= 0 && (! seen.insert ({ to, done }).second || seen.size() > 2000))) { stopped = true; break; }
+        if (to >= 0) { src = to; k = 0; }
+        else ++k;
     }
-    copy (base, src, base.length, false);
+    if (! stopped) copy (base, src, base.length, false);
     std::stable_sort (out.events.begin(), out.events.end(), [] (const NoteEvent& a, const NoteEvent& b) { return a.start < b.start; });
     out.length = at;
     return out;

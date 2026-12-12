@@ -267,6 +267,22 @@ void Score::tidyLoops()
         kept.push_back (c);
     }
     loops = std::move (kept);
+    // every bracket its own id
+    uint32_t top = 0;
+    for (const auto& l : loops) if (l.id < LoopBracket::kGoOn) top = std::max (top, l.id);
+    for (size_t i = 0; i < loops.size(); ++i)
+    {
+        bool own = loops[i].id != 0 && loops[i].id < LoopBracket::kGoOn;
+        for (size_t k = 0; k < i; ++k) own = own && loops[k].id != loops[i].id;
+        if (! own) loops[i].id = ++top;
+    }
+}
+
+void Score::nextLoopMode (LoopBracket& l)
+{
+    if (l.mode == BracketMode::Loop && l.direction != PlayDirection::PingPong) { l.direction = nextDirection (l.direction); return; }
+    l.direction = PlayDirection::Forward;
+    l.mode = l.mode == BracketMode::Loop ? BracketMode::Once : l.mode == BracketMode::Once ? BracketMode::Next : BracketMode::Loop;
 }
 
 int Score::loopAtTick (Tick t) const
@@ -281,13 +297,6 @@ int Score::loopAt (int m) const
     for (int i = 0; i < (int) loops.size(); ++i)
         if (m >= loops[(size_t) i].from && m <= loops[(size_t) i].to) return i;
     return -1;
-}
-
-bool Score::anyLoopOn() const
-{
-    for (const auto& l : loops)
-        if (l.on) return true;
-    return false;
 }
 
 void Score::setGrandStaff (bool on)

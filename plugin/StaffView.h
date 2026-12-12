@@ -48,7 +48,7 @@ public:
     // The loop brackets: any number per track, side by side, over its staves, in this view's measures. Each end
     // has a handle to drag (snapping to the grid; with the free grid it goes anywhere; stopping at the next bracket); the middle moves the whole
     // bracket. A click without moving switches it on or off (one that is off is drawn as an outline). The small
-    // button above its start shows how it plays; a click goes on to the next way (onLoopDirection). The result
+    // button above its start shows its mode, as a clip's does; a click goes on to the next one (onLoopMode). The result
     // goes to onLoopChanged / onLoopToggled; a right-click gives its menu.
     struct LoopBracket
     {
@@ -60,12 +60,24 @@ public:
         bool on = true;
         staffpaper::PlayDirection direction = staffpaper::PlayDirection::Forward;
         int passes = 0;
+        staffpaper::Score::BracketMode mode = staffpaper::Score::BracketMode::Loop;
         juce::Colour colour;
     };
     void setLoops (std::vector<LoopBracket> l) { if (dragLoop < 0) { loops = std::move (l); repaint(); } }
     std::function<void (const LoopBracket&)> onLoopChanged;
     std::function<void (uint64_t key, int index)> onLoopToggled;
-    std::function<void (uint64_t key, int index)> onLoopDirection;
+    std::function<void (uint64_t key, int index)> onLoopMode; // its button: the next mode
+    std::function<void (uint64_t key, int index)> onLoopDeleted; // the small x above its end
+    // The tracks whose brackets are shown: dragging along the free room beside their brackets draws a new one there
+    // (onLoopAdded; a click without moving goes to the music under it, as if the lane weren't there).
+    struct LoopLane
+    {
+        uint64_t key = 0;
+        staffpaper::Tick end = 0; // where that track's clip ends (written ticks in this view)
+        juce::Colour colour;
+    };
+    void setLoopLanes (std::vector<LoopLane> l) { loopLanes = std::move (l); }
+    std::function<void (const LoopBracket&)> onLoopAdded;
     std::function<void (uint64_t key, int index, juce::Rectangle<int> screenArea)> onLoopMenu; // a right-click on a bracket
     void setStaffSpace (float s);
     float getStaffSpace() const { return space; }
@@ -209,9 +221,19 @@ private:
     juce::Rectangle<float> loopBand (const LoopBracket&) const; // content coordinates, empty if not shown
     juce::Rectangle<float> loopModeButton (const LoopBracket&) const; // the button above its start, empty if not shown
     int loopModeAt (juce::Point<float> contentPos) const;             // the bracket whose button is there, else -1
-    int hoverLoopMode = -1;
-    void setHoverLoopMode (int i);
+    juce::Rectangle<float> loopDeleteButton (const LoopBracket&) const; // the x above its end
+    int loopDeleteAt (juce::Point<float> contentPos) const;
+    // what the mouse is over: a bracket's mode button, its x, or the free room of a lane (an unplaced new bracket with that room)
+    int hoverLoopMode = -1, hoverLoopDelete = -1;
+    std::optional<LoopBracket> hoverLoopRoom;
+    void setHoverLoops (int mode, int del, std::optional<LoopBracket> room);
+    std::vector<LoopLane> loopLanes;
+    std::optional<LoopBracket> loopRoomAt (juce::Point<float> contentPos) const;
+    std::optional<LoopBracket> newLoop; // being drawn
+    bool newLoopPlaced = false, loopLaneClick = false;
+    void dragNewLoopTo (double mouseTick);
     void drawLoops (juce::Graphics&);
+    void drawLoop (juce::Graphics&, const LoopBracket&, bool hoverMode, bool hoverDelete);
     int draggedPlayhead = -1;
     double draggedPlayheadTick = -1;
     juce::Rectangle<float> playheadSpan (const Playhead&) const; // content coordinates, empty if not shown
@@ -254,7 +276,7 @@ private:
     staffpaper::VelocityTable velocities;
 
     // mouse
-    enum class Drag { None, Select, Velocity, LineEnd, VelocityShape, Playhead, Loop } drag = Drag::None;
+    enum class Drag { None, Select, Velocity, LineEnd, VelocityShape, Playhead, Loop, NewLoop } drag = Drag::None;
 
     // octave lines, worked out while laying out (notes are lent to the drawing at their written octave)
     std::vector<std::array<std::vector<staffpaper::OctaveSpan>, staffpaper::kLayers>> octSpans;

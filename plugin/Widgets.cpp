@@ -884,6 +884,7 @@ int ColourStrip::numberAt (float x) const
 void ColourStrip::paint (juce::Graphics& g)
 {
     const float cell = swatch + gap, cx = getWidth() * 0.5f, y = (getHeight() - swatch) * 0.5f;
+    const float round = swatch * 0.25f, in = swatch * 0.21f;
     const auto ink = findColour (juce::Label::textColourId);
     const int first = (int) std::floor (offset - cx / cell) - 1, last = (int) std::ceil (offset + cx / cell) + 1;
     for (int k = first; k <= last; ++k)
@@ -894,17 +895,17 @@ void ColourStrip::paint (juce::Graphics& g)
         const juce::Rectangle<float> r (x, y, swatch, swatch);
         const bool taken = takenBy && takenBy (n).isNotEmpty() && n != current;
         g.setColour (taken ? c.withMultipliedAlpha (0.3f) : c);
-        g.fillRoundedRectangle (r, 12.0f);
-        if (n == current) { g.setColour (ink); g.drawRoundedRectangle (r.reduced (1.5f), 11.0f, 3.0f); }
-        else { g.setColour (ink.withAlpha (0.25f)); g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f); }
+        g.fillRoundedRectangle (r, round);
+        if (n == current) { g.setColour (ink); g.drawRoundedRectangle (r.reduced (1.5f), round - 1.0f, 3.0f); }
+        else { g.setColour (ink.withAlpha (0.25f)); g.drawRoundedRectangle (r.reduced (0.5f), round, 1.0f); }
         g.setColour (taken ? ink.withAlpha (0.55f) : NumberedColours::textOn (c));
-        g.setFont (HouseLook::uiFont (18.0f).boldened());
+        g.setFont (HouseLook::uiFont (swatch * 0.375f).boldened());
         g.drawText (juce::String (n), r, juce::Justification::centred);
         if (taken)
         {
             g.setColour (ink.withAlpha (0.7f));
-            g.drawLine (r.getX() + 10, r.getY() + 10, r.getRight() - 10, r.getBottom() - 10, 1.5f);
-            g.drawLine (r.getRight() - 10, r.getY() + 10, r.getX() + 10, r.getBottom() - 10, 1.5f);
+            g.drawLine (r.getX() + in, r.getY() + in, r.getRight() - in, r.getBottom() - in, 1.5f);
+            g.drawLine (r.getRight() - in, r.getY() + in, r.getX() + in, r.getBottom() - in, 1.5f);
         }
     }
 }
@@ -928,8 +929,15 @@ void ColourStrip::mouseUp (const juce::MouseEvent& e)
     if (onPick) onPick (n);
 }
 
-void ColourStrip::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+void ColourStrip::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    // in the settings: up and down scrolls the panel
+    if (std::abs (w.deltaY) > std::abs (w.deltaX))
+        if (auto* v = findParentComponentOfClass<juce::Viewport>(); v != nullptr && v->canScrollVertically())
+        {
+            Component::mouseWheelMove (e, w);
+            return;
+        }
     offset -= (std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY) * 4.0f;
     repaint();
 }

@@ -118,7 +118,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
-    static constexpr float swatch = 48.0f, gap = 8.0f;
+    float swatch = 48.0f, gap = 8.0f;
 
 private:
     float offset = 0;      // the swatch (0-based, unwrapped) at the centre

@@ -220,15 +220,21 @@ namespace
 
     void writeScore (Writer& w, const Score& s)
     {
-        w.tok ("score").num (10).nl();
+        w.tok ("score").num (11).nl();
         w.tok ("title").str (s.title).nl();
         w.tok ("meter").num (s.timeSig.num).num (s.timeSig.den).tok (meterToken (s.timeSig)).tok ("key").num (s.keyFifths).num (s.keyName).nl();
         w.tok ("spread").num (s.velocitySpread).nl();
         // version 9: the clip's direction and its loop brackets (version 8 had one bracket); version 10: where in
-        // its first and last measure a bracket starts and ends
-        w.tok ("loops").num ((int) s.direction).num ((long long) s.loops.size()).nl();
+        // its first and last measure a bracket starts and ends; version 11: the loop button (brackets shown and playing)
+        w.tok ("loops").num ((int) s.direction).num ((long long) s.loops.size()).num (s.loopsOn).nl();
         for (const auto& l : s.loops)
-            w.tok ("lb").num (l.on).num (l.from).num (l.to).num (l.passes).num ((int) l.direction).num (l.fromTick).num (l.toTick).nl();
+        {
+            w.tok ("lb").num (l.on).num (l.from).num (l.to).num (l.passes).num ((int) l.direction).num (l.fromTick).num (l.toTick);
+            // version 11: its id, mode and where Next goes
+            w.num (l.id).num ((int) l.mode).num ((long long) l.goTo.size());
+            for (auto g : l.goTo) w.num (g);
+            w.nl();
+        }
         const auto& pb = s.playback;
         w.tok ("playback").real (pb.normalLength).real (pb.staccatoLength).num (pb.staccatoVelocity)
             .real (pb.tenutoLength).real (pb.legatoOverlap).real (pb.slurEndLength)
@@ -283,7 +289,7 @@ namespace
         s = Score {};
         r.expect ("score");
         const auto version = r.num();
-        if (version < 1 || version > 10) r.fail ("unsupported score version");
+        if (version < 1 || version > 11) r.fail ("unsupported score version");
         r.expect ("title");
         s.title = r.str();
         r.expect ("meter");
@@ -314,6 +320,7 @@ namespace
             r.expect ("loops");
             s.direction = clampEnum (r.num(), PlayDirection::Count);
             const auto n = std::clamp<long long> (r.num(), 0, 999);
+            if (version >= 11) s.loopsOn = r.num() != 0;
             for (long long i = 0; i < n; ++i)
             {
                 r.expect ("lb");
@@ -327,6 +334,14 @@ namespace
                 {
                     l.fromTick = (Tick) std::max (0LL, r.num());
                     l.toTick = (Tick) std::max (0LL, r.num());
+                }
+                if (version >= 11)
+                {
+                    l.id = (uint32_t) r.num();
+                    l.mode = clampEnum (r.num(), Score::BracketMode::Count);
+                    const auto ng = r.num();
+                    if (ng < 0 || ng > 4096) r.fail ("bad pass count");
+                    for (long long k = 0; k < ng && r.ok; ++k) l.goTo.push_back ((uint32_t) r.num());
                 }
                 s.loops.push_back (l);
             }
@@ -476,11 +491,11 @@ bool scoreFromText (const std::string& text, Score& out, std::string* error)
 std::string Project::toText() const
 {
     Writer w;
-    w.tok ("staffpaper-project").num (9).nl();
+    w.tok ("staffpaper-project").num (10).nl();
     w.tok ("settings").num (selectedClip).num (songClip).num ((int) quantize).num (followHostTempo)
         .num (followHostMeter).real (offsetBars).num (midiThru).nl();
     w.tok ("settings2").num (audition).num (auditionMove).num (cueOnly).nl();
-    w.tok ("colours").num (colourNumber).num (selectNumber).nl();
+    w.tok ("colours").num (colourNumber).num (selectNumber).num (playheadNumber).num (loopNumber).nl(); // version 10: the last two
     // version 9: the track this one follows (its tempo and play / stop), 0 = none
     w.tok ("follow").tok (std::to_string (followTrack)).nl();
     w.tok ("clips").num ((long long) clips.size()).nl();
@@ -504,7 +519,7 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
     Project p;
     r.expect ("staffpaper-project");
     const auto pv = r.num();
-    if (pv < 1 || pv > 9) r.fail ("unsupported project version");
+    if (pv < 1 || pv > 10) r.fail ("unsupported project version");
     r.expect ("settings");
     p.selectedClip = (int) r.num();
     p.songClip = (int) r.num();
@@ -536,6 +551,11 @@ bool Project::fromText (const std::string& text, Project& out, std::string* erro
         r.expect (pv == 4 ? "settings4" : "colours");
         p.colourNumber = (int) std::clamp<long long> (r.num(), 0, 19);
         p.selectNumber = (int) std::clamp<long long> (r.num(), 0, 19);
+        if (pv >= 10)
+        {
+            p.playheadNumber = (int) std::clamp<long long> (r.num(), 0, 19);
+            p.loopNumber = (int) std::clamp<long long> (r.num(), 0, 19);
+        }
     }
     if (pv >= 9)
     {

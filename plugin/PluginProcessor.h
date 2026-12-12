@@ -197,6 +197,8 @@ private:
             int passes = 0;
             staffpaper::PlayDirection direction = staffpaper::PlayDirection::Forward;
             staffpaper::Sequence reversed;
+            uint32_t id = 0;
+            std::vector<double> goTo; // after its passes, each time it is done: a beat, -1 on past it, -2 stop (empty = on)
         };
         std::vector<std::vector<Bracket>> brackets;
         std::vector<double> forwardBeats;              // how much of the clip goes forwards
@@ -245,7 +247,8 @@ private:
     staffpaper::PlayDirection dirWas = staffpaper::PlayDirection::Forward;
     double dirLen = 0, dirForward = 0;
     bool dirLoop = false;        // and whether it looped
-    void resetLoops() { loopShift = 0; loopPassesDone = 0; loopCounted = -1; revActive = false; revCredit = 0; loopGuard = -1; }
+    void resetLoops() { loopShift = 0; loopPassesDone = 0; loopCounted = -1; revActive = false; revCredit = 0; loopGuard = -1; loopTimes.fill ({}); }
+    std::array<std::pair<uint32_t, int>, 64> loopTimes {}; // how often each bracket was done (its id + 1), since the clip started
 
     // own transport
     std::atomic<bool> rewindRequest { false };

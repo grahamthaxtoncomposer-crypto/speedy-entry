@@ -291,8 +291,17 @@ struct Score
     // PingPong goes forwards, then backwards, and so on (each way is one pass).
     // The clip's own `direction` works the same way on the whole clip; inside a bracket that is on, the bracket's
     // direction counts instead.
+    // `mode` is what happens after its passes, like a clip's play mode: Loop plays on past it, Once (one pass) stops,
+    // Next goes to another bracket: `goTo` says where each time it is done (1st time, 2nd time...): a bracket's id,
+    // kGoNext (the next bracket that is on), kGoOn (on past it) or kGoStop; past the last entry the last one holds.
+    // Empty = the next bracket. With no passes given (0), Next plays it once.
+    enum class BracketMode { Loop, Once, Next, Count };
     struct LoopBracket
     {
+        static constexpr uint32_t kGoStop = 0, kGoNext = 0xffffffffu, kGoOn = 0xfffffffeu;
+        uint32_t id = 0; // lasting, in this clip (tidyLoops gives one)
+        BracketMode mode = BracketMode::Loop;
+        std::vector<uint32_t> goTo;
         bool on = true;
         int from = 0, to = 0;
         Tick fromTick = 0, toTick = 0;
@@ -300,13 +309,17 @@ struct Score
         PlayDirection direction = PlayDirection::Forward;
         bool operator== (const LoopBracket& o) const
         {
-            return on == o.on && from == o.from && to == o.to && fromTick == o.fromTick && toTick == o.toTick && passes == o.passes && direction == o.direction;
+            return on == o.on && from == o.from && to == o.to && fromTick == o.fromTick && toTick == o.toTick && passes == o.passes && direction == o.direction
+                   && mode == o.mode && goTo == o.goTo;
         }
     };
     std::vector<LoopBracket> loops;
+    bool loopsOn = true; // the loop button: while off the brackets are hidden and none of them plays (each keeps its own `on`)
+    bool loopsShown() const { return loopsOn && ! loops.empty(); }
     PlayDirection direction = PlayDirection::Forward;
     // puts the brackets in order inside the clip, and shortens (or drops) one that would overlap the one before
     void tidyLoops();
+    static void nextLoopMode (LoopBracket& l); // Loop, Loop backwards, Loop ping-pong, Once, Next, and round again
     // the bracket over measure m, else -1
     int loopAt (int m) const;
     // the bracket over a written position, else -1
@@ -315,7 +328,6 @@ struct Score
     Tick loopStart (const LoopBracket& l) const;
     Tick loopEnd (const LoopBracket& l) const;
     void placeLoop (LoopBracket& l, Tick start, Tick end) const;
-    bool anyLoopOn() const;
     std::vector<MeasureInfo> measures;
     std::vector<Staff> staves;
     PlaybackSettings playback;

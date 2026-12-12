@@ -80,6 +80,9 @@ public:
     // its numbered colour (kSetColour - n, n = 1..19) and selection colour (kSetSelection - n, 0 = from the track's)
     static constexpr double kSetColour = -200.0;
     static constexpr double kSetSelection = -300.0;
+    // its playhead's and loop brackets' colour (minus n, 0 = from the track's)
+    static constexpr double kSetPlayheadColour = -500.0;
+    static constexpr double kSetLoopColour = -600.0;
     static constexpr double kSetSync = -400.0; // kSetSync - 1: follow Bitwig's transport and tempo; kSetSync: its own
 
     // Notes to sound once on another track (typed on its staff here).

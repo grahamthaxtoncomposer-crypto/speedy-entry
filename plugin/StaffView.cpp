@@ -1966,10 +1966,28 @@ void StaffView::dragLoopTo (LoopBracket& l, double mouseTick) const
 
 void StaffView::drawLoops (juce::Graphics& g)
 {
-    for (const auto& l : loops)
+    // the free room under the mouse, where a drag draws a new bracket
+    if (hoverLoopRoom && drag == Drag::None)
+    {
+        auto room = *hoverLoopRoom;
+        staffpaper::Score::LoopBracket b;
+        score->placeLoop (b, room.minStart, room.maxEnd);
+        room.from = b.from; room.to = b.to; room.fromTick = b.fromTick; room.toTick = b.toTick;
+        const auto band = loopBand (room);
+        g.setColour (room.colour.withAlpha (0.45f));
+        const float dashes[] = { 5.0f, 4.0f };
+        g.drawDashedLine ({ band.getX(), band.getCentreY(), band.getRight(), band.getCentreY() }, dashes, 2, 1.5f);
+    }
+    for (int i = 0; i < (int) loops.size(); ++i)
+        drawLoop (g, loops[(size_t) i], i == hoverLoopMode, i == hoverLoopDelete);
+    if (newLoop && newLoopPlaced) drawLoop (g, *newLoop, false, false);
+}
+
+void StaffView::drawLoop (juce::Graphics& g, const LoopBracket& l, bool hot, bool hotDelete)
+{
     {
         const auto band = loopBand (l);
-        if (band.isEmpty()) continue;
+        if (band.isEmpty()) return;
         Playhead p;
         p.key = l.key;
         const auto span = playheadSpan (p);
@@ -2014,20 +2032,100 @@ void StaffView::drawLoops (juce::Graphics& g)
 
         // above its start: the button with how it plays (a click goes on to the next way), then its passes
         const auto b = loopModeButton (l);
-        const bool hot = hoverLoopMode >= 0 && hoverLoopMode < (int) loops.size() && &l == &loops[(size_t) hoverLoopMode];
         g.setColour (l.colour.withAlpha (hot ? 0.4f : l.on ? 0.2f : 0.08f));
         g.fillRoundedRectangle (b, 3.5f);
         g.setColour (hot ? l.colour : c);
         g.drawRoundedRectangle (b.reduced (0.5f), 3.5f, 1.0f);
-        drawPlayDirection (g, b, l.direction);
-        if (l.passes > 0 && band.getWidth() > 40.0f)
+        using Mode = staffpaper::Score::BracketMode;
+        if (l.mode == Mode::Loop) drawPlayDirection (g, b, l.direction);
+        else drawIcon (g, l.mode == Mode::Once ? Icon::PlayOnce : Icon::PlayNext, b.withSizeKeepingCentre (11.0f, 11.0f), 1.3f);
+        if (l.passes > 0 && l.mode != Mode::Once && band.getWidth() > 72.0f)
         {
             g.setColour (c);
             g.setFont (juce::FontOptions (HouseLook::uiFontName(), 10.0f, juce::Font::bold));
             g.drawText (juce::String (l.passes) + juce::String::fromUTF8 ("\xc3\x97"), b.withX (b.getRight() + 4.0f).withWidth (30.0f),
                         juce::Justification::centredLeft);
         }
+        // above its end: the x that deletes it
+        const auto d = loopDeleteButton (l);
+        if (hotDelete)
+        {
+            g.setColour (l.colour.withAlpha (0.4f));
+            g.fillRoundedRectangle (d, 3.5f);
+        }
+        g.setColour (hotDelete ? l.colour : c);
+        const auto cross = d.withSizeKeepingCentre (6.5f, 6.5f);
+        g.drawLine ({ cross.getTopLeft(), cross.getBottomRight() }, 1.5f);
+        g.drawLine ({ cross.getBottomLeft(), cross.getTopRight() }, 1.5f);
     }
+}
+
+juce::Rectangle<float> StaffView::loopDeleteButton (const LoopBracket& l) const
+{
+    const auto band = loopBand (l);
+    if (band.isEmpty()) return {};
+    const juce::Rectangle<float> r (band.getRight() + 4.0f - 14.0f, band.getY() - 20.0f, 14.0f, 14.0f);
+    // (a bracket too short for both buttons side by side has it above the other one)
+    const auto mode = loopModeButton (l);
+    return r.getX() < mode.getRight() + 2.0f ? r.withPosition (mode.getX(), mode.getY() - 15.0f) : r;
+}
+
+int StaffView::loopDeleteAt (juce::Point<float> p) const
+{
+    for (int i = (int) loops.size() - 1; i >= 0; --i)
+        if (loopDeleteButton (loops[(size_t) i]).contains (p)) return i;
+    return -1;
+}
+
+std::optional<StaffView::LoopBracket> StaffView::loopRoomAt (juce::Point<float> p) const
+{
+    if (score == nullptr || geo.measures.empty() || p.x < geo.measures.front().x) return {};
+    for (const auto& lane : loopLanes)
+    {
+        LoopBracket n;
+        n.key = lane.key;
+        n.index = -1;
+        n.colour = lane.colour;
+        const auto band = loopBand (n);
+        if (band.isEmpty() || p.y < band.getY() - 4.0f || p.y > band.getBottom() + 4.0f) continue;
+        const Tick t = (Tick) tickAtX (p.x);
+        n.minStart = 0;
+        n.maxEnd = lane.end;
+        bool free = t >= 0 && t < lane.end;
+        for (const auto& l : loops)
+        {
+            if (l.key != lane.key) continue;
+            staffpaper::Score::LoopBracket b;
+            b.from = l.from; b.to = l.to; b.fromTick = l.fromTick; b.toTick = l.toTick;
+            const Tick start = score->loopStart (b), end = score->loopEnd (b);
+            if (t >= start && t < end) free = false;
+            else if (end <= t) n.minStart = std::max (n.minStart, end);
+            else n.maxEnd = std::min (n.maxEnd, start);
+        }
+        if (free && n.maxEnd > n.minStart) return n;
+    }
+    return {};
+}
+
+void StaffView::dragNewLoopTo (double mouseTick)
+{
+    // from where the drag began to the mouse, both on the grid, inside the free room (at least one step long)
+    const Tick lo = newLoop->minStart, hi = newLoop->maxEnd;
+    const bool right = mouseTick >= dragLoopGrab;
+    const Tick a = juce::jlimit (lo, hi, snapLoopTick (dragLoopGrab));
+    Tick b = juce::jlimit (lo, hi, snapLoopTick (mouseTick));
+    const Tick least = PPQ / 32;
+    for (double t = (double) a; right && b < a + least && t < (double) hi; t += least) b = juce::jlimit (lo, hi, snapLoopTick (t + least));
+    for (double t = (double) a; ! right && b > a - least && t > (double) lo; t -= least) b = juce::jlimit (lo, hi, snapLoopTick (t - least));
+    const Tick start = std::min (a, b), end = std::max (a, b);
+    if (end - start < least) return; // (no room on that side)
+    staffpaper::Score::LoopBracket p;
+    score->placeLoop (p, start, end);
+    newLoop->from = p.from;
+    newLoop->to = p.to;
+    newLoop->fromTick = p.fromTick;
+    newLoop->toTick = p.toTick;
+    newLoopPlaced = true;
 }
 
 juce::Rectangle<float> StaffView::loopModeButton (const LoopBracket& l) const
@@ -2044,22 +2142,30 @@ int StaffView::loopModeAt (juce::Point<float> p) const
     return -1;
 }
 
-void StaffView::setHoverLoopMode (int i)
+void StaffView::setHoverLoops (int mode, int del, std::optional<LoopBracket> room)
 {
-    if (i == hoverLoopMode) return;
-    hoverLoopMode = i;
-    setMouseCursor (i >= 0 ? juce::MouseCursor::PointingHandCursor
-                           : tool == Tool::Select ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    const bool sameRoom = room.has_value() == hoverLoopRoom.has_value()
+                          && (! room || (room->key == hoverLoopRoom->key && room->minStart == hoverLoopRoom->minStart && room->maxEnd == hoverLoopRoom->maxEnd));
+    if (mode == hoverLoopMode && del == hoverLoopDelete && sameRoom) return;
+    hoverLoopMode = mode;
+    hoverLoopDelete = del;
+    hoverLoopRoom = std::move (room);
+    setMouseCursor (mode >= 0 || del >= 0 ? juce::MouseCursor::PointingHandCursor
+                    : hoverLoopRoom || tool == Tool::Select ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
     repaint();
 }
 
 void StaffView::mouseMove (const juce::MouseEvent& e)
 {
-    const bool inLane = showLane && laneArea().contains (e.position);
-    setHoverLoopMode (inLane ? -1 : loopModeAt (e.position + juce::Point<float> (scrollX, scrollY)));
+    if (showLane && laneArea().contains (e.position)) { setHoverLoops (-1, -1, {}); return; }
+    const auto c = e.position + juce::Point<float> (scrollX, scrollY);
+    const int mode = loopModeAt (c), del = mode >= 0 ? -1 : loopDeleteAt (c);
+    bool onBracket = mode >= 0 || del >= 0;
+    for (const auto& l : loops) onBracket = onBracket || loopBand (l).expanded (8.0f, 3.0f).contains (c);
+    setHoverLoops (mode, del, onBracket ? std::nullopt : loopRoomAt (c));
 }
 
-void StaffView::mouseExit (const juce::MouseEvent&) { setHoverLoopMode (-1); }
+void StaffView::mouseExit (const juce::MouseEvent&) { setHoverLoops (-1, -1, {}); }
 
 double StaffView::snapToGrid (double tick) const
 {
@@ -2799,7 +2905,7 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
     drag = Drag::None;
 
     // a loop bracket: its ends stretch it, its middle moves it
-    if (! (showLane && laneArea().contains (e.position)))
+    if (! loopLaneClick && ! (showLane && laneArea().contains (e.position)))
     {
         const auto c = e.position + juce::Point<float> (scrollX, scrollY);
         if (const int i = loopModeAt (c); i >= 0)
@@ -2810,8 +2916,15 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             {
                 if (onLoopMenu) onLoopMenu (l.key, l.index, juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 1, 1));
             }
-            else if (onLoopDirection)
-                onLoopDirection (l.key, l.index);
+            else if (onLoopMode)
+                onLoopMode (l.key, l.index);
+            return;
+        }
+        if (const int i = loopDeleteAt (c); i >= 0 && ! e.mods.isPopupMenu())
+        {
+            const auto l = loops[(size_t) i];
+            setHoverLoops (-1, -1, {});
+            if (onLoopDeleted) onLoopDeleted (l.key, l.index);
             return;
         }
         for (int i = (int) loops.size() - 1; i >= 0; --i)
@@ -2833,6 +2946,16 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             repaint();
             return;
         }
+        // beside the brackets: a drag draws a new one
+        if (! e.mods.isPopupMenu())
+            if (auto room = loopRoomAt (c))
+            {
+                newLoop = std::move (room);
+                newLoopPlaced = false;
+                dragLoopGrab = tickAtX (c.x);
+                drag = Drag::NewLoop;
+                return;
+            }
     }
 
     // a playhead's handle: drag that track's playhead
@@ -2998,6 +3121,12 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
 {
     dragNow = e.position;
     if (drag == Drag::LineEnd) { repaint(); return; }
+    if (drag == Drag::NewLoop)
+    {
+        if (newLoop && (newLoopPlaced || e.getDistanceFromDragStart() > 4)) dragNewLoopTo (tickAtX (e.position.x + scrollX));
+        repaint();
+        return;
+    }
     if (drag == Drag::Loop)
     {
         if (dragLoop >= 0 && dragLoop < (int) loops.size() && ! geo.measures.empty())
@@ -3068,6 +3197,22 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
 
 void StaffView::mouseUp (const juce::MouseEvent& e)
 {
+    if (drag == Drag::NewLoop)
+    {
+        drag = Drag::None;
+        const auto l = std::exchange (newLoop, std::nullopt);
+        hoverLoopRoom.reset();
+        repaint();
+        if (l && newLoopPlaced)
+        {
+            if (onLoopAdded) onLoopAdded (*l);
+            return;
+        }
+        if (e.getDistanceFromDragStart() > 4) return;
+        // just a click: it goes to the music there
+        const juce::ScopedValueSetter<bool> through (loopLaneClick, true);
+        mouseDown (e);
+    }
     if (drag == Drag::Loop)
     {
         drag = Drag::None;
@@ -3172,8 +3317,9 @@ void StaffView::mouseUp (const juce::MouseEvent& e)
 void StaffView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (! editor || ! score) return;
-    if (! (showLane && laneArea().contains (e.position)) && loopModeAt (e.position + juce::Point<float> (scrollX, scrollY)) >= 0)
-        return; // quick clicks on a bracket's button
+    if (const auto c = e.position + juce::Point<float> (scrollX, scrollY);
+        ! (showLane && laneArea().contains (e.position)) && (loopModeAt (c) >= 0 || loopDeleteAt (c) >= 0))
+        return; // quick clicks on a bracket's buttons
     if (picked.active && (picked.kind == 7 || picked.kind == 8))
     {
         // double-click a key or time signature: straight to its dropdowns

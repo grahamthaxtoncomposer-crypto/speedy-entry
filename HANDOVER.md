@@ -1,14 +1,49 @@
 # Handover: "F--k you, Piano Roll!" (Bitwig notation plugin)
 
-Updated December 12, 2026, 4:30 PM Berlin (newest code: commit d757dcc, installed on Graham's Mac). This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
+Updated December 12, 2026, 8:45 PM Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
 
 **How to use it:** attach this file (or point to it in the repo) and say: "Read HANDOVER.md first. It is the full brief and your working rules for this project."
 
 ---
 
-> **Dec 12, evening:** `claude/project-thread-3935ch` is ahead of `bg3qm0` again: loop brackets now snap to the grid, also inside a measure (free grid: anywhere, any size; measure grid: to the barlines), and a new bracket over a selection covers exactly the selection (7be7c87, score format 10). After that: a button that cycles the play mode on each bracket, the same modes in the loop part of each clip's play mode button, a bracket that is on overrides the clip's direction inside it, and a switched-off bracket is one outline. All of it is installed on Graham's Mac; the build before it (7be7c87) is in `~/Developer/replaced-plugins-2026-12-12/193914/`, and d757dcc is in `~/Developer/replaced-plugins-2026-12-12/193108/`. Where the text below says d757dcc is the newest or installed code, this replaces it.
+## Part 0: Where things stand (read this first)
 
-> **Dec 12 update:** branches `claude/project-thread-3935ch` and `claude/project-thread-bg3qm0` both now point at d757dcc (the same code), which is **installed** on Graham's Mac (old build in `~/Developer/replaced-plugins-2026-12-12/162050/`). d757dcc adds several loop brackets per clip with play modes (Forwards, Backwards, Ping-pong), on/off without deleting, and the same modes for a whole clip. It contains everything in 3935ch and is now the newest branch. Playback was checked with a fake-transport console app (20 cases, including edits while playing).
+This part wins wherever the text further down differs.
+
+**Branch:** `claude/project-thread-3935ch` is the newest code and contains every other branch. To see the newest commit: `git log -1 origin/claude/project-thread-3935ch`.
+
+**Installed on Graham's Mac:** ddad8b5 (Dec 12, 7:46 PM): brackets that snap to the grid (free grid: anywhere, any size), a play mode button on each bracket, the five modes on each clip's button, a bracket that overrides the clip's direction, an outline for a switched-off bracket. The builds before it are in `~/Developer/replaced-plugins-2026-12-12/`.
+
+### In progress: pushed, not installed
+
+Graham asked for all of this on Dec 12, 8:23 to 8:31 PM. It is in the commit named "WIP" on the branch. It compiles. **Four checks in `core_tests` fail** (listed below), and the new bracket playback hasn't been run against the fake-transport test yet. Finish and test before installing.
+
+| Graham's ask | State |
+| --- | --- |
+| Colour pickers for track, playhead and loop bracket, in the settings | Written and checked off-screen (own track, another track, saving). Settings opens with a Colours section at the top, and it scrolls in a low window. Project format 10. |
+| The loop button makes the brackets disappear when it is off | Written (`Score::loopsOn`, saved per clip). Off hides them and none plays; on brings them back as they were. A clip without any gets one. |
+| A click on a bracket disables it | Was there already; a second click enables it. |
+| Several brackets on one staff, which may touch but never overlap or nest | Written: drag along the free room beside a bracket to draw another. Also New loop bracket in the right-click menus. Mouse drags not tested yet. |
+| Delete a bracket: a small x at the opposite end from its play button | Written, not tested with the mouse yet. Also in the right-click menu. |
+| Each bracket has its own loop behaviour with passes, like the clips | Engine written: `Score::BracketMode` Loop / Once / Next, `goTo` per time it is done, passes; the button cycles Loop, Loop backwards, Loop ping-pong, Once, Next. Score format 11. |
+| **Custom loop mode**: one more mode in the cycle of the bracket's tiny play button, with **its own tiny icon**; while it is on, a right-click gives a menu to define the behaviour, passes and direction, as in the clip menu | **Not built yet.** The engine above is meant to carry it. |
+| **The same custom loop mode on every clip** in the launcher, defined through a right-click menu | **Not built yet.** |
+
+Failing checks in `tests/core_tests.cpp`:
+- The version 7 project check (two lines): the two new numbers on the `colours` line make the hand-edited old text invalid. The test has to cut them.
+- `plays (q) == "0124512" "45"` (two brackets that go to each other for ever, written once round).
+- `plays (q) == "76542..."` (a backwards clip with a Next bracket).
+For the last two, work out by hand whether the code or the expected text is wrong.
+
+Then: run the fake-transport playback test (1.4) including jumps between brackets, stop, a Once or Next clip with jumps, and changes while playing; try the mouse on brackets; install; tell Graham what to try.
+
+### Next idea: the modification bracket
+
+Graham wants a second kind of bracket, in another colour, that develops the music under it without changing it (rotate, retrograde, mirror and more), with a Set button that makes it permanent. The research and a suggested first version are in `docs/modification-bracket-ideas.md`. **He hasn't answered yet** whether to start on that first version. Don't build it before he does.
+
+Also unanswered: whether a new bracket on the Free grid should begin exactly at the insertion bar (it begins at the measure now).
+
+---
 
 ## Part 1: Working rules
 
@@ -31,10 +66,10 @@ Updated December 12, 2026, 4:30 PM Berlin (newest code: commit d757dcc, installe
 
 ### 1.3 Branches, pull requests and what is installed
 
-- **`claude/project-thread-3935ch` (and `claude/project-thread-bg3qm0`) at d757dcc is the newest code, and it contains every other branch.** It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
-- **Installed on Graham's Mac: d757dcc** (Dec 12, 4:20 PM), the newest code, with everything. Graham installs a newer build by saying "do the thing".
+- **`claude/project-thread-3935ch` is the newest code (see Part 0), and it contains every other branch** (`claude/project-thread-bg3qm0` stands at d757dcc). It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
+- What is installed: see Part 0. Graham installs a newer build by saying "do the thing".
 - Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-11/152003/`.
-- Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from d757dcc.
+- Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from its newest commit.
 - `main` holds only the initial commit. `staff-tool-wip` and `wip-mark-handles` are old and already folded in, so leave them alone.
 
 **Other open threads (not finished, may have newer work on their own branches):**
@@ -94,10 +129,10 @@ Graham then restarts Bitwig or rescans plugins. Tell him which commit is install
 | `plugin/HouseLook.*`, `Widgets.*`, `NumberedColours.h`, `Glyphs.*` | The look (his house style), widgets and icons, the 19 numbered colours, Bravura glyphs. |
 | `tools/RenderCheck.cpp` | Renders sample scores to PNG. |
 
-**Format numbers (raise them when saved data changes, and keep reading older versions):** project format **9** (follow track), score format **10** (loop brackets that start and end inside measures; 9 and 8 still read). The shared-memory name is `/fkypr.clipbus.5`. Raise its number whenever the shared layout changes.
+**Format numbers (raise them when saved data changes, and keep reading older versions):** project format **10** (playhead and loop bracket colours; installed build: 9), score format **11** (loop button, bracket modes; installed build: 10). Older ones still read. The shared-memory name is `/fkypr.clipbus.5`. Raise its number whenever the shared layout changes.
 
 **How other windows reach a track** (ClipBus seek codes and mail):
-- Seek codes: kToggleAlone -4, kStopClips -5, kCancelCue -6, kBackToSong -7, kSetColour -200-n, kSetSelection -300-n, kSetSync -400 (minus 1 means synced), and kLaunchMail -1000-(id*4 + start + 2*withLinks).
+- Seek codes: kToggleAlone -4, kStopClips -5, kCancelCue -6, kBackToSong -7, kSetColour -200-n, kSetSelection -300-n, kSetPlayheadColour -500-n, kSetLoopColour -600-n, kSetSync -400 (minus 1 means synced), and kLaunchMail -1000-(id*4 + start + 2*withLinks).
 - Mail codes: clip edits (clip index ≥ 0), kNewClipMail -2, kClipsMail -3 (the whole clip list), kSettingsMail -4 (tempo, start mode, meter follow, hear buttons, MIDI through, song clip offset, follow track).
 
 Cleanup still open: split the editor constructor, `resized()` and `drawEntry`, and replace the hard-coded layout pixels.
@@ -125,7 +160,7 @@ Name: **"F--k you, Piano Roll!"**
 
 ### 2.3 What it does today
 
-Everything below is in d757dcc, which is installed.
+Everything below is installed. What is in progress is in Part 0.
 
 | Area | What's in |
 | --- | --- |
@@ -195,7 +230,6 @@ Everything below is in d757dcc, which is installed.
 - The two pending threads in 1.3: the My tools icon and command palette review, and the grand staff clef question.
 - Unanswered older questions: strip symbols in release builds ("encrypt")? Push or Overwrite as the default for a too-full measure in Dorico mode?
 - Ideas not started: hairpins, picking a single note of a chord, selection filters, deleting the opening clef or signatures, diagonal hatching on other tracks' staves, and whether the 3-ledger-line octave point should be a setting.
-- A possible loop extra: choosing the bracket's colour (it is only a default now).
 - **Not wanted:** MIDI-mappable looper or transport controls, and the button highlight/swipe/record/trash/undo-flash ideas. Those were pasted from other projects by mistake.
 - Some day: a public installer (signed and notarised). Windows only after the Mac build is fully proven.
 - Code cleanup as listed in 1.5.
@@ -206,6 +240,7 @@ Everything below is in d757dcc, which is installed.
 
 - `README.md` in the repo lists every key and feature and is kept up to date with each change.
 - `docs/INSTALL-mac.txt` is the short manual install, and `docs/examples/` has test files such as a two-part MusicXML file.
+- `docs/modification-bracket-ideas.md` holds the research and ideas for the modification bracket (Dec 12).
 - `docs/clip-launcher-spec.md` describes the clip launcher (layout, play modes, Go to passes, links, SONG box, All play / All stop, loop bracket, colours, and how the code is built) so it can be rebuilt in Graham's iPad AUv3 piano roll app. It was written from c27370f, before the loop bracket play modes.
 - On Graham's Mac: `~/Documents/speedy-entry-brief.md` is the running brief with every install, and `~/Developer/replaced-plugins-*` holds the old builds.
 - Older handovers (Dec 1 and Dec 8, with the colour palette spec `auv3-2-palette.md` and screenshots) were uploaded to this project. Where they differ from this file, this file is current.

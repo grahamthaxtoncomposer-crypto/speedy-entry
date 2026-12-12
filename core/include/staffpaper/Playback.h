@@ -51,6 +51,7 @@ struct LoopSpan
     Tick start = 0, end = 0;
     int passes = 0; // 0 = until switched off
     PlayDirection direction = PlayDirection::Forward;
+    int index = 0;  // which of the score's brackets
 };
 std::vector<LoopSpan> loopSpans (const Score& s);
 
@@ -72,11 +73,17 @@ struct PlayBracket
     int passes = 0; // 0 = until switched off
     PlayDirection direction = PlayDirection::Forward;
     Sequence against; // its notes the other way round, from tick 0 (empty when direction is Forward)
+    // after its passes: where playing goes each time it is done (the last entry holds): a tick in what the clip
+    // plays, kOn (on past it) or kStop (the clip stops). Empty = on past it.
+    static constexpr Tick kOn = -1, kStop = -2;
+    std::vector<Tick> goTo;
+    uint32_t id = 0;
 };
 std::vector<PlayBracket> playBrackets (const Score& s);
 
 // The clip played once through with its loop brackets written out (a bracket "until switched off" goes
-// round once) and its direction applied: what a MIDI file of the clip holds.
+// round once; brackets that go to each other for ever are written once round) and its direction applied: what a
+// MIDI file of the clip holds.
 Sequence performedSequence (const Score& s);
 
 // Real-time scheduler: no allocation after construction.

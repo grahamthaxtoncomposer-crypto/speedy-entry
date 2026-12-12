@@ -71,7 +71,9 @@ struct Project
     bool auditionMove = false; // play the pitch at the insertion bar as it moves up or down
     int colourNumber = 0;               // this track's numbered colour (1..19), 0 = not chosen yet
     uint64_t followTrack = 0;           // follows that track's tempo and play / stop (its uid), 0 = none
-    int selectNumber = 0;               // the selection's numbered colour, 0 = the track's colour
+    int selectNumber = 0;               // the selection's numbered colour, 0 = automatic (from the track's)
+    int playheadNumber = 0;             // the playhead's numbered colour, 0 = automatic (from the track's)
+    int loopNumber = 0;                 // the loop brackets' numbered colour, 0 = automatic (from the track's)
 
     static Project makeDefault();
     Clip& current() { return clips[(size_t) selectedClip]; }

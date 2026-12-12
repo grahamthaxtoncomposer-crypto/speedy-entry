@@ -578,6 +578,19 @@ struct SettingsPanel : public Panel
     // the track shown: its clip's playback (or all its clips') and its own settings
     std::function<void (const std::function<void (PlaybackSettings&)>&, bool allClips)> applyPlayback;
     std::function<void (const std::function<void (TrackSettings&)>&)> changeTrack;
+    // its colours: the track's own, the playhead's and the loop brackets' (automatic = from the track's)
+    struct ColourRow
+    {
+        juce::Label label;
+        ColourStrip strip;
+        juce::ToggleButton automatic { "Automatic" };
+    };
+    std::array<ColourRow, 3> colours;
+    juce::Label colourTitle;
+    std::function<int (int row)> colourShown, colourPicked; // the number drawn; the number picked (0 = automatic)
+    std::function<void (int row, int n)> setColourNumber;
+    juce::Component body; // everything under the title: scrolls when the window is too low for it
+    juce::Viewport view;
 
     SettingsPanel (StaffPaperProcessor& p, juce::Colour b, juce::Colour f, const juce::String& title,
                    const PlaybackSettings& pb, const TrackSettings& track)
@@ -602,7 +615,7 @@ struct SettingsPanel : public Panel
             t->setColour (juce::ToggleButton::textColourId, f);
             t->setColour (juce::ToggleButton::tickColourId, f);
             t->setColour (juce::ToggleButton::tickDisabledColourId, f.withAlpha (0.5f));
-            addAndMakeVisible (*t);
+            body.addAndMakeVisible (*t);
         }
         midiThru.setToggleState (track.midiThru, juce::dontSendNotification);
         midiThru.onClick = [this] {
@@ -621,8 +634,8 @@ struct SettingsPanel : public Panel
             const double bars = offset.getValue() - 1;
             if (changeTrack) changeTrack ([bars] (TrackSettings& t) { t.offsetBars = bars; });
         };
-        addAndMakeVisible (offsetLabel);
-        addAndMakeVisible (offset);
+        body.addAndMakeVisible (offsetLabel);
+        body.addAndMakeVisible (offset);
 
         overflowLabel.setText ("When a note doesn't fit in the measure", juce::dontSendNotification);
         overflowLabel.setColour (juce::Label::textColourId, f);
@@ -631,8 +644,8 @@ struct SettingsPanel : public Panel
             overflowBox.addItem (text, id);
         overflowBox.setSelectedId (proc.overflow + 1, juce::dontSendNotification);
         overflowBox.onChange = [this] { if (setOverflow) setOverflow (overflowBox.getSelectedId() - 1); };
-        addAndMakeVisible (overflowLabel);
-        addAndMakeVisible (overflowBox);
+        body.addAndMakeVisible (overflowLabel);
+        body.addAndMakeVisible (overflowBox);
 
         deleteLabel.setText ("When you delete notes", juce::dontSendNotification);
         deleteLabel.setColour (juce::Label::textColourId, f);
@@ -641,8 +654,8 @@ struct SettingsPanel : public Panel
             deleteBox.addItem (text, id);
         deleteBox.setSelectedId (proc.deleteMode + 1, juce::dontSendNotification);
         deleteBox.onChange = [this] { if (setDeleteMode) setDeleteMode (deleteBox.getSelectedId() - 1); };
-        addAndMakeVisible (deleteLabel);
-        addAndMakeVisible (deleteBox);
+        body.addAndMakeVisible (deleteLabel);
+        body.addAndMakeVisible (deleteBox);
 
         lengthLabel.setText ("When a note gets longer or moves (Lengthen, Shorten, Move later / earlier)", juce::dontSendNotification);
         lengthLabel.setColour (juce::Label::textColourId, f);
@@ -650,8 +663,8 @@ struct SettingsPanel : public Panel
         lengthBox.addItem ("Write over the notes after it", 2);
         lengthBox.setSelectedId (proc.lengthMode + 1, juce::dontSendNotification);
         lengthBox.onChange = [this] { if (setLengthMode) setLengthMode (lengthBox.getSelectedId() - 1); };
-        addAndMakeVisible (lengthLabel);
-        addAndMakeVisible (lengthBox);
+        body.addAndMakeVisible (lengthLabel);
+        body.addAndMakeVisible (lengthBox);
 
         spacingLabel.setText ("Note spacing (%): tight ... spread out (Option + mouse wheel too)", juce::dontSendNotification);
         spacingLabel.setColour (juce::Label::textColourId, f);
@@ -660,10 +673,11 @@ struct SettingsPanel : public Panel
         spacing.setRange (30, 300, 1);
         spacing.setSkewFactorFromMidPoint (100);
         spacing.setDoubleClickReturnValue (true, 100);
+        spacing.setScrollWheelEnabled (false);
         spacing.setValue (proc.noteSpacing * 100, juce::dontSendNotification);
         spacing.onValueChange = [this] { if (setNoteSpacing) setNoteSpacing ((float) spacing.getValue() / 100.0f); };
-        addAndMakeVisible (spacingLabel);
-        addAndMakeVisible (spacing);
+        body.addAndMakeVisible (spacingLabel);
+        body.addAndMakeVisible (spacing);
 
         classical.onClick = [this] {
             const PlaybackSettings d;
@@ -673,7 +687,58 @@ struct SettingsPanel : public Panel
             for (int v : d.dynamicVelocity) vals.push_back (v);
             for (size_t i = 0; i < rows.size() && i < vals.size(); ++i) rows[i].slider->setValue (vals[i], juce::sendNotificationSync);
         };
-        addAndMakeVisible (classical);
+        body.addAndMakeVisible (classical);
+
+        colourTitle.setText ("Colours", juce::dontSendNotification);
+        colourTitle.setFont (HouseLook::uiFont (15.0f).boldened());
+        colourTitle.setColour (juce::Label::textColourId, f);
+        body.addAndMakeVisible (colourTitle);
+        const char* names[] = { "This track", "Playhead", "Loop bracket" };
+        for (int i = 0; i < (int) colours.size(); ++i)
+        {
+            auto& c = colours[(size_t) i];
+            c.label.setText (names[i], juce::dontSendNotification);
+            c.label.setColour (juce::Label::textColourId, f);
+            c.strip.setColour (juce::Label::textColourId, f);
+            c.strip.swatch = 34.0f;
+            c.strip.gap = 6.0f;
+            c.strip.onPick = [this, i] (int n) {
+                if (setColourNumber) setColourNumber (i, n);
+                refreshColours (false);
+            };
+            body.addAndMakeVisible (c.label);
+            body.addAndMakeVisible (c.strip);
+            if (i == 0) continue; // the track's own colour is always a picked one
+            c.automatic.setColour (juce::ToggleButton::textColourId, f);
+            c.automatic.setColour (juce::ToggleButton::tickColourId, f);
+            c.automatic.setColour (juce::ToggleButton::tickDisabledColourId, f.withAlpha (0.5f));
+            c.automatic.onClick = [this, i] {
+                // automatic, or the colour it has now kept as it is
+                const bool on = colours[(size_t) i].automatic.getToggleState();
+                if (setColourNumber && colourShown) setColourNumber (i, on ? 0 : colourShown (i));
+                refreshColours (true);
+            };
+            body.addAndMakeVisible (c.automatic);
+        }
+        view.setViewedComponent (&body, false);
+        view.setScrollBarsShown (true, false);
+        Panel::addAndMakeVisible (view);
+    }
+
+    // the strips as the colours are now; centred on them when the panel opens or a colour follows the track again
+    void refreshColours (bool centre)
+    {
+        if (! colourShown || ! colourPicked) return;
+        for (int i = 0; i < (int) colours.size(); ++i)
+        {
+            auto& c = colours[(size_t) i];
+            const int n = colourShown (i);
+            const bool automatic = i > 0 && colourPicked (i) == 0;
+            if (centre || (automatic && n != c.strip.current)) c.strip.centreOn (n);
+            c.strip.current = n;
+            c.automatic.setToggleState (automatic, juce::dontSendNotification);
+            c.strip.repaint();
+        }
     }
 
     void refreshToggles() { if (getMidiEntry) midiEntry.setToggleState (getMidiEntry(), juce::dontSendNotification); }
@@ -692,24 +757,33 @@ struct SettingsPanel : public Panel
         r.slider = std::make_unique<juce::Slider> (juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight);
         r.slider->setRange (lo, hi, 1);
         r.slider->setValue (value, juce::dontSendNotification);
+        r.slider->setScrollWheelEnabled (false); // the wheel scrolls the panel
         r.slider->setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 22);
         auto* s = r.slider.get();
         s->onValueChange = [this, s, apply] {
             const double v = s->getValue();
             if (applyPlayback) applyPlayback ([apply, v] (PlaybackSettings& pb) { apply (pb, v); }, allClips.getToggleState());
         };
-        addAndMakeVisible (*r.label);
-        addAndMakeVisible (*r.slider);
+        body.addAndMakeVisible (*r.label);
+        body.addAndMakeVisible (*r.slider);
         rows.push_back (std::move (r));
     }
 
     void resized() override
     {
         Panel::resized();
-        auto r = content();
+        view.setBounds (content());
+        // the colours go above the two columns of sliders
+        const int slidersH = 10 * 26 + 8 + 28, coloursH = 26 + 3 * 42 + 16, rightH = 420;
+        const int needed = std::max (slidersH + coloursH, rightH);
+        const bool scrolls = needed > view.getHeight();
+        body.setSize (view.getWidth() - (scrolls ? view.getScrollBarThickness() + 4 : 0), std::max (needed, view.getHeight()));
+        auto r = body.getLocalBounds();
         auto left = r.removeFromLeft (juce::jmin (470, r.getWidth() * 4 / 10));
         r.removeFromLeft (20);
         auto middle = r.removeFromLeft (juce::jmin (300, r.getWidth() / 2));
+        auto above = left.removeFromTop (coloursH).withRight (middle.getRight());
+        middle.removeFromTop (coloursH);
         r.removeFromLeft (20);
         for (auto& row : rows)
         {
@@ -720,6 +794,15 @@ struct SettingsPanel : public Panel
         }
         left.removeFromTop (8);
         classical.setBounds (left.removeFromTop (28).removeFromLeft (170));
+        colourTitle.setBounds (above.removeFromTop (26));
+        for (auto& c : colours)
+        {
+            auto line = above.removeFromTop (42);
+            c.label.setBounds (line.removeFromLeft (100));
+            c.automatic.setBounds (line.removeFromRight (110));
+            line.removeFromRight (10);
+            c.strip.setBounds (line);
+        }
         for (auto* t : { &allClips, &midiEntry, &midiThru })
             t->setBounds (r.removeFromTop (28));
         r.removeFromTop (8);
@@ -1340,7 +1423,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     };
     commandsButton.setTooltip (tipFor ("Every command and its key", Command::ShowCommands));
     commandsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showCommandsWindow(); };
-    settingsButton.setTooltip ("Playback settings");
+    settingsButton.setTooltip ("Settings: playback, note entry and colours");
     commandsButton.toggleLook = true; // lit while the window is open
     settingsButton.toggleLook = true;
     settingsButton.onClick = [this] { if (overlay) { overlay.reset(); staff.grabKeyboardFocus(); } else showSettings(); };
@@ -1393,9 +1476,27 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
             if (index >= 0 && index < (int) s.loops.size()) s.loops[(size_t) index].on = ! s.loops[(size_t) index].on;
         });
     };
-    staff.onLoopDirection = [this] (uint64_t key, int index) {
+    staff.onLoopMode = [this] (uint64_t key, int index) {
         changeLoop (key, [index] (Score& s) {
-            if (index >= 0 && index < (int) s.loops.size()) s.loops[(size_t) index].direction = nextDirection (s.loops[(size_t) index].direction);
+            if (index >= 0 && index < (int) s.loops.size()) Score::nextLoopMode (s.loops[(size_t) index]);
+        });
+    };
+    staff.onLoopDeleted = [this] (uint64_t key, int index) {
+        changeLoop (key, [index] (Score& s) {
+            if (index >= 0 && index < (int) s.loops.size()) s.loops.erase (s.loops.begin() + index);
+        });
+    };
+    staff.onLoopAdded = [this] (const StaffView::LoopBracket& b) {
+        int shift = 0;
+        if (loopScore (b.key, shift) == nullptr) return;
+        changeLoop (b.key, [b, shift] (Score& s) {
+            Score::LoopBracket l;
+            l.from = std::max (0, b.from + shift);
+            l.to = std::max (l.from, b.to + shift);
+            l.fromTick = b.fromTick;
+            l.toTick = b.toTick;
+            s.loops.push_back (l);
+            s.tidyLoops();
         });
     };
     staff.onLoopMenu = [this] (uint64_t key, int index, juce::Rectangle<int> area) { showLoopMenu (key, index, area); };
@@ -1816,8 +1917,7 @@ void StaffPaperEditor::applyTheme()
     {
         auto th = dark ? StaffView::Theme::dark (accent) : StaffView::Theme::light (accent);
         // the selection: its own number, else the "opposite" of the track colour (green to red: 12 steps on)
-        const int own = proc.project.colourNumber > 0 ? proc.project.colourNumber : 1;
-        th.select = NumberedColours::colour (proc.project.selectNumber > 0 ? proc.project.selectNumber : NumberedColours::wrap (own + NumberedColours::opposite));
+        th.select = NumberedColours::colour (shownColour (proc.scoreUid, ColourOf::Selection));
         staff.setTheme (th);
     }
     const auto& p = look.palette();
@@ -1862,13 +1962,12 @@ void StaffPaperEditor::refreshToolbar()
         tempoSlider.setValue (shownSynced ? proc.hostTempo.load() : set.tempo, juce::dontSendNotification);
     {
         const auto& sc = shownScore();
-        loopButton.setToggleState (sc.anyLoopOn(), juce::dontSendNotification);
-        int on = 0;
-        for (const auto& l : sc.loops) on += l.on ? 1 : 0;
+        loopButton.setToggleState (sc.loopsShown(), juce::dontSendNotification);
+        const juce::String count = juce::String ((int) sc.loops.size()) + (sc.loops.size() == 1 ? " loop bracket" : " loop brackets");
         loopButton.setTooltip (whose + (sc.loops.empty() ? juce::String ("Loop: click for a loop bracket (over the selection, else 4 measures from the insertion bar)")
-                                                         : juce::String ((int) sc.loops.size()) + (sc.loops.size() == 1 ? " loop bracket" : " loop brackets")
-                                                               + ", " + juce::String (on) + " on (click: the one at the insertion bar on or off, "
-                                                               "else a new one; click a bracket to switch it; right-click for modes)"));
+                                        : sc.loopsShown() ? count + " (click: hide them and play straight through; drag beside a bracket to draw another; "
+                                                                    "click a bracket to switch it, its x deletes it; right-click: menu)"
+                                                          : count + " hidden (click: show them again; right-click: menu)"));
     }
     hearButton.setToggleState (set.audition, juce::dontSendNotification);
     hearMoveButton.setToggleState (set.auditionMove, juce::dontSendNotification);
@@ -2844,7 +2943,7 @@ void StaffPaperEditor::showSettings()
     const auto& p = look.palette();
     // the settings of the track shown: this window's own, or the other track being edited here
     auto panel = std::make_unique<SettingsPanel> (proc, p.panel, p.ink,
-                                                  remote.active ? "Playback settings: " + remote.label : juce::String ("Playback settings"),
+                                                  remote.active ? "Settings: " + remote.label : juce::String ("Settings"),
                                                   shownScore().playback, shownSettings());
     panel->onClose = [this] { overlay.reset(); staff.grabKeyboardFocus(); };
     panel->onChanged = [this] { edited(); };
@@ -2882,6 +2981,15 @@ void StaffPaperEditor::showSettings()
         proc.deleteMode = d;
         if (editor) editor->deletePolicy = (Editor::DeleteMode) d;
     };
+    {
+        const uint64_t uid = remote.active ? remote.uid : proc.scoreUid;
+        auto which = [] (int row) { return row == 0 ? ColourOf::Track : row == 1 ? ColourOf::Playhead : ColourOf::Loop; };
+        panel->colourShown = [this, uid, which] (int row) { return shownColour (uid, which (row)); };
+        panel->colourPicked = [this, uid, which] (int row) { return pickedColour (uid, which (row)); };
+        panel->setColourNumber = [this, uid, which] (int row, int n) { pickColour (uid, which (row), n); };
+        panel->colours[0].strip.takenBy = coloursTaken (uid);
+        panel->refreshColours (true);
+    }
     panel->refreshToggles();
     overlay = std::move (panel);
     addAndMakeVisible (*overlay);
@@ -3004,89 +3112,33 @@ void StaffPaperEditor::showColourMenu (uint64_t uid, juce::Rectangle<int> screen
     if (screenArea.isEmpty()) screenArea = colourButton.getScreenBounds();
     if (uid != proc.scoreUid)
     {
-        // another track: its colours are picked here and sent to it (every window then shows them)
         refreshPeers();
-        int colour = 0, select = 0;
-        bool found = false;
-        for (const auto& p : peerList)
-            if (p.uid == uid) { colour = NumberedColours::numberOf (p.status.colour); found = true; }
-        if (! found) return;
-        if (const auto it = peerProjects.find (uid); it != peerProjects.end() && it->second.ok) select = it->second.project.selectNumber;
-        std::vector<std::pair<int, juce::String>> used;
-        if (proc.project.colourNumber > 0) used.push_back ({ proc.project.colourNumber, ownLabel() });
-        for (const auto& p : peerList)
-            if (const int n = NumberedColours::numberOf (p.status.colour); n > 0 && p.uid != uid) used.push_back ({ n, trackLabel (p.uid, p.status.trackName) });
-        auto panel = std::make_unique<ColourPanel>();
-        panel->track.current = colour > 0 ? colour : 1;
-        panel->track.takenBy = [used] (int n) {
-            for (const auto& u : used) if (u.first == n) return u.second;
-            return juce::String();
-        };
-        panel->selection.current = select > 0 ? select : NumberedColours::wrap (panel->track.current + NumberedColours::opposite);
-        panel->sameAsTrack.setToggleState (select == 0, juce::dontSendNotification);
-        juce::Component::SafePointer<StaffPaperEditor> safe (this);
-        panel->track.onPick = [safe, uid] (int n) {
-            if (! safe) return;
-            safe->proc.bus.requestSeek (uid, ClipBus::kSetColour - n);
-        };
-        panel->selection.onPick = [safe, uid, p = panel.get()] (int n) {
-            if (! safe) return;
-            p->sameAsTrack.setToggleState (false, juce::dontSendNotification);
-            safe->proc.bus.requestSeek (uid, ClipBus::kSetSelection - n);
-        };
-        panel->sameAsTrack.onClick = [safe, uid, p = panel.get()] {
-            if (! safe) return;
-            const int n = p->sameAsTrack.getToggleState() ? 0 : NumberedColours::wrap (p->track.current + NumberedColours::opposite);
-            safe->proc.bus.requestSeek (uid, ClipBus::kSetSelection - n);
-            p->selection.current = n > 0 ? n : NumberedColours::wrap (p->track.current + NumberedColours::opposite);
-            p->selection.centreOn (p->selection.current);
-        };
-        panel->track.centreOn (panel->track.current);
-        panel->selection.centreOn (panel->selection.current);
-        panel->setSize (ColourPanel::preferredWidth(), ColourPanel::preferredHeight());
-        juce::CallOutBox::launchAsynchronously (std::move (panel), screenArea, nullptr);
-        return;
+        if (std::none_of (peerList.begin(), peerList.end(), [uid] (const auto& p) { return p.uid == uid; })) return;
     }
-    // two circular strips of numbered swatches: this track's colour (others' colours crossed out) and the selection's
+    // two circular strips of numbered swatches: the track's colour (others' colours crossed out) and the selection's
     auto panel = std::make_unique<ColourPanel>();
-    auto peers = proc.bus.peers();
-    std::vector<std::pair<int, juce::String>> used;
-    for (const auto& p : peers)
-        if (const int n = NumberedColours::numberOf (p.status.colour); n > 0) used.push_back ({ n, trackLabel (p.uid, p.status.trackName) });
-    panel->track.current = proc.project.colourNumber > 0 ? proc.project.colourNumber : 1;
-    panel->track.takenBy = [used] (int n) {
-        for (const auto& u : used) if (u.first == n) return u.second;
-        return juce::String();
-    };
-    panel->selection.current = proc.project.selectNumber > 0 ? proc.project.selectNumber
-                                                             : NumberedColours::wrap (panel->track.current + NumberedColours::opposite);
-    panel->sameAsTrack.setToggleState (proc.project.selectNumber == 0, juce::dontSendNotification);
+    panel->track.current = colourNumberOf (uid);
+    panel->track.takenBy = coloursTaken (uid);
+    panel->selection.current = shownColour (uid, ColourOf::Selection);
+    panel->sameAsTrack.setToggleState (pickedColour (uid, ColourOf::Selection) == 0, juce::dontSendNotification);
     juce::Component::SafePointer<StaffPaperEditor> safe (this);
-    panel->track.onPick = [safe] (int n) {
-        if (! safe) return;
-        safe->proc.project.colourNumber = n;
-        safe->applyTheme();
-        safe->edited();
-    };
-    panel->selection.onPick = [safe, p = panel.get()] (int n) {
+    panel->track.onPick = [safe, uid] (int n) { if (safe) safe->pickColour (uid, ColourOf::Track, n); };
+    panel->selection.onPick = [safe, uid, p = panel.get()] (int n) {
         if (! safe) return;
         p->sameAsTrack.setToggleState (false, juce::dontSendNotification);
-        safe->proc.project.selectNumber = n;
-        safe->applyTheme();
-        safe->edited();
+        safe->pickColour (uid, ColourOf::Selection, n);
     };
-    panel->sameAsTrack.onClick = [safe, p = panel.get()] {
+    panel->sameAsTrack.onClick = [safe, uid, p = panel.get()] {
         if (! safe) return;
-        safe->proc.project.selectNumber = p->sameAsTrack.getToggleState() ? 0 : NumberedColours::wrap (safe->proc.project.colourNumber + NumberedColours::opposite);
-        p->selection.current = safe->proc.project.selectNumber > 0 ? safe->proc.project.selectNumber
-                                                                   : NumberedColours::wrap (safe->proc.project.colourNumber + NumberedColours::opposite);
-        p->selection.centreOn (p->selection.current);
-        safe->applyTheme();
-        safe->edited();
+        // automatic, or that same colour kept as it is
+        safe->pickColour (uid, ColourOf::Selection, 0);
+        const int n = safe->shownColour (uid, ColourOf::Selection);
+        if (! p->sameAsTrack.getToggleState()) safe->pickColour (uid, ColourOf::Selection, n);
+        p->selection.current = n;
+        p->selection.centreOn (n);
     };
     panel->track.centreOn (panel->track.current);
-    panel->selection.centreOn (panel->selection.current > 0 ? panel->selection.current
-                                                            : NumberedColours::wrap (panel->track.current + NumberedColours::opposite));
+    panel->selection.centreOn (panel->selection.current);
     panel->setSize (ColourPanel::preferredWidth(), ColourPanel::preferredHeight());
     juce::CallOutBox::launchAsynchronously (std::move (panel), screenArea, nullptr);
 }
@@ -3503,22 +3555,24 @@ void StaffPaperEditor::updatePlayheads()
     };
     const double own = proc.playheadTick.load(), ownStopped = proc.playheadTickStopped.load();
     const int ownClip = (own >= 0 || ownStopped >= 0) ? proc.playheadClip.load() : -1;
-    // each playhead in the opposite numbered colour of its track (the track's number + 12, as green is to red)
-    auto opposite = [] (int number) { return NumberedColours::colour ((number > 0 ? number : 1) + NumberedColours::opposite); };
-    add (proc.scoreUid, ownClip, own, ownStopped, proc.project.followHostTempo, opposite (proc.project.colourNumber));
+    // each playhead in its track's playhead colour (picked in the settings, else the track's number + 12, as green is to red)
+    auto headColour = [this] (uint64_t key) { return NumberedColours::colour (shownColour (key, ColourOf::Playhead)); };
+    add (proc.scoreUid, ownClip, own, ownStopped, proc.project.followHostTempo, headColour (proc.scoreUid));
     for (const auto& p : peerList)
         add (p.uid, p.status.playClip, p.status.playTick, p.status.playTickStopped, p.status.synced,
-             opposite (NumberedColours::numberOf (p.status.colour)));
+             headColour (p.uid));
     staff.setPlayheads (std::move (out));
 
-    // each track's loop bracket, in this view's measures, in the colour six before the track's
+    // each track's loop bracket, in this view's measures, in its own colour (six before the track's unless picked)
     std::vector<StaffView::LoopBracket> loops;
+    std::vector<StaffView::LoopLane> lanes;
     for (const auto& r : scoreRows())
     {
         int shift = 0;
         const auto* sc = loopScore (r.key, shift);
-        if (sc == nullptr) continue;
-        const auto colour = NumberedColours::colour (NumberedColours::wrap (colourNumberOf (r.key) - 6));
+        if (sc == nullptr || ! sc->loopsShown()) continue; // (the loop button is off: its brackets are hidden)
+        const auto colour = NumberedColours::colour (shownColour (r.key, ColourOf::Loop));
+        lanes.push_back ({ r.key, target.measureStart (juce::jlimit (0, target.numMeasures(), sc->numMeasures() - shift)), colour });
         for (int i = 0; i < (int) sc->loops.size(); ++i)
         {
             const auto& b = sc->loops[(size_t) i];
@@ -3549,10 +3603,12 @@ void StaffPaperEditor::updatePlayheads()
             l.on = b.on;
             l.direction = b.direction;
             l.passes = b.passes;
+            l.mode = b.mode;
             l.colour = colour;
             loops.push_back (l);
         }
     }
+    staff.setLoopLanes (std::move (lanes));
     staff.setLoops (std::move (loops));
 }
 
@@ -3562,6 +3618,72 @@ int StaffPaperEditor::colourNumberOf (uint64_t key) const
     for (const auto& p : peerList)
         if (p.uid == key && NumberedColours::numberOf (p.status.colour) > 0) return NumberedColours::numberOf (p.status.colour);
     return 1;
+}
+
+int StaffPaperEditor::pickedColour (uint64_t key, ColourOf what) const
+{
+    const Project* prj = nullptr;
+    if (key == proc.scoreUid) prj = &proc.project;
+    else if (const auto it = peerProjects.find (key); it != peerProjects.end() && it->second.ok) prj = &it->second.project;
+    switch (what)
+    {
+        case ColourOf::Track:     return colourNumberOf (key);
+        case ColourOf::Selection: return prj != nullptr ? prj->selectNumber : 0;
+        case ColourOf::Playhead:  return prj != nullptr ? prj->playheadNumber : 0;
+        case ColourOf::Loop:      return prj != nullptr ? prj->loopNumber : 0;
+    }
+    return 0;
+}
+
+int StaffPaperEditor::shownColour (uint64_t key, ColourOf what) const
+{
+    if (const int n = pickedColour (key, what); n > 0) return n;
+    return NumberedColours::wrap (colourNumberOf (key) + (what == ColourOf::Loop ? NumberedColours::loopStep : NumberedColours::opposite));
+}
+
+void StaffPaperEditor::pickColour (uint64_t key, ColourOf what, int n)
+{
+    const bool own = key == proc.scoreUid;
+    Project* prj = own ? &proc.project : nullptr;
+    if (! own)
+        if (const auto it = peerProjects.find (key); it != peerProjects.end() && it->second.ok) prj = &it->second.project;
+    if (prj != nullptr)
+        switch (what)
+        {
+            case ColourOf::Track:     prj->colourNumber = n; break;
+            case ColourOf::Selection: prj->selectNumber = n; break;
+            case ColourOf::Playhead:  prj->playheadNumber = n; break;
+            case ColourOf::Loop:      prj->loopNumber = n; break;
+        }
+    if (own)
+    {
+        applyTheme();
+        edited();
+    }
+    else
+    {
+        // another track: sent to it (every window then shows it); shown here at once
+        if (what == ColourOf::Track)
+            for (auto& p : peerList)
+                if (p.uid == key) p.status.colour = NumberedColours::colour (n).getARGB();
+        const double code = what == ColourOf::Track ? ClipBus::kSetColour : what == ColourOf::Selection ? ClipBus::kSetSelection
+                          : what == ColourOf::Playhead ? ClipBus::kSetPlayheadColour : ClipBus::kSetLoopColour;
+        proc.bus.requestSeek (key, code - n);
+    }
+    refreshColourButton();
+    updatePlayheads();
+}
+
+std::function<juce::String (int)> StaffPaperEditor::coloursTaken (uint64_t key)
+{
+    std::vector<std::pair<int, juce::String>> used;
+    if (key != proc.scoreUid) used.push_back ({ colourNumberOf (proc.scoreUid), ownLabel() });
+    for (const auto& p : proc.bus.peers())
+        if (const int n = NumberedColours::numberOf (p.status.colour); n > 0 && p.uid != key) used.push_back ({ n, trackLabel (p.uid, p.status.trackName) });
+    return [used] (int n) {
+        for (const auto& u : used) if (u.first == n) return u.second;
+        return juce::String();
+    };
 }
 
 const Score* StaffPaperEditor::loopScore (uint64_t key, int& shift) const
@@ -3613,22 +3735,9 @@ void StaffPaperEditor::toggleLoop (uint64_t key)
     int shift = 0;
     const auto* sc = loopScore (key, shift);
     if (sc == nullptr) return;
-    const bool shown = key == (remote.active ? remote.uid : proc.scoreUid);
-    int index = -1;
-    if (shown && editor && editor->selection().active) index = sc->loopAtTick (editor->selection().start);
-    else if (shown && editor)
-    {
-        index = sc->loopAtTick (editor->cursorTick());
-        if (index < 0) index = sc->loopAt (editor->cursor().measure); // one in another part of its measure
-    }
-    if (index < 0)
-    {
-        addLoop (key);
-        return;
-    }
-    changeLoop (key, [index] (Score& s) {
-        if (index < (int) s.loops.size()) s.loops[(size_t) index].on = ! s.loops[(size_t) index].on;
-    });
+    // off: the clip's brackets disappear and none plays; on: they come back as they were (a clip without any gets one)
+    if (sc->loops.empty()) { addLoop (key); return; }
+    changeLoop (key, [] (Score& s) { s.loopsOn = ! s.loopsOn; });
 }
 
 void StaffPaperEditor::addLoop (uint64_t key)
@@ -3670,6 +3779,7 @@ void StaffPaperEditor::addLoop (uint64_t key)
         Score::LoopBracket l;
         s.placeLoop (l, start, end);
         s.loops.push_back (l);
+        s.loopsOn = true;
         s.tidyLoops();
     });
 }
@@ -3677,6 +3787,23 @@ void StaffPaperEditor::addLoop (uint64_t key)
 static juce::String directionName (PlayDirection d)
 {
     return d == PlayDirection::Backwards ? "Backwards" : d == PlayDirection::PingPong ? "Ping-pong (forwards, then backwards)" : "Forwards";
+}
+
+// where a bracket is: whole measures, or bar.beat positions as in Bitwig (bar.beat.16th when it isn't on a beat)
+static juce::String bracketPlace (const Score& sc, int index)
+{
+    const auto& l = sc.loops[(size_t) index];
+    if (l.fromTick == 0 && l.toTick == 0)
+        return l.from == l.to ? "measure " + juce::String (l.from + 1) : "measures " + juce::String (l.from + 1) + "-" + juce::String (l.to + 1);
+    auto position = [&sc] (Tick t) {
+        const int measure = t >= sc.measureStart (sc.numMeasures()) ? sc.numMeasures() : sc.measureAtTick (t);
+        const Tick rel = t - sc.measureStart (measure);
+        const Tick beat = std::max<Tick> (1, 4 * PPQ / std::max (1, sc.timeSigAt (std::min (measure, sc.numMeasures() - 1)).den));
+        juce::String p = juce::String (measure + 1) + "." + juce::String ((int) (rel / beat) + 1);
+        if (rel % beat != 0) p << "." << juce::String ((int) (rel % beat / (PPQ / 4)) + 1);
+        return p;
+    };
+    return position (sc.loopStart (l)) + " to " + position (sc.loopEnd (l));
 }
 
 void StaffPaperEditor::addBracketItems (juce::PopupMenu& m, uint64_t key, int index)
@@ -3692,14 +3819,76 @@ void StaffPaperEditor::addBracketItems (juce::PopupMenu& m, uint64_t key, int in
     };
     m.addItem ("On", true, b.on, [change] { change ([] (Score::LoopBracket& l) { l.on = ! l.on; }); });
     m.addSeparator();
-    for (auto d : { PlayDirection::Forward, PlayDirection::Backwards, PlayDirection::PingPong })
-        m.addItem (directionName (d), true, b.direction == d, [change, d] { change ([d] (Score::LoopBracket& l) { l.direction = d; }); });
+    // how it plays and what comes after, as a clip's play mode
+    using Mode = Score::BracketMode;
+    using L = Score::LoopBracket;
+    auto mode = [&] (const char* name, Mode md, PlayDirection d) {
+        m.addItem (name, true, b.mode == md && (md != Mode::Loop || b.direction == d), [change, md, d] { change ([md, d] (L& l) { l.mode = md; l.direction = d; }); });
+    };
+    mode ("Loop", Mode::Loop, PlayDirection::Forward);
+    mode ("Loop backwards", Mode::Loop, PlayDirection::Backwards);
+    mode ("Loop ping-pong (forwards, then backwards)", Mode::Loop, PlayDirection::PingPong);
+    mode ("Once (plays, then stops)", Mode::Once, PlayDirection::Forward);
+    mode ("Next (goes on to another bracket)", Mode::Next, PlayDirection::Forward);
     juce::PopupMenu passes;
-    auto pick = [change] (int n) { change ([n] (Score::LoopBracket& l) { l.passes = n; }); };
-    passes.addItem ("Until switched off", true, b.passes == 0, [pick] { pick (0); });
-    for (int n : { 2, 3, 4, 5, 6, 8, 12, 16 })
+    auto pick = [change] (int n) { change ([n] (L& l) { l.passes = n; }); };
+    const bool next = b.mode == Mode::Next;
+    passes.addItem (next ? "1 pass" : "Until switched off", true, b.passes == 0 || (next && b.passes == 1), [pick] { pick (0); });
+    for (int n : { 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32 })
         passes.addItem (juce::String (n) + " passes", true, b.passes == n, [pick, n] { pick (n); });
-    m.addSubMenu ("Passes", passes);
+    m.addSubMenu ("Passes", passes, b.mode != Mode::Once);
+    {
+        // where Next goes each time the bracket is done: 1st time, 2nd time... (as a clip's Go to)
+        auto nameOf = [this, key] (int i) {
+            int sh = 0;
+            const auto* score = loopScore (key, sh);
+            return score != nullptr && i < (int) score->loops.size() ? "the bracket at " + bracketPlace (*score, i) : juce::String();
+        };
+        auto ordinal = [] (int k) {
+            const int t = k % 100;
+            return juce::String (k) + ((t >= 11 && t <= 13) ? "th" : k % 10 == 1 ? "st" : k % 10 == 2 ? "nd" : k % 10 == 3 ? "rd" : "th");
+        };
+        auto targetName = [&] (uint32_t to) -> juce::String {
+            if (to == L::kGoNext) return "the next bracket";
+            if (to == L::kGoOn) return "on past it";
+            if (to == L::kGoStop) return "Stop";
+            for (int i = 0; i < (int) sc->loops.size(); ++i)
+                if (sc->loops[(size_t) i].id == to) return nameOf (i);
+            return "on past it (that bracket was deleted)";
+        };
+        auto choices = [&] (int time) {
+            juce::PopupMenu list;
+            auto add = [&] (const juce::String& name, uint32_t to) {
+                list.addItem (name, true, time < (int) b.goTo.size() && b.goTo[(size_t) time] == to, [change, time, to] {
+                    change ([time, to] (L& l) {
+                        if (time < (int) l.goTo.size()) l.goTo[(size_t) time] = to;
+                        else l.goTo.push_back (to);
+                        l.mode = Mode::Next;
+                        l.direction = PlayDirection::Forward;
+                    });
+                });
+            };
+            for (int i = 0; i < (int) sc->loops.size(); ++i) add (nameOf (i) + (i == index ? " (this one again)" : ""), sc->loops[(size_t) i].id);
+            list.addSeparator();
+            add ("The next bracket", L::kGoNext);
+            add ("On past it", L::kGoOn);
+            add ("Stop", L::kGoStop);
+            return list;
+        };
+        juce::PopupMenu go;
+        go.addItem ("Always the next bracket", true, b.goTo.empty(), [change] { change ([] (L& l) { l.goTo.clear(); l.mode = Mode::Next; l.direction = PlayDirection::Forward; }); });
+        if (! b.goTo.empty()) go.addSeparator();
+        for (int t = 0; t < (int) b.goTo.size(); ++t)
+        {
+            auto sub = choices (t);
+            sub.addSeparator();
+            sub.addItem ("Remove this one", [change, t] { change ([t] (L& l) { if (t < (int) l.goTo.size()) l.goTo.erase (l.goTo.begin() + t); }); });
+            go.addSubMenu (ordinal (t + 1) + " time" + (t > 0 && t + 1 == (int) b.goTo.size() ? " and after" : "") + ":  " + targetName (b.goTo[(size_t) t]), sub);
+        }
+        go.addSeparator();
+        go.addSubMenu ("Add (" + ordinal ((int) b.goTo.size() + 1) + " time)", choices ((int) b.goTo.size()));
+        m.addSubMenu ("Go to", go);
+    }
     m.addSeparator();
     m.addItem ("Delete loop bracket", [this, key, index] {
         changeLoop (key, [index] (Score& s) {
@@ -3713,27 +3902,14 @@ void StaffPaperEditor::addLoopItems (juce::PopupMenu& m, uint64_t key)
     int shift = 0;
     const auto* sc = loopScore (key, shift);
     if (sc == nullptr) return;
+    m.addItem ("Loop brackets shown", ! sc->loops.empty(), sc->loopsShown(), [this, key] { toggleLoop (key); });
     m.addItem ("New loop bracket", [this, key] { addLoop (key); staff.grabKeyboardFocus(); });
     for (int i = 0; i < (int) sc->loops.size(); ++i)
     {
         const auto& l = sc->loops[(size_t) i];
         juce::PopupMenu sub;
         addBracketItems (sub, key, i);
-        // whole measures, or bar.beat positions as in Bitwig (bar.beat.16th when it isn't on a beat)
-        juce::String where = "measures " + juce::String (l.from + 1) + "-" + juce::String (l.to + 1);
-        if (l.fromTick > 0 || l.toTick > 0)
-        {
-            auto position = [sc] (Tick t) {
-                const int measure = t >= sc->measureStart (sc->numMeasures()) ? sc->numMeasures() : sc->measureAtTick (t);
-                const Tick rel = t - sc->measureStart (measure);
-                const Tick beat = std::max<Tick> (1, 4 * PPQ / std::max (1, sc->timeSigAt (std::min (measure, sc->numMeasures() - 1)).den));
-                juce::String p = juce::String (measure + 1) + "." + juce::String ((int) (rel / beat) + 1);
-                if (rel % beat != 0) p << "." << juce::String ((int) (rel % beat / (PPQ / 4)) + 1);
-                return p;
-            };
-            where = position (sc->loopStart (l)) + " to " + position (sc->loopEnd (l));
-        }
-        m.addSubMenu ("Loop bracket, " + where + (l.on ? "" : " (off)"), sub);
+        m.addSubMenu ("Loop bracket, " + bracketPlace (*sc, i) + (l.on ? "" : " (off)"), sub);
     }
     // the whole clip
     juce::PopupMenu whole;

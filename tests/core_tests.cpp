@@ -439,9 +439,27 @@ static void testLayerSerializationAndXml()
     p.audition = false;
     p.colourNumber = 7;
     p.selectNumber = 19;
+    p.playheadNumber = 4;
+    p.loopNumber = 11;
     Project q;
     CHECK (Project::fromText (p.toText(), q));
     CHECK (! q.audition && q.colourNumber == 7 && q.selectNumber == 19);
+    CHECK (q.playheadNumber == 4 && q.loopNumber == 11);
+    {
+        // a project saved before the playhead and loop bracket had colours of their own: both automatic
+        auto old = p.toText();
+        const std::string now = "staffpaper-project 10", then = "staffpaper-project 9", with = "colours 7 19 4 11", without = "colours 7 19";
+        const auto a = old.find (now), b = old.find (with);
+        CHECK (a != std::string::npos && b != std::string::npos);
+        if (a != std::string::npos && b != std::string::npos)
+        {
+            old.replace (b, with.size(), without);
+            old.replace (a, now.size(), then);
+            Project o;
+            CHECK (Project::fromText (old, o));
+            CHECK (o.colourNumber == 7 && o.selectNumber == 19 && o.playheadNumber == 0 && o.loopNumber == 0);
+        }
+    }
     CHECK (q.clips[0].score.staves[0].measures[0].layers[1].size() == 1);
     CHECK (q.clips[0].score.staves[0].measures[0].layers[0][2].dynamic == Dynamic::mf);
     const auto xml = toMusicXml (sc, "Test", "test");
@@ -1735,7 +1753,7 @@ static void testLoopRange()
     // a version 8 score (one bracket) still reads
     {
         auto text = scoreToText (s);
-        text.replace (text.find ("score 10"), 8, "score 8");
+        text.replace (text.find ("score 11"), 8, "score 8");
         const auto at = text.find ("loops ");
         const auto end = text.find ("playback");
         text.replace (at, end - at, "loop 1 1 2 4\n");
@@ -1747,7 +1765,7 @@ static void testLoopRange()
     // a version 9 score (whole measures only) still reads
     {
         auto text = scoreToText (s);
-        text.replace (text.find ("score 10"), 8, "score 9");
+        text.replace (text.find ("score 11"), 8, "score 9");
         const auto at = text.find ("loops ");
         const auto end = text.find ("playback");
         text.replace (at, end - at, "loops 0 1\nlb 1 1 2 4 2\n");
@@ -1892,6 +1910,82 @@ static void testLoopRange()
     // its only measure taken out: the bracket goes
     s.removeMeasure (3);
     CHECK (s.loops.size() == 1);
+
+    // a version 10 score still reads: the button on, every bracket a Loop
+    {
+        auto text = scoreToText (s);
+        text.replace (text.find ("score 11"), 8, "score 10");
+        const auto at = text.find ("loops ");
+        const auto end = text.find ("playback");
+        text.replace (at, end - at, "loops 0 1\nlb 1 0 0 2 0 960 0\n");
+        Score v;
+        CHECK (scoreFromText (text, v) && v.loopsShown() && v.loops.size() == 1 && v.loops[0].fromTick == 960 && v.loops[0].mode == Score::BracketMode::Loop && v.loops[0].id == 1);
+    }
+
+    // what comes after a bracket: on, stop, another bracket (each time its own), and the loop button
+    {
+        Score q = Score::makeEmpty (2);
+        for (int m = 0; m < 2; ++m)
+            for (int i = 0; i < 4; ++i)
+            {
+                Entry e;
+                e.value = 5;
+                Note n;
+                n.pitch.dia = 28 + m * 4 + i;
+                e.notes.push_back (n);
+                q.staves[0].measures[(size_t) m].layers[0].push_back (e);
+            }
+        std::vector<int> pitches;
+        for (const auto& e : buildSequence (q).events) pitches.push_back (e.note);
+        auto plays = [&] (const Score& sc) {
+            std::string out;
+            for (const auto& e : performedSequence (sc).events)
+                for (size_t i = 0; i < pitches.size(); ++i)
+                    if (pitches[i] == e.note) out += (char) ('0' + i);
+            return out;
+        };
+        using L = Score::LoopBracket;
+        using M = Score::BracketMode;
+        for (int k = 0; k < 2; ++k)
+        {
+            L l;
+            q.placeLoop (l, (1 + 3 * k) * PPQ, (3 + 3 * k) * PPQ); // notes 1 2, and 4 5
+            q.loops.push_back (l);
+        }
+        q.tidyLoops();
+        CHECK (q.loops[0].id == 1 && q.loops[1].id == 2);
+        CHECK (plays (q) == "01234567");
+        q.loops[0].mode = M::Once;
+        CHECK (plays (q) == "012");
+        q.loops[0].mode = M::Next;
+        CHECK (plays (q) == "0124567"); // on to the next bracket: 3 is left out
+        q.loops[0].passes = 2;
+        CHECK (plays (q) == "012124567");
+        q.loops[0].passes = 0;
+        q.loops[1].mode = M::Next;
+        CHECK (plays (q) == "0124567"); // the last one has no next: on past it
+        q.loops[1].goTo = { 1, L::kGoOn };
+        CHECK (plays (q) == "012451245" "67");
+        q.loops[1].goTo = { 1 };
+        CHECK (plays (q) == "0124512" "45"); // for ever: once round
+        q.loops[1].goTo = { 1, 2, L::kGoStop };
+        CHECK (plays (q) == "01245124545");
+        Score back;
+        CHECK (scoreFromText (scoreToText (q), back) && back.loops == q.loops && back.loops[1].id == 2 && back.loopsOn);
+        q.loops[1].goTo = { 1, L::kGoOn };
+        q.direction = PlayDirection::Backwards;
+        q.loops[0].mode = M::Loop;
+        CHECK (plays (q) == "765" "4" "21" "0"); // from the second bracket back to the first
+        q.direction = PlayDirection::Forward;
+        q.loopsOn = false;
+        CHECK (! q.loopsShown() && loopSpans (q).empty() && plays (q) == "01234567");
+        CHECK (scoreFromText (scoreToText (q), back) && ! back.loopsOn && back.loops.size() == 2);
+        // the button on a bracket goes through the same five as a clip's
+        L l;
+        std::string seen;
+        for (int i = 0; i < 5; ++i) { seen += (char) ('0' + (int) l.mode * 3 + (int) l.direction); Score::nextLoopMode (l); }
+        CHECK (l == L() && seen == "01236");
+    }
 }
 
 static void testClipPlayModes()
@@ -1956,7 +2050,7 @@ static void testClipPlayModes()
 
     // a version 7 project still reads: loop on and off, and ids are given
     std::string v7 = p.toText();
-    v7.replace (v7.find ("staffpaper-project 9"), 20, "staffpaper-project 7");
+    v7.replace (v7.find ("staffpaper-project 10"), 21, "staffpaper-project 7");
     v7.erase (v7.find ("follow "), v7.find ('\n', v7.find ("follow ")) - v7.find ("follow ") + 1);
     for (size_t at; (at = v7.find ("clipplay")) != std::string::npos;)
         v7.erase (at, v7.find ('\n', at) - at + 1);

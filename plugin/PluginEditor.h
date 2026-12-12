@@ -267,7 +267,13 @@ private:
     void showLoopMenu (uint64_t key, juce::Rectangle<int> screenArea);            // all of them
     void addBracketItems (juce::PopupMenu& m, uint64_t key, int index);
     void addLoopItems (juce::PopupMenu& m, uint64_t key);
-    int colourNumberOf (uint64_t key) const;
+    // a track's numbered colours: picked in the colour panel or the settings, 0 = automatic (from the track's own)
+    enum class ColourOf { Track, Selection, Playhead, Loop };
+    int colourNumberOf (uint64_t key) const;               // the track's own
+    int pickedColour (uint64_t key, ColourOf what) const;  // as picked, 0 = automatic
+    int shownColour (uint64_t key, ColourOf what) const;   // as drawn
+    void pickColour (uint64_t key, ColourOf what, int n);
+    std::function<juce::String (int)> coloursTaken (uint64_t key); // which other track has a colour
     staffpaper::Clef clefTarget (juce::String& where);
     void showClefMenu();
     void showOverflowWindow();

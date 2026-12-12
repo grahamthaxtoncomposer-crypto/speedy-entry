@@ -16,6 +16,8 @@ constexpr uint32_t argb[count] = { 0xffb9ee73, 0xff9ed27b, 0xff83b77e, 0xff6a9b7
 
 // the selection's default: the track colour moved on by the distance from green (2) to red (14)
 constexpr int opposite = 12;
+// the loop brackets' default: six numbers before the track's
+constexpr int loopStep = -6;
 
 inline int wrap (int n) { return ((n - 1) % count + count) % count + 1; } // any int -> 1..19
 inline juce::Colour colour (int n) { return juce::Colour (argb[wrap (n) - 1]); }
