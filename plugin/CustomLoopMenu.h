@@ -9,6 +9,32 @@
 #include <functional>
 #include <vector>
 
+// the passes of a bracket or clip: 1 to 10, or Custom: a small window asks for any other number
+using AskPasses = std::function<void (int now, std::function<void (int)> set)>;
+
+// endless = what 0 passes is called (empty: not offered)
+inline juce::PopupMenu passesMenu (int now, const juce::String& endless, std::function<void (int)> set, AskPasses ask)
+{
+    juce::PopupMenu m;
+    if (endless.isNotEmpty())
+    {
+        m.addItem (endless, true, now == 0, [set] { set (0); });
+        m.addSeparator();
+    }
+    for (int n = 1; n <= 10; ++n)
+        m.addItem (juce::String (n) + (n == 1 ? " pass" : " passes"), true, now == n, [set, n] { set (n); });
+    m.addSeparator();
+    m.addItem (juce::String::fromUTF8 ("Custom\xe2\x80\xa6") + (now > 10 ? "  (" + juce::String (now) + ")" : ""), ask != nullptr, now > 10,
+               [ask, now, set] { ask (now, set); });
+    return m;
+}
+
+// what the custom loop button shows beside its picture: "(4)", or an infinity sign when it goes on and on
+inline juce::String passesLabel (int passes)
+{
+    return passes > 0 ? "(" + juce::String (passes) + ")" : juce::String::fromUTF8 ("(\xe2\x88\x9e)");
+}
+
 struct CustomLoopMenu
 {
     using Change = std::function<void (staffpaper::PlayDirection&, staffpaper::CustomLoop&)>;
@@ -20,6 +46,7 @@ struct CustomLoopMenu
     uint32_t usual = 0;            // where it goes when nothing was picked
     std::vector<Target> targets;
     std::function<void (Change)> change; // applies a change to the bracket or clip
+    AskPasses askPasses;
 
     void addTo (juce::PopupMenu& m) const
     {
@@ -36,12 +63,8 @@ struct CustomLoopMenu
             ways.addItem (wayName (d), true, direction == d, [apply, d] { apply ([d] (PlayDirection& way, CustomLoop&) { way = d; }); });
         m.addSubMenu ("Direction:  " + wayName (direction), ways);
 
-        juce::PopupMenu passes;
         auto setPasses = [apply] (int n) { apply ([n] (PlayDirection&, CustomLoop& c) { c.passes = n; }); };
-        passes.addItem (endless, true, loop.passes == 0, [setPasses] { setPasses (0); });
-        for (int n : { 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32 })
-            passes.addItem (juce::String (n) + (n == 1 ? " pass" : " passes"), true, loop.passes == n, [setPasses, n] { setPasses (n); });
-        m.addSubMenu ("Passes:  " + (loop.passes == 0 ? endless : juce::String (loop.passes)), passes);
+        m.addSubMenu ("Passes:  " + (loop.passes == 0 ? endless : juce::String (loop.passes)), passesMenu (loop.passes, endless, setPasses, askPasses));
 
         auto nameOf = [this] (uint32_t to) {
             for (const auto& t : targets) if (t.to == to) return t.name;

@@ -132,7 +132,11 @@ juce::Rectangle<int> ClipView::modeButton (int i) const
     const auto r = slotArea (i);
     // (taller when arrows above the picture show that it plays backwards or ping-pong)
     const bool arrows = i >= 0 && i < (int) prj->clips.size() && prj->clips[(size_t) i].score.direction != PlayDirection::Forward;
-    return juce::Rectangle<int> (r.getRight() - 20, r.getBottom() - 22, 18, 16).withTop (r.getBottom() - (arrows ? 34 : 22));
+    const auto b = juce::Rectangle<int> (r.getRight() - 20, r.getBottom() - 22, 18, 16).withTop (r.getBottom() - (arrows ? 34 : 22));
+    // a custom loop has its passes above the picture: "(4)", after its arrows
+    if (i < 0 || i >= (int) prj->clips.size() || prj->clips[(size_t) i].mode != PlayMode::Custom) return b;
+    const int label = 9 + 6 * std::max (1, juce::String (prj->clips[(size_t) i].custom.passes).length());
+    return b.withTop (r.getBottom() - 34).withLeft (b.getRight() - std::max (18, label + (arrows ? 16 : 0)));
 }
 
 int ClipView::visibleSlots() const
@@ -272,6 +276,7 @@ void ClipView::paint (juce::Graphics& g)
         // the play mode, bottom right: Loop (arrows above it: backwards, ping-pong), Once or Next (a click changes it); linked clips show a link
         {
             const auto mb = modeButton (i).toFloat();
+            const auto pic = mb.withLeft (mb.getRight() - 18.0f);
             const bool hotMode = hot && hoverMode;
             if (hotMode)
             {
@@ -281,30 +286,36 @@ void ClipView::paint (juce::Graphics& g)
             g.setColour (ink.withAlpha (hotMode ? 1.0f : 0.75f));
             const auto icon = c.mode == PlayMode::Loop ? Icon::Loop : c.mode == PlayMode::Once ? Icon::PlayOnce
                               : c.mode == PlayMode::Next ? Icon::PlayNext : Icon::PlayCustom;
-            drawIcon (g, icon, mb.withTop (mb.getBottom() - 16.0f).withSizeKeepingCentre (13, 13), 1.3f);
-            if (c.score.direction != PlayDirection::Forward) drawPlayDirection (g, mb.withHeight (14.0f), c.score.direction);
+            drawIcon (g, icon, pic.withTop (mb.getBottom() - 16.0f).withSizeKeepingCentre (13, 13), 1.3f);
+            if (c.score.direction != PlayDirection::Forward)
+                drawPlayDirection (g, c.mode == PlayMode::Custom ? mb.withSize (16.0f, 13.0f) : pic.withHeight (14.0f), c.score.direction);
+            if (c.mode == PlayMode::Custom)
+            {
+                g.setFont (juce::FontOptions (HouseLook::uiFontName(), 10.0f, juce::Font::bold));
+                g.drawText (passesLabel (c.custom.passes), mb.withHeight (13.0f).withTrimmedRight (1.0f), juce::Justification::centredRight, false);
+            }
             if (! c.links.empty())
             {
                 g.setColour (ink.withAlpha (0.75f));
-                drawIcon (g, Icon::Link, mb.withTop (mb.getBottom() - 16.0f).translated (-15, 0).withSizeKeepingCentre (12, 12), 1.2f);
+                drawIcon (g, Icon::Link, pic.withTop (mb.getBottom() - 16.0f).translated (-15, 0).withSizeKeepingCentre (12, 12), 1.2f);
             }
         }
 
         // own name along the bottom, then small marks for song and where a Next clip goes
         auto textArea = r.reduced (5, 0).withTrimmedTop (21).withTrimmedBottom (isPlaying ? 7 : 3)
                             .withTrimmedRight (c.links.empty() ? 16 : 31);
+        if (c.mode == PlayMode::Custom) textArea = textArea.withTrimmedTop (std::max (0.0f, textArea.getHeight() - 20.0f)); // (below its passes)
         juce::String marks;
         if (prj->songClip == i) marks << "song";
         else if (c.goesOn() && (c.mode == PlayMode::Custom || ! c.goTo.empty()))
         {
-            // where it goes: "to 3", "to 3, 5, stop"; a custom loop's passes first: "4x to 3"
+            // where it goes: "to 3", "to 3, 5, stop"
             juce::StringArray to;
             for (auto g : c.goToList())
             {
                 const int k = prj->indexOfId (g);
                 to.add (g == Clip::kGoNext ? juce::String ("next") : k >= 0 ? juce::String (k + 1) : juce::String ("stop"));
             }
-            if (c.mode == PlayMode::Custom) marks << c.custom.passes << juce::String::fromUTF8 ("\xc3\x97 ");
             if (! to.isEmpty()) marks << "to " << to.joinIntoString (",");
         }
         if (hasOwnName (i))
@@ -661,6 +672,7 @@ void ClipView::showClipMenu (int i)
         c.loop = prj->clips[(size_t) i].custom;
         c.endless = "Until it is stopped";
         c.usual = Clip::kGoNext;
+        c.askPasses = askPasses;
         c.targets.push_back ({ "The next clip in the list", Clip::kGoNext });
         c.targets.push_back ({ "Stop", Clip::kGoStop });
         for (int k = 0; k < (int) prj->clips.size(); ++k)

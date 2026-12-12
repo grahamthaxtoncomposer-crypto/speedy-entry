@@ -292,7 +292,7 @@ void StaffPaperProcessor::timerCallback()
             int mode = 1;
             int passes = c.custom.passes, way = 0;
             std::sscanf (text.substr (0, nl1).c_str(), "%d %lu %d %d", &mode, &colour, &passes, &way);
-            c.custom.passes = juce::jlimit (0, 999, passes); // (where it goes stays behind: those are the other track's clips)
+            c.custom.passes = juce::jlimit (0, staffpaper::kMaxPasses, passes); // (where it goes stays behind: those are the other track's clips)
             c.custom.direction = (staffpaper::PlayDirection) juce::jlimit (0, (int) staffpaper::PlayDirection::Count - 1, way);
             c.mode = (staffpaper::PlayMode) juce::jlimit (0, (int) staffpaper::PlayMode::Count - 1, mode);
             c.colour = (uint32_t) colour;

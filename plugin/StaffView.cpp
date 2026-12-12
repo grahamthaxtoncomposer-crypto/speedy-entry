@@ -1,4 +1,5 @@
 #include <cstring>
+#include "CustomLoopMenu.h"
 #include "StaffView.h"
 
 #include "Glyphs.h"
@@ -2039,19 +2040,20 @@ void StaffView::drawLoop (juce::Graphics& g, const LoopBracket& l, bool hot, boo
         using Mode = staffpaper::Score::BracketMode;
         if (l.mode == Mode::Loop) drawPlayDirection (g, b, l.direction);
         else drawIcon (g, l.mode == Mode::Once ? Icon::PlayOnce : l.mode == Mode::Next ? Icon::PlayNext : Icon::PlayCustom,
-                       b.withSizeKeepingCentre (11.0f, 11.0f), 1.3f);
-        auto beside = b.withX (b.getRight() + 4.0f);
-        if (l.mode == Mode::Custom && l.direction != staffpaper::PlayDirection::Forward && band.getWidth() > 72.0f)
+                       (l.mode == Mode::Custom ? b.withWidth (19.0f) : b).withSizeKeepingCentre (11.0f, 11.0f), 1.3f);
+        g.setFont (juce::FontOptions (HouseLook::uiFontName(), 10.0f, juce::Font::bold));
+        if (l.mode == Mode::Custom && b.getWidth() > 24.0f) // its passes, in the button
+            g.drawText (passesLabel (l.passes), b.withTrimmedLeft (16.0f).withTrimmedRight (2.0f), juce::Justification::centred, false);
+        auto beside = b.withX (b.getRight() + 4.0f).withWidth (24.0f);
+        if (l.mode == Mode::Custom && l.direction != staffpaper::PlayDirection::Forward && beside.getRight() + 2.0f < loopDeleteButton (l).getX())
         {
             g.setColour (c);
             drawPlayDirection (g, beside, l.direction); // a custom loop that goes backwards or ping-pong
-            beside = beside.withX (beside.getRight() + 3.0f);
         }
-        if (l.passes > 0 && l.mode != Mode::Once && band.getWidth() > 72.0f)
+        if (l.passes > 0 && (l.mode == Mode::Loop || l.mode == Mode::Next) && band.getWidth() > 72.0f)
         {
             g.setColour (c);
-            g.setFont (juce::FontOptions (HouseLook::uiFontName(), 10.0f, juce::Font::bold));
-            g.drawText (juce::String (l.passes) + juce::String::fromUTF8 ("\xc3\x97"), beside.withWidth (30.0f),
+            g.drawText (passesLabel (l.passes), beside.withWidth (40.0f),
                         juce::Justification::centredLeft);
         }
         // above its end: the x that deletes it
@@ -2140,7 +2142,14 @@ juce::Rectangle<float> StaffView::loopModeButton (const LoopBracket& l) const
 {
     const auto band = loopBand (l);
     if (band.isEmpty()) return {};
-    return { band.getX() - 4.0f, band.getY() - 20.0f, 24.0f, 14.0f };
+    juce::Rectangle<float> b (band.getX() - 4.0f, band.getY() - 20.0f, 24.0f, 14.0f);
+    if (l.mode == staffpaper::Score::BracketMode::Custom)
+    {
+        // a custom loop shows its passes in the button (unless the bracket is too short for it)
+        const float wide = 25.0f + 6.0f * (float) std::max (1, juce::String (l.passes).length());
+        if (wide <= band.getWidth() + 8.0f) b.setWidth (wide);
+    }
+    return b;
 }
 
 int StaffView::loopModeAt (juce::Point<float> p) const

@@ -149,6 +149,7 @@ private:
     void rebuildTabs();
     void tabClicked (int index);
     void showCustomMenu();
+    void showPassesWindow (int now, std::function<void (int)> set); // any number of passes for a loop bracket or clip
     void setCustomShown (bool on);
     int customPalette() const { return fixedPalettes; }
     void startTabRename (int custom);

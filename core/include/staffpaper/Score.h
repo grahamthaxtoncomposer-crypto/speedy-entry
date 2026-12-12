@@ -277,6 +277,8 @@ struct PlaybackSettings
 // ping-pong counts each way as a pass), then where it goes each time it is done (1st time, 2nd time...; the last entry
 // holds): a bracket's or clip's id, or one of the kGo values there. `direction` is only its memory while another mode
 // is on: what plays is the bracket's or clip's own direction.
+constexpr int kMaxPasses = 9999; // of a loop bracket or a clip's custom loop
+
 struct CustomLoop
 {
     int passes = 2;

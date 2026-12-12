@@ -1193,6 +1193,73 @@ struct MeterPanel : public juce::Component
     }
 };
 
+// Any number of passes for a loop bracket or a clip's custom loop.
+struct PassesPanel : public juce::Component
+{
+    juce::TextEditor field;
+    IconButton ok { Icon::None, "Set" }, cancel { Icon::None, "Cancel" };
+    std::function<void (int)> onDone;
+    std::function<void()> onCancel;
+    HouseLook& look;
+    juce::Rectangle<int> card;
+
+    PassesPanel (HouseLook& l, int now) : look (l)
+    {
+        field.setFont (HouseLook::uiFont (22.0f));
+        field.setJustification (juce::Justification::centred);
+        field.setInputRestrictions (4, "0123456789");
+        field.setText (juce::String (std::max (1, now)), false);
+        field.setSelectAllWhenFocused (true);
+        field.onTextChange = [this] { ok.setEnabled (value() > 0); };
+        field.onReturnKey = [this] { done(); };
+        field.onEscapeKey = [this] { if (onCancel) onCancel(); };
+        addAndMakeVisible (field);
+        ok.onClick = [this] { done(); };
+        cancel.onClick = [this] { if (onCancel) onCancel(); };
+        for (auto* b : { &ok, &cancel }) { b->setWantsKeyboardFocus (false); addAndMakeVisible (*b); }
+    }
+
+    int value() const { return juce::jlimit (0, kMaxPasses, field.getText().getIntValue()); }
+    void done() { if (value() > 0 && onDone) onDone (value()); }
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey) { if (onCancel) onCancel(); }
+        else if (k == juce::KeyPress::returnKey) done();
+        return true;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& p = look.palette();
+        g.fillAll (juce::Colours::black.withAlpha (look.isDark() ? 0.45f : 0.2f));
+        auto r = card.toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (r.translated (0, 4).expanded (2), 14.0f);
+        g.setColour (p.panel);
+        g.fillRoundedRectangle (r, 12.0f);
+        g.setColour (p.line);
+        g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+        g.setColour (p.ink);
+        g.setFont (HouseLook::uiFont (16.0f));
+        g.drawText ("Number of passes", card.reduced (20, 0).withHeight (52).withY (card.getY() + 2), juce::Justification::centredLeft);
+        g.setColour (p.muted);
+        g.setFont (HouseLook::uiFont (12.0f, false));
+        g.drawText ("1 to " + juce::String (kMaxPasses), field.getBounds().translated (0, field.getHeight() + 4).withHeight (20), juce::Justification::centred);
+    }
+
+    void resized() override
+    {
+        card = getLocalBounds().withSizeKeepingCentre (std::min (280, getWidth() - 20), std::min (getHeight() - 10, 182));
+        auto r = card.reduced (20, 0).withTrimmedTop (50);
+        field.setBounds (r.removeFromTop (44));
+        auto buttons = card.reduced (20, 16).removeFromBottom (32);
+        cancel.setBounds (buttons.removeFromRight (buttons.getWidth() / 2 - 4));
+        buttons.removeFromRight (8);
+        ok.setBounds (buttons);
+    }
+};
+
 struct MoveLayersPanel : public juce::Component
 {
     // One row per layer: where its music goes. A destination taken in one row is greyed out in the others.
@@ -1727,6 +1794,7 @@ StaffPaperEditor::StaffPaperEditor (StaffPaperProcessor& p)
     };
     clips.onSendTo = [this] (int i, uint64_t uid, bool move) { sendClipTo (i, uid, move); };
     clips.onSelect = [this] (int i) { selectClip (i); };
+    clips.askPasses = [this] (int now, std::function<void (int)> set) { showPassesWindow (now, std::move (set)); };
     clips.onProjectEdited = [this] { remote.active = false; bindEditor(); edited(); };
     staff.onOtherClicked = [this] (uint64_t key) {
         if (key == proc.scoreUid) { editOwnTrack(); return; }
@@ -2175,6 +2243,26 @@ void StaffPaperEditor::showMeterWindow()
         if (editor) editor->setMeterText (typed);
         close();
     };
+    panel->onCancel = close;
+    auto* field = &panel->field;
+    overlay = std::move (panel);
+    addAndMakeVisible (*overlay);
+    resized();
+    field->grabKeyboardFocus();
+}
+
+void StaffPaperEditor::showPassesWindow (int now, std::function<void (int)> set)
+{
+    if (overlay) return;
+    auto panel = std::make_unique<PassesPanel> (look, now);
+    auto close = [this] {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<StaffPaperEditor> (this)] {
+            if (! safe) return;
+            safe->overlay.reset();
+            safe->staff.grabKeyboardFocus();
+        });
+    };
+    panel->onDone = [set, close] (int n) { set (n); close(); };
     panel->onCancel = close;
     auto* field = &panel->field;
     overlay = std::move (panel);
@@ -3831,6 +3919,7 @@ void StaffPaperEditor::addBracketItems (juce::PopupMenu& m, uint64_t key, int in
         c.loop = b.custom;
         c.endless = "Until switched off";
         c.usual = L::kGoOn;
+        c.askPasses = [this] (int now, std::function<void (int)> set) { showPassesWindow (now, std::move (set)); };
         c.targets.push_back ({ "On past it", L::kGoOn });
         c.targets.push_back ({ "The next bracket", L::kGoNext });
         c.targets.push_back ({ "Stop", L::kGoStop });
@@ -3853,13 +3942,11 @@ void StaffPaperEditor::addBracketItems (juce::PopupMenu& m, uint64_t key, int in
     });
     if (b.mode != Mode::Custom)
     {
-    juce::PopupMenu passes;
-    auto pick = [change] (int n) { change ([n] (L& l) { l.passes = n; }); };
-    const bool next = b.mode == Mode::Next;
-    passes.addItem (next ? "1 pass" : "Until switched off", true, b.passes == 0 || (next && b.passes == 1), [pick] { pick (0); });
-    for (int n : { 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32 })
-        passes.addItem (juce::String (n) + " passes", true, b.passes == n, [pick, n] { pick (n); });
-    m.addSubMenu ("Passes", passes, b.mode != Mode::Once);
+        const bool next = b.mode == Mode::Next; // (Next with no passes given plays it once)
+        m.addSubMenu ("Passes", passesMenu (next ? std::max (1, b.passes) : b.passes, next ? "" : "Until switched off",
+                                            [change] (int n) { change ([n] (L& l) { l.passes = n; }); },
+                                            [this] (int now, std::function<void (int)> set) { showPassesWindow (now, std::move (set)); }),
+                      b.mode != Mode::Once);
     }
     if (b.mode != Mode::Custom)
     {

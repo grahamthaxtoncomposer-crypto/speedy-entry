@@ -250,7 +250,7 @@ namespace
 
     void readCustom (Reader& r, CustomLoop& c)
     {
-        c.passes = (int) std::clamp<long long> (r.num(), 0, 999);
+        c.passes = (int) std::clamp<long long> (r.num(), 0, kMaxPasses);
         c.direction = clampEnum (r.num(), PlayDirection::Count);
         const auto n = r.num();
         if (n < 0 || n > 4096) r.fail ("bad pass count");
@@ -352,7 +352,7 @@ namespace
             l.on = r.num() != 0;
             l.from = (int) std::max (0LL, r.num());
             l.to = (int) std::max ((long long) l.from, r.num());
-            l.passes = (int) std::clamp<long long> (r.num(), 0, 999);
+            l.passes = (int) std::clamp<long long> (r.num(), 0, kMaxPasses);
             if (l.on || l.to > l.from || l.from > 0) s.loops.push_back (l);
         }
         else if (version >= 9)
@@ -368,7 +368,7 @@ namespace
                 l.on = r.num() != 0;
                 l.from = (int) std::max (0LL, r.num());
                 l.to = (int) std::max ((long long) l.from, r.num());
-                l.passes = (int) std::clamp<long long> (r.num(), 0, 999);
+                l.passes = (int) std::clamp<long long> (r.num(), 0, kMaxPasses);
                 l.direction = clampEnum (r.num(), PlayDirection::Count);
                 if (version >= 10)
                 {

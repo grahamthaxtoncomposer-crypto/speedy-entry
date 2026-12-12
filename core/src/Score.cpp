@@ -252,8 +252,8 @@ void Score::tidyLoops()
     {
         l.from = std::clamp (l.from, 0, last);
         l.to = std::clamp (l.to, l.from, last);
-        l.passes = std::clamp (l.passes, 0, 999);
-        l.custom.passes = std::clamp (l.custom.passes, 0, 999);
+        l.passes = std::clamp (l.passes, 0, kMaxPasses);
+        l.custom.passes = std::clamp (l.custom.passes, 0, kMaxPasses);
     }
     std::stable_sort (loops.begin(), loops.end(), [this] (const LoopBracket& a, const LoopBracket& b) { return loopStart (a) < loopStart (b); });
     std::vector<LoopBracket> kept;

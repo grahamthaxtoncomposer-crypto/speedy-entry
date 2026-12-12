@@ -7,6 +7,7 @@
 
 #include "staffpaper/Project.h"
 #include "Widgets.h"
+#include "CustomLoopMenu.h"
 
 #include <functional>
 
@@ -34,6 +35,7 @@ public:
     // the other open instances a clip can be sent to (id, name), and sending one (move = take it away here)
     std::function<std::vector<std::pair<uint64_t, juce::String>>()> sendTargets;
     std::function<void (int clip, uint64_t toUid, bool move)> onSendTo;
+    AskPasses askPasses; // the window for any number of passes
     // the clips of the other open instances that a clip can be linked to
     struct LinkTrack
     {
