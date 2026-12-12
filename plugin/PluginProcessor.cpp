@@ -1359,7 +1359,10 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
                     if (autoPending && br.direction == PlayDirection::Backwards && segBeat + d >= pendingAt - 1e-7) continue;
                     // an end right where the playhead was just put (or just went on past) was dealt with already
                     if (d < 1e-7 && br.direction != PlayDirection::Backwards && loopGuard >= 0 && std::abs (point - loopGuard) < 1e-7) continue;
-                    if (d < bestD) { bestD = d; best = k; bestCycle = cyc; }
+                    // (at the clip's turn one bracket can end where the next round's begins: the one that ends goes first)
+                    const bool ends = br.direction != PlayDirection::Backwards;
+                    const bool tied = best >= 0 && std::abs (d - bestD) < 1e-7;
+                    if (tied ? ends && brs[(size_t) best].direction == PlayDirection::Backwards : d < bestD) { bestD = d; best = k; bestCycle = cyc; }
                 }
             }
             if (best < 0)
