@@ -126,16 +126,12 @@ juce::Rectangle<int> ClipView::launchButton (int i) const
     return slotArea (i).withSize (22, 22);
 }
 
-juce::Rectangle<int> ClipView::directionButton (int i) const
-{
-    const auto r = slotArea (i);
-    return { r.getX() + 21, r.getY() + 4, 18, 14 };
-}
-
 juce::Rectangle<int> ClipView::modeButton (int i) const
 {
     const auto r = slotArea (i);
-    return { r.getRight() - 20, r.getBottom() - 22, 18, 16 };
+    // (taller when arrows above the picture show that it plays backwards or ping-pong)
+    const bool arrows = i >= 0 && i < (int) prj->clips.size() && prj->clips[(size_t) i].score.direction != PlayDirection::Forward;
+    return juce::Rectangle<int> (r.getRight() - 20, r.getBottom() - 22, 18, 16).withTop (r.getBottom() - (arrows ? 34 : 22));
 }
 
 int ClipView::visibleSlots() const
@@ -272,7 +268,7 @@ void ClipView::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (HouseLook::uiFontName(), 12.0f, juce::Font::bold));
         g.drawText (juce::String (i + 1), r.withTrimmedRight (6).withHeight (22), juce::Justification::centredRight);
 
-        // the play mode, bottom right: Loop, Once or Next (a click changes it); linked clips show a link
+        // the play mode, bottom right: Loop (arrows above it: backwards, ping-pong), Once or Next (a click changes it); linked clips show a link
         {
             const auto mb = modeButton (i).toFloat();
             const bool hotMode = hot && hoverMode;
@@ -283,22 +279,13 @@ void ClipView::paint (juce::Graphics& g)
             }
             g.setColour (ink.withAlpha (hotMode ? 1.0f : 0.75f));
             const auto icon = c.mode == PlayMode::Loop ? Icon::Loop : c.mode == PlayMode::Once ? Icon::PlayOnce : Icon::PlayNext;
-            drawIcon (g, icon, mb.withSizeKeepingCentre (13, 13), 1.3f);
+            drawIcon (g, icon, mb.withTop (mb.getBottom() - 16.0f).withSizeKeepingCentre (13, 13), 1.3f);
+            if (c.score.direction != PlayDirection::Forward) drawPlayDirection (g, mb.withHeight (14.0f), c.score.direction);
             if (! c.links.empty())
             {
                 g.setColour (ink.withAlpha (0.75f));
-                drawIcon (g, Icon::Link, mb.translated (-15, 0).withSizeKeepingCentre (12, 12), 1.2f);
+                drawIcon (g, Icon::Link, mb.withTop (mb.getBottom() - 16.0f).translated (-15, 0).withSizeKeepingCentre (12, 12), 1.2f);
             }
-        }
-
-        // which way the whole clip plays, top middle (a click goes on to the next way)
-        {
-            const auto db = directionButton (i).toFloat();
-            const bool hotDir = hot && hoverDirection;
-            g.setColour (ink.withAlpha (hotDir ? 0.28f : 0.12f));
-            g.fillRoundedRectangle (db, 3.5f);
-            g.setColour (ink.withAlpha (hotDir ? 1.0f : 0.8f));
-            drawPlayDirection (g, db, c.score.direction);
         }
 
         // own name along the bottom, then small marks for song and where a Next clip goes
@@ -450,28 +437,23 @@ void ClipView::toggleLoop (int i)
     setMode (i, prj->clips[(size_t) i].loops() ? PlayMode::Once : PlayMode::Loop);
 }
 
-void ClipView::setMode (int i, PlayMode m)
+void ClipView::setMode (int i, PlayMode m, PlayDirection d)
 {
     if (i < 0 || i >= (int) prj->clips.size()) return;
     prj->clips[(size_t) i].mode = m;
+    prj->clips[(size_t) i].score.direction = d;
     changed();
     repaint();
 }
 
 void ClipView::cycleMode (int i)
 {
+    // Loop, Loop backwards, Loop ping-pong, Once, Next
     if (i < 0 || i >= (int) prj->clips.size()) return;
-    const auto m = prj->clips[(size_t) i].mode;
-    setMode (i, m == PlayMode::Loop ? PlayMode::Once : m == PlayMode::Once ? PlayMode::Next : PlayMode::Loop);
-}
-
-void ClipView::cycleDirection (int i)
-{
-    if (i < 0 || i >= (int) prj->clips.size()) return;
-    auto& d = prj->clips[(size_t) i].score.direction;
-    d = nextDirection (d);
-    changed();
-    repaint();
+    const auto& c = prj->clips[(size_t) i];
+    if (c.mode == PlayMode::Loop && c.score.direction != PlayDirection::PingPong) setMode (i, PlayMode::Loop, nextDirection (c.score.direction));
+    else if (c.mode == PlayMode::Loop) setMode (i, PlayMode::Once);
+    else setMode (i, c.mode == PlayMode::Once ? PlayMode::Next : PlayMode::Loop);
 }
 
 void ClipView::showQuantizeMenu()
@@ -499,12 +481,10 @@ void ClipView::mouseMove (const juce::MouseEvent& e)
     const int h = slotAt (e.getPosition());
     const bool onPlay = h >= 0 && launchButton (h).contains (e.getPosition());
     const bool onMode = h >= 0 && h < (int) prj->clips.size() && modeButton (h).contains (e.getPosition());
-    const bool onDirection = h >= 0 && h < (int) prj->clips.size() && directionButton (h).contains (e.getPosition());
-    if (onPlay != hoverPlay || onMode != hoverMode || onDirection != hoverDirection)
+    if (onPlay != hoverPlay || onMode != hoverMode)
     {
         hoverPlay = onPlay;
         hoverMode = onMode;
-        hoverDirection = onDirection;
         repaint();
     }
     if (h != hover)
@@ -517,7 +497,7 @@ void ClipView::mouseMove (const juce::MouseEvent& e)
 
 void ClipView::mouseExit (const juce::MouseEvent&)
 {
-    hoverPlay = hoverMode = hoverDirection = false;
+    hoverPlay = hoverMode = false;
     if (hover != -1) { hover = -1; repaint(); }
 }
 
@@ -536,7 +516,6 @@ void ClipView::mouseDown (const juce::MouseEvent& e)
         return;
     }
     if (e.mods.isPopupMenu()) { showClipMenu (slot); return; }
-    if (directionButton (slot).contains (pos)) { cycleDirection (slot); return; }
     if (launchButton (slot).contains (pos))
     {
         // the clip's play button: starts it (with the launch quantize); on a playing clip it stops it,
@@ -612,7 +591,7 @@ void ClipView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int slot = slotAt (e.getPosition());
     if (slot >= 0 && slot < (int) prj->clips.size() && ! launchButton (slot).contains (e.getPosition())
-        && ! modeButton (slot).contains (e.getPosition()) && ! directionButton (slot).contains (e.getPosition()))
+        && ! modeButton (slot).contains (e.getPosition()))
     {
         // the first click of the double-click cued it: take that back
         if (cuedByClick == slot && onCancelCue) onCancelCue();
@@ -674,19 +653,12 @@ void ClipView::showClipMenu (int i)
     m.addSeparator();
     // what the clip does at its end
     const auto mode = prj->clips[(size_t) i].mode;
-    m.addItem ("Loop", true, mode == PlayMode::Loop, [this, i] { setMode (i, PlayMode::Loop); });
+    const auto way = prj->clips[(size_t) i].score.direction;
+    m.addItem ("Loop", true, mode == PlayMode::Loop && way == PlayDirection::Forward, [this, i] { setMode (i, PlayMode::Loop); });
+    m.addItem ("Loop backwards", true, mode == PlayMode::Loop && way == PlayDirection::Backwards, [this, i] { setMode (i, PlayMode::Loop, PlayDirection::Backwards); });
+    m.addItem ("Loop ping-pong (forwards, then backwards)", true, mode == PlayMode::Loop && way == PlayDirection::PingPong, [this, i] { setMode (i, PlayMode::Loop, PlayDirection::PingPong); });
     m.addItem ("Once (plays, then stops)", true, mode == PlayMode::Once, [this, i] { setMode (i, PlayMode::Once); });
     m.addItem ("Next (goes on to another clip)", true, mode == PlayMode::Next, [this, i] { setMode (i, PlayMode::Next); });
-    {
-        // which way it plays (inside a loop bracket that is on, the bracket's own way counts)
-        juce::PopupMenu dir;
-        const auto d = prj->clips[(size_t) i].score.direction;
-        auto setDir = [this, i, changed] (PlayDirection nd) { prj->clips[(size_t) i].score.direction = nd; changed(); };
-        dir.addItem ("Forwards", true, d == PlayDirection::Forward, [setDir] { setDir (PlayDirection::Forward); });
-        dir.addItem ("Backwards", true, d == PlayDirection::Backwards, [setDir] { setDir (PlayDirection::Backwards); });
-        dir.addItem ("Ping-pong (forwards, then backwards)", true, d == PlayDirection::PingPong, [setDir] { setDir (PlayDirection::PingPong); });
-        m.addSubMenu ("Plays", dir);
-    }
     {
         // Go to: where a Next clip goes each time it ends: 1st pass, 2nd pass... (Add pass adds one). Each pass goes
         // to a clip, to the next clip in the list, or stops; after the last pass the last one holds, so a pass that

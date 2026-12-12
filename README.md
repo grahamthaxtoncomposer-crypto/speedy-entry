@@ -112,8 +112,9 @@ see `resources/fonts/OFL.txt`).
   the playhead is inside counts at once; switching one off plays on the clip's
   way from where the playhead is. Brackets work
   apart from repeat signs, and a MIDI file dragged out has them written out.
-- A whole clip can play Forwards, Backwards or Ping-pong too (the arrow button
-  on its tile, clip menu > Plays, or "Whole clip plays" in the staff name
+- A whole clip can play Forwards, Backwards or Ping-pong too: the play mode
+  button on its tile goes through Loop, Loop backwards, Loop ping-pong, Once
+  and Next (also in the clip menu; "Whole clip plays" is in the staff name
   menu). Inside a loop bracket that is on, the bracket's own way counts; past
   it the clip goes on its own way.
 - Follow track (staff name menu): a track takes another track's tempo and

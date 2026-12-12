@@ -1032,6 +1032,22 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         scheduler.reset();
     }
 
+    // the play mode can be changed while the clip plays: what happens at its end is decided afresh
+    if (autoPending)
+    {
+        pendingClip = -3;
+        autoPending = false;
+        queuedClip.store (-2);
+    }
+    if (playing && activeClip >= 0 && activeClip == dirClip && dirLoop && activeClip < (int) set->loop.size() && ! set->loop[(size_t) activeClip]
+        && set->lengthBeats[(size_t) activeClip] > 1e-6)
+    {
+        // it looped until now: the pass it is in is its last
+        const double len = set->lengthBeats[(size_t) activeClip];
+        if (revActive) loopShift = beat - clipStartBeat - revFrom;
+        else loopShift += std::floor (std::max (0.0, beat - clipStartBeat - loopShift) / len) * len;
+    }
+
     // a clip that doesn't loop: at its end it goes on to the next clip (Next, per pass) or stops (Once)
     if (pendingClip == -3 && playing && activeClip >= 0 && activeClip < (int) set->sequences.size()
         && ! set->loop[(size_t) activeClip] && set->lengthBeats[(size_t) activeClip] > 1e-6)
@@ -1041,7 +1057,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         int next = -1;
         if (! go.empty()) next = go[(size_t) std::min ((int) passes[std::min (a, passes.size() - 1)], (int) go.size() - 1)];
         pendingClip = next >= 0 && next < (int) set->sequences.size() ? next : -1;
-        pendingAt = clipStartBeat + set->lengthBeats[a];
+        pendingAt = clipStartBeat + set->lengthBeats[a] + loopShift + revCredit;
         pendingOnPlay = false;
         autoPending = true;
         if (pendingClip >= 0) queuedClip.store (pendingClip);
@@ -1445,6 +1461,7 @@ void StaffPaperProcessor::process (juce::AudioBuffer<Sample>& buffer, juce::Midi
         dirWas = set->direction[(size_t) dirClip];
         dirLen = set->lengthBeats[(size_t) dirClip];
         dirForward = set->forwardBeats[(size_t) dirClip];
+        dirLoop = set->loop[(size_t) dirClip];
     }
     else
         dirClip = -1;

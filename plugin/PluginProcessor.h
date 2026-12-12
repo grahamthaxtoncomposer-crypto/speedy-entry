@@ -244,6 +244,7 @@ private:
     int dirClip = -1;
     staffpaper::PlayDirection dirWas = staffpaper::PlayDirection::Forward;
     double dirLen = 0, dirForward = 0;
+    bool dirLoop = false;        // and whether it looped
     void resetLoops() { loopShift = 0; loopPassesDone = 0; loopCounted = -1; revActive = false; revCredit = 0; loopGuard = -1; }
 
     // own transport
