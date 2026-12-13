@@ -114,9 +114,9 @@ see `resources/fonts/OFL.txt`).
   apart from repeat signs, and a MIDI file dragged out has them written out.
   The line at the bottom left names the bracket part under the mouse, with its
   key. Keys (they work on the bracket under the mouse, else the one at the
-  insertion bar): Cmd+Shift+L shows or hides the brackets, Cmd+Option+L makes
+  insertion bar): Cmd+Shift+L shows or hides the brackets, Cmd+Option+N makes
   a new one, Cmd+Option+O switches one on or off, Cmd+Option+P goes to its
-  next play mode, Cmd+Shift+P asks for its number of passes,
+  next play mode, Cmd+Option+Shift+P asks for its number of passes,
   Cmd+Option+Backspace deletes it. All are in the Commands window.
 - A whole clip can play Forwards, Backwards or Ping-pong too: the play mode
   button on its tile goes through Loop, Loop backwards, Loop ping-pong, Once

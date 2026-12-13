@@ -386,11 +386,12 @@ alt+shift+left = HalveDurations
 alt+ctrl+v = PasteVelocities
 
 # --- loop brackets: the one under the mouse, else the one at the insertion bar
+# (none of these is a default key of Bitwig 6's on the Mac: it has alt+ctrl+l, fixed length, and ctrl+shift+p, insert silence)
 ctrl+shift+l = LoopBrackets
-alt+ctrl+l = LoopNew
+alt+ctrl+n = LoopNew
 alt+ctrl+o = LoopSwitch
 alt+ctrl+p = LoopMode
-ctrl+shift+p = LoopPasses
+ctrl+alt+shift+p = LoopPasses
 alt+ctrl+backspace = LoopDelete
 
 # --- general

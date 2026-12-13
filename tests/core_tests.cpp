@@ -332,8 +332,8 @@ static void testClassicMacKeys()
     CHECK (parseKey ("alt+l", k) && km.lookup (k).command == Command::AutoStem);
     {
         // the loop bracket commands: each has its key, and no key in the defaults is given twice
-        for (auto [key, c] : { std::pair<const char*, Command> { "ctrl+shift+l", Command::LoopBrackets }, { "ctrl+alt+l", Command::LoopNew },
-                               { "ctrl+alt+o", Command::LoopSwitch }, { "ctrl+alt+p", Command::LoopMode }, { "ctrl+shift+p", Command::LoopPasses },
+        for (auto [key, c] : { std::pair<const char*, Command> { "ctrl+shift+l", Command::LoopBrackets }, { "ctrl+alt+n", Command::LoopNew },
+                               { "ctrl+alt+o", Command::LoopSwitch }, { "ctrl+alt+p", Command::LoopMode }, { "ctrl+alt+shift+p", Command::LoopPasses },
                                { "ctrl+alt+backspace", Command::LoopDelete } })
             CHECK (parseKey (key, k) && km.lookup (k).command == c && commandFromName (commandName (c)) == c && traitsOf (c).byWindow);
         std::istringstream lines (KeyMap::defaultText());
