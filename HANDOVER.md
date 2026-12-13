@@ -1,6 +1,6 @@
 # Handover: "F--k you, Piano Roll!" (Bitwig notation plugin)
 
-Updated December 12, 2026, 10:16 PM Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
+Updated December 13, 2026, 11:04 Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
 
 **How to use it:** attach this file (or point to it in the repo) and say: "Read HANDOVER.md first. It is the full brief and your working rules for this project."
 
@@ -14,12 +14,18 @@ This part wins wherever the text further down differs.
 
 **The handover lives here:** this file in the repo, on that branch, is the current handover. Update it and push after every install, so a new account only needs to pull the repo. Copies elsewhere (Desktop, Downloads, zips) are older snapshots.
 
-**Installed on Graham's Mac:** 7ef3e1c (Dec 12, 10:15 PM), which is also the newest code. Before it: b3d3b1c (9:42 PM), kept in `~/Developer/replaced-plugins-2026-12-12/221553/`.
+**Installed on Graham's Mac:** d38cf2f (Dec 13, 11:04), which is also the newest code. Before it: 7ef3e1c (Dec 12, 10:15 PM), kept in `~/Developer/replaced-plugins-2026-12-13/110417/`.
+
+### New in d38cf2f
+
+- Two loop bracket keys moved because Bitwig uses them: new bracket is Cmd+Option+N (was Cmd+Option+L, Bitwig's fixed length), number of passes is Cmd+Option+Shift+P (was Cmd+Shift+P, Bitwig's insert silence).
+- How Bitwig's keys were read: Graham's saved key map, `~/Library/Application Support/Bitwig/Bitwig Studio/keyboard-shortcuts/*.bwkeymap` (modifier byte: 1 Shift, 2 Control, 8 Option; Command is its own field). He says he uses the defaults. Check new keys against it.
+- Older plug-in keys that Bitwig also uses, left alone: Cmd+L, Cmd+I, Cmd+E, Cmd+=, Cmd+Shift+G, Cmd+Option+V, and the Cmd+Shift / Cmd+Option arrows.
 
 ### New in 7ef3e1c (asked by Graham on Dec 12, waiting for his feedback)
 
 - The hint line at the bottom left names the bracket part under the mouse with its key: play mode button, x, the bracket, its ends, the free room beside it, and the loop button.
-- The Commands window has a "Loop brackets" group. Keys: Cmd+Shift+L show or hide, Cmd+Option+L new, Cmd+Option+O on / off, Cmd+Option+P next play mode, Cmd+Shift+P number of passes, Cmd+Option+Backspace delete. They work on the bracket under the mouse, else the one at the insertion bar or selection, else the clip's only one. Their buttons can be put in a custom bar.
+- The Commands window has a "Loop brackets" group. Keys: Cmd+Shift+L show or hide, Cmd+Option+N new, Cmd+Option+O on / off, Cmd+Option+P next play mode, Cmd+Option+Shift+P number of passes, Cmd+Option+Backspace delete. They work on the bracket under the mouse, else the one at the insertion bar or selection, else the clip's only one. Their buttons can be put in a custom bar.
 
 Checked off-screen: every hint, every key, the Commands window. Not checked inside Bitwig, nor whether Bitwig keeps any of these keys for itself.
 
