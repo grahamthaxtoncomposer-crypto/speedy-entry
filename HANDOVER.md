@@ -16,6 +16,11 @@ This part wins wherever the text further down differs.
 
 **Installed on Graham's Mac:** d38cf2f (Dec 13, 11:04), which is also the newest code. Before it: 7ef3e1c (Dec 12, 10:15 PM), kept in `~/Developer/replaced-plugins-2026-12-13/110417/`.
 
+### Dec 18: curve bend follows the mouse (branch `claude/project-thread-irbo3j`, not installed yet)
+
+- Graham's ask: with the velocity lane's Curve tool, holding Option while dragging bends the curve **through the mouse**. Both ends stay put; left and right move the bend along the curve (how soon it rises or falls), up and down set its depth. Above or below both ends, the mouse point is the curve's peak (flat there); between them, the curve passes through it. It never overshoots (monotone cubic through three points, `StaffView::curveY`). A small ring marks the bend point. Without Option the curve tool works as before (wheel and Shift still set its power shape).
+- Checked off-screen (Xvfb, 16 eighths, peak dragged left and right). Not checked in Bitwig.
+
 ### New in d38cf2f
 
 - Two loop bracket keys moved because Bitwig uses them: new bracket is Cmd+Option+N (was Cmd+Option+L, Bitwig's fixed length), number of passes is Cmd+Option+Shift+P (was Cmd+Shift+P, Bitwig's insert silence).

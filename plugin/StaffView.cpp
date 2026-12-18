@@ -97,7 +97,7 @@ StaffView::StaffView()
         "Velocity: pick and drag (selected notes move together; double-click goes back to the dynamic)",
         "Velocity: draw freehand across the notes",
         "Velocity: straight line (drag from the first velocity to the last)",
-        "Velocity: curve (drag; hold Option and move up or down to bend it, Shift bends the other way)" };
+        "Velocity: curve (drag; hold Option and the curve bends through the mouse: left and right move the bend, up and down set its depth)" };
     for (int k = 0; k < 4; ++k)
     {
         auto& b = laneButtons[(size_t) k];
@@ -2555,13 +2555,14 @@ void StaffView::drawLane (juce::Graphics& g)
         for (int k = 1; k <= 32; ++k)
         {
             const float t = (float) k / 32.0f;
-            const float shaped = laneTool == LaneTool::Curve ? std::pow (t, curveBend) : t;
-            p.lineTo (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * shaped);
+            p.lineTo (a.x + (b.x - a.x) * t, curveY (t, a.y, b.y));
         }
         g.setColour (theme.mark());
         g.strokePath (p, juce::PathStrokeType (1.5f));
         g.fillEllipse (a.x - 3, a.y - 3, 6, 6);
         g.fillEllipse (b.x - 3, b.y - 3, 6, 6);
+        if (bendingCurve && laneTool == LaneTool::Curve) // the bend point, which follows the mouse
+            g.drawEllipse (a.x + (b.x - a.x) * bendAt - 4, bendY - 4, 8, 8, 1.5f);
     }
     g.restoreState();
 }
@@ -2653,11 +2654,41 @@ void StaffView::shapeVelocities (juce::Point<float> a, juce::Point<float> b, boo
             continue;
         }
         const float t = x1 > x0 ? (v.x - a.x) / (b.x - a.x) : 0.0f;
-        const float shaped = laneTool == LaneTool::Curve ? std::pow (juce::jlimit (0.0f, 1.0f, t), curveBend) : t;
-        e.velocity = velocityAt (a.y + (b.y - a.y) * shaped);
+        e.velocity = velocityAt (curveY (juce::jlimit (0.0f, 1.0f, t), a.y, b.y));
     }
     if (onScoreEdited) onScoreEdited();
     repaint();
+}
+
+float StaffView::curveY (float t, float y0, float y1) const
+{
+    if (laneTool == LaneTool::Line) return y0 + (y1 - y0) * t;
+    if (! bendingCurve) return y0 + (y1 - y0) * std::pow (t, curveBend);
+
+    // Option bend: a smooth curve from the start through the bend point (the mouse) to the end. It never
+    // overshoots: when the bend point is above or below both ends it is the curve's peak (flat there);
+    // otherwise the curve rises or falls through it, fast before it and slow after, or the other way round.
+    // (Monotone cubic Hermite through three points, as in PCHIP.)
+    const float h0 = bendAt, h1 = 1.0f - bendAt;
+    const float d0 = (bendY - y0) / h0, d1 = (y1 - bendY) / h1;
+    auto sign = [] (float v) { return (v > 0.0f) - (v < 0.0f); };
+    auto endSlope = [&] (float ha, float hb, float da, float db) {
+        float m = ((2.0f * ha + hb) * da - ha * db) / (ha + hb);
+        if (sign (m) != sign (da)) m = 0.0f;
+        else if (sign (da) != sign (db) && std::abs (m) > 3.0f * std::abs (da)) m = 3.0f * da;
+        return m;
+    };
+    float mid = 0.0f;
+    if (d0 * d1 > 0.0f)
+    {
+        const float w0 = 2.0f * h1 + h0, w1 = h1 + 2.0f * h0;
+        mid = (w0 + w1) / (w0 / d0 + w1 / d1);
+    }
+    float ya, yb, ma, mb, h, u;
+    if (t <= bendAt) { ya = y0; yb = bendY; ma = endSlope (h0, h1, d0, d1); mb = mid; h = h0; u = t / h0; }
+    else             { ya = bendY; yb = y1; ma = mid; mb = endSlope (h1, h0, d1, d0); h = h1; u = (t - bendAt) / h1; }
+    const float u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * ya + (u3 - 2 * u2 + u) * h * ma + (-2 * u3 + 3 * u2) * yb + (u3 - u2) * h * mb;
 }
 
 bool StaffView::laneHit (juce::Point<float> p, int& staff, int& measure, int& layer, int& entry) const
@@ -3213,18 +3244,17 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
         }
         else if (laneTool == LaneTool::Curve && e.mods.isAltDown())
         {
-            // Option: both ends stay put and up/down bends the curve, from steep one way through straight
-            // to steep the other way (the same feel both ways: the bend is exponential in the mouse travel)
+            // Option: both ends stay put and the curve bends through the mouse. Left and right move the bend
+            // along the curve (how soon it rises or falls), up and down set how deep it goes.
             if (! bendingCurve)
             {
                 bendingCurve = true;
                 curveEnd = lastDraw;
-                bendAnchorY = e.position.y;
-                bendLogAtAnchor = std::log (curveBend);
             }
-            const float maxLog = std::log (kMaxCurveBend);
-            curveBend = std::exp (juce::jlimit (-maxLog, maxLog, bendLogAtAnchor + (e.position.y - bendAnchorY) / 45.0f));
-            curveBendBase = e.mods.isShiftDown() ? 1.0f / curveBend : curveBend;
+            const float span = curveEnd.x - dragStart.x;
+            bendAt = std::abs (span) > 1.0f ? juce::jlimit (0.02f, 0.98f, (e.position.x - dragStart.x) / span) : 0.5f;
+            const auto inner = laneInner();
+            bendY = juce::jlimit (inner.getY(), inner.getBottom(), e.position.y);
             dragNow = curveEnd;
             shapeVelocities (dragStart, curveEnd, false);
         }
@@ -3406,13 +3436,12 @@ void StaffView::mouseDoubleClick (const juce::MouseEvent& e)
 
 void StaffView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (drag == Drag::VelocityShape && laneTool == LaneTool::Curve)
+    if (drag == Drag::VelocityShape && laneTool == LaneTool::Curve && ! bendingCurve)
     {
         curveBendBase = juce::jlimit (1.0f / kMaxCurveBend, kMaxCurveBend, curveBendBase * (w.deltaY > 0 ? 1.15f : 1.0f / 1.15f));
         curveBend = e.mods.isShiftDown() ? 1.0f / curveBendBase : curveBendBase;
-        const auto end = bendingCurve ? curveEnd : e.position;
-        dragNow = end;
-        shapeVelocities (dragStart, end, false);
+        dragNow = e.position;
+        shapeVelocities (dragStart, e.position, false);
         return;
     }
     if (e.mods.isCommandDown())
