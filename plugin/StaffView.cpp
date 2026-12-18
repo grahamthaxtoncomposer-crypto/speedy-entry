@@ -97,7 +97,7 @@ StaffView::StaffView()
         "Velocity: pick and drag (selected notes move together; double-click goes back to the dynamic)",
         "Velocity: draw freehand across the notes",
         "Velocity: straight line (drag from the first velocity to the last)",
-        "Velocity: curve (drag; hold Option and the curve bends through the mouse: left and right move the bend, up and down set its depth)" };
+        "Velocity: curve (drag; hold Option and the curve bends through the mouse: left and right move the bend, up and down set its depth; add Shift for a resonance bump: up and down its height, left and right its width)" };
     for (int k = 0; k < 4; ++k)
     {
         auto& b = laneButtons[(size_t) k];
@@ -2688,7 +2688,18 @@ float StaffView::curveY (float t, float y0, float y1) const
     if (t <= bendAt) { ya = y0; yb = bendY; ma = endSlope (h0, h1, d0, d1); mb = mid; h = h0; u = t / h0; }
     else             { ya = bendY; yb = y1; ma = mid; mb = endSlope (h1, h0, d1, d0); h = h1; u = (t - bendAt) / h1; }
     const float u2 = u * u, u3 = u2 * u;
-    return (2 * u3 - 3 * u2 + 1) * ya + (u3 - 2 * u2 + u) * h * ma + (-2 * u3 + 3 * u2) * yb + (u3 - u2) * h * mb;
+    float y = (2 * u3 - 3 * u2 + 1) * ya + (u3 - 2 * u2 + u) * h * ma + (-2 * u3 + 3 * u2) * yb + (u3 - u2) * h * mb;
+
+    // resonance: a bell at the bend point, like an EQ band's peak (or dip), with the ends left where they are
+    if (std::abs (resAmount) > 1.0e-4f)
+    {
+        auto bell = [&] (float x) { const float z = (x - bendAt) / resWidth; return std::exp (-0.5f * z * z); };
+        const float g = bell (t) - (bell (0.0f) * (1.0f - t) + bell (1.0f) * t);
+        const auto inner = laneInner();
+        y -= resAmount * inner.getHeight() * g;
+        y = juce::jlimit (inner.getY(), inner.getBottom(), y);
+    }
+    return y;
 }
 
 bool StaffView::laneHit (juce::Point<float> p, int& staff, int& measure, int& layer, int& entry) const
@@ -3119,6 +3130,9 @@ void StaffView::mouseDown (const juce::MouseEvent& e)
             drag = Drag::VelocityShape;
             lastDraw = e.position;
             bendingCurve = false;
+            adjustingRes = false;
+            resAmount = 0;
+            resWidth = 0.1f;
             if (laneTool == LaneTool::Draw) shapeVelocities (e.position, e.position, true);
             return;
         }
@@ -3246,21 +3260,42 @@ void StaffView::mouseDrag (const juce::MouseEvent& e)
         {
             // Option: both ends stay put and the curve bends through the mouse. Left and right move the bend
             // along the curve (how soon it rises or falls), up and down set how deep it goes.
+            // Shift as well: the bend stays put and the mouse sets a resonance bump at it instead.
             if (! bendingCurve)
             {
                 bendingCurve = true;
                 curveEnd = lastDraw;
             }
-            const float span = curveEnd.x - dragStart.x;
-            bendAt = std::abs (span) > 1.0f ? juce::jlimit (0.02f, 0.98f, (e.position.x - dragStart.x) / span) : 0.5f;
-            const auto inner = laneInner();
-            bendY = juce::jlimit (inner.getY(), inner.getBottom(), e.position.y);
+            if (e.mods.isShiftDown())
+            {
+                if (! adjustingRes)
+                {
+                    adjustingRes = true;
+                    resAnchor = e.position;
+                    resAmountAtAnchor = resAmount;
+                    resWidthAtAnchor = resWidth;
+                }
+                const float h = std::max (1.0f, laneInner().getHeight());
+                resAmount = juce::jlimit (-1.0f, 1.0f, resAmountAtAnchor + (resAnchor.y - e.position.y) / h);
+                resWidth = juce::jlimit (0.02f, 0.4f, resWidthAtAnchor * std::exp ((e.position.x - resAnchor.x) / 120.0f));
+            }
+            else
+            {
+                if (adjustingRes) // back to moving the bend: it follows the mouse again from here
+                    adjustingRes = false;
+                const float span = curveEnd.x - dragStart.x;
+                bendAt = std::abs (span) > 1.0f ? juce::jlimit (0.02f, 0.98f, (e.position.x - dragStart.x) / span) : 0.5f;
+                const auto inner = laneInner();
+                bendY = juce::jlimit (inner.getY(), inner.getBottom(), e.position.y);
+            }
             dragNow = curveEnd;
             shapeVelocities (dragStart, curveEnd, false);
         }
         else
         {
             bendingCurve = false;
+            adjustingRes = false;
+            resAmount = 0;
             curveBend = e.mods.isShiftDown() ? 1.0f / curveBendBase : curveBendBase;
             lastDraw = e.position; // where the end is: Option freezes it here
             shapeVelocities (dragStart, e.position, false);

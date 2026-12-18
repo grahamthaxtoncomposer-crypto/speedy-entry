@@ -342,6 +342,12 @@ private:
     bool bendingCurve = false; // Option held while drawing a curve: the ends stay and the curve bends through the mouse
     juce::Point<float> curveEnd;
     float bendAt = 0.5f, bendY = 0;  // while bending: where the bend sits (0..1 from start to end) and its height there
+    // Option+Shift while bending: a resonance bump at the bend, like an EQ band. Amount -1..1 (up = louder,
+    // down = softer, as a share of the lane's height), width as a share of the curve's length (narrow = high Q).
+    float resAmount = 0, resWidth = 0.1f;
+    bool adjustingRes = false;
+    juce::Point<float> resAnchor;
+    float resAmountAtAnchor = 0, resWidthAtAnchor = 0.1f;
     float curveY (float t, float fromY, float toY) const; // the line's or curve's height at t (0..1) from start to end
     juce::Point<float> lastDraw; // the curve tool's shape: > 1 starts slow, < 1 starts fast (Shift flips it)
     staffpaper::Selection selBeforeDrag;

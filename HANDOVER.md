@@ -19,7 +19,8 @@ This part wins wherever the text further down differs.
 ### Dec 18: curve bend follows the mouse (branch `claude/project-thread-irbo3j`, not installed yet)
 
 - Graham's ask: with the velocity lane's Curve tool, holding Option while dragging bends the curve **through the mouse**. Both ends stay put; left and right move the bend along the curve (how soon it rises or falls), up and down set its depth. Above or below both ends, the mouse point is the curve's peak (flat there); between them, the curve passes through it. It never overshoots (monotone cubic through three points, `StaffView::curveY`). A small ring marks the bend point. Without Option the curve tool works as before (wheel and Shift still set its power shape).
-- Checked off-screen (Xvfb, 16 eighths, peak dragged left and right). Not checked in Bitwig.
+- Resonance (Graham's second ask): add Shift while Option-bending and the bend point stays; the mouse sets a bell at it, like an EQ band. Up = bump up (louder), down = dip, left = narrower (higher Q), right = wider. It keeps the ends fixed and stays inside the lane. Releasing Shift goes back to moving the bend, keeping the bump. Each new curve starts with none.
+- Checked off-screen (Xvfb: peak dragged left and right; bump raised and narrowed on 32 quarters). Not checked in Bitwig.
 
 ### New in d38cf2f
 
