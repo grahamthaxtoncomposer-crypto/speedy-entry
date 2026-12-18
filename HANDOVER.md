@@ -14,9 +14,11 @@ This part wins wherever the text further down differs.
 
 **The handover lives here:** this file in the repo, on that branch, is the current handover. Update it and push after every install, so a new account only needs to pull the repo. Copies elsewhere (Desktop, Downloads, zips) are older snapshots.
 
-**Installed on Graham's Mac:** d38cf2f (Dec 13, 11:04), which is also the newest code. Before it: 7ef3e1c (Dec 12, 10:15 PM), kept in `~/Developer/replaced-plugins-2026-12-13/110417/`.
+**Installed on Graham's Mac:** 341995d (Dec 18, 22:46, branch `claude/project-thread-irbo3j`), which is also the newest code. Before it: d38cf2f (Dec 13, 11:04), kept in `~/Developer/replaced-plugins-2026-12-18/224631/`.
 
-### Dec 18: curve bend follows the mouse (branch `claude/project-thread-irbo3j`, not installed yet)
+After an Xcode or macOS update, run `cmake --build build --target clean` before building: object files from two SDK versions made the link fail on Dec 18 ("linking with album file").
+
+### Dec 18: curve bend follows the mouse (branch `claude/project-thread-irbo3j`, 341995d, installed)
 
 - Graham's ask: with the velocity lane's Curve tool, holding Option while dragging bends the curve **through the mouse**. Both ends stay put; left and right move the bend along the curve (how soon it rises or falls), up and down set its depth. Above or below both ends, the mouse point is the curve's peak (flat there); between them, the curve passes through it. It never overshoots (monotone cubic through three points, `StaffView::curveY`). A small ring marks the bend point. Without Option the curve tool works as before (wheel and Shift still set its power shape).
 - Resonance (Graham's second ask): add Shift while Option-bending and the bend point stays; the mouse sets a bell at it, like an EQ band. Up = bump up (louder), down = dip, left = narrower (higher Q), right = wider. It keeps the ends fixed and stays inside the lane. Releasing Shift goes back to moving the bend, keeping the bump. Each new curve starts with none.
