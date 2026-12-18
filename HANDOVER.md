@@ -1,8 +1,15 @@
 # Handover: "F--k you, Piano Roll!" (Bitwig notation plugin)
 
-Updated December 13, 2026, 11:04 Berlin. This replaces the Dec 8 handover. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
+Updated December 18, 2026, evening (Berlin), for moving to another account. This replaces the Dec 8 and Dec 12 handovers. It is written for whoever continues the work, such as a new Claude chat, a new account, or a developer. The reader needs no earlier memory: everything is in this file, the repo's `README.md`, and `docs/`.
 
 **How to use it:** attach this file (or point to it in the repo) and say: "Read HANDOVER.md first. It is the full brief and your working rules for this project."
+
+**Starting in a new account:**
+1. Give Claude this file, or the whole zip `fkypr-handover-2026-12-13.zip`.
+2. Connect GitHub (login `grahamthaxtoncomposer-crypto`) and add the repo `grahamthaxtoncomposer-crypto/speedy-entry`. The branch is `claude/project-thread-irbo3j`.
+3. If GitHub can't be connected, the zip holds the code as of Dec 13 (d38cf2f, without the Dec 18 curve bend) with its history in `files/speedy-entry.bundle`: `git clone -b claude/project-thread-3935ch speedy-entry.bundle speedy-entry`.
+4. To build and install on the Mac, Claude needs to run on that Mac (Part 1.4). The checkout is already there in `~/Developer/speedy-entry`.
+5. Use one account at a time on that checkout. Pull before starting, push when done.
 
 ---
 
@@ -10,7 +17,7 @@ Updated December 13, 2026, 11:04 Berlin. This replaces the Dec 8 handover. It is
 
 This part wins wherever the text further down differs.
 
-**Branch:** `claude/project-thread-3935ch` is the newest code and contains every other branch. To see the newest commit: `git log -1 origin/claude/project-thread-3935ch`.
+**Branch:** `claude/project-thread-irbo3j` is the newest code and contains every other branch. To see the newest commit: `git log -1 origin/claude/project-thread-irbo3j`.
 
 **The handover lives here:** this file in the repo, on that branch, is the current handover. Update it and push after every install, so a new account only needs to pull the repo. Copies elsewhere (Desktop, Downloads, zips) are older snapshots.
 
@@ -57,6 +64,10 @@ Checked: `core_tests` pass; live playback equals the written-out order in 9,000 
 
 Projects saved with this build use newer format numbers (project and score), so the older builds can't open them.
 
+### Nothing is half done
+
+Everything Graham asked for so far is built, installed and pushed. What's open is his feedback on the items above, and the questions below.
+
 ### Next idea: the modification bracket
 
 Graham wants a second kind of bracket, in another colour, that develops the music under it without changing it (rotate, retrograde, mirror and more), with a Set button that makes it permanent. The research and a suggested first version are in `docs/modification-bracket-ideas.md`. **He hasn't answered yet** whether to start on that first version. Don't build it before he does.
@@ -86,10 +97,10 @@ Also unanswered: whether a new bracket on the Free grid should begin exactly at 
 
 ### 1.3 Branches, pull requests and what is installed
 
-- **`claude/project-thread-3935ch` is the newest code (see Part 0), and it contains every other branch** (`claude/project-thread-bg3qm0` stands at d757dcc). It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
+- **`claude/project-thread-irbo3j` is the newest code (see Part 0), and it contains every other branch** (`claude/project-thread-bg3qm0` stands at d757dcc). It includes `first-build`, `claude/project-thread-67gdah`, `claude/project-thread-gp9mnd` (PR #2), the palette branch `claude/project-thread-ghh0ku` (f1ec91d) and the grand-staff branch `claude/project-thread-48gzyu` (e013893). Nothing on any remote branch is missing from it.
 - What is installed: see Part 0. Graham installs a newer build by saying "do the thing".
-- Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-12/214211/`.
-- Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because 3935ch contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-3935ch` into `first-build` (or straight into `main`) and to start new work on a fresh branch from its newest commit.
+- Builds that Graham replaced are kept on his Mac in `~/Developer/replaced-plugins-<date>/<time>/`. The newest is `replaced-plugins-2026-12-18/224631/` (d38cf2f).
+- Open PRs: **#1** `first-build` → `main` and **#2** `claude/project-thread-gp9mnd` → `first-build`. Both are long out of date, because irbo3j contains them. Keep them open until Graham decides. Sensible next steps are to open one PR from `claude/project-thread-irbo3j` into `first-build` (or straight into `main`) and to start new work on a fresh branch from its newest commit.
 - `main` holds only the initial commit. `staff-tool-wip` and `wip-mark-handles` are old and already folded in, so leave them alone.
 
 **Other open threads (not finished, may have newer work on their own branches):**
@@ -100,16 +111,19 @@ Check those two branches for newer commits before treating their features as don
 
 ### 1.4 Building and installing on Graham's Mac ("do the thing")
 
-His Mac is a **Mac mini M1 (Apple Silicon)** running macOS and **Bitwig 6.1**, with a **German Magic Keyboard** layout.
+His Mac is a **Mac mini M1 (Apple Silicon)** running macOS and **Bitwig 6.2 Beta 2** (Dec 13), with a **German Magic Keyboard** layout.
 
 **Build only in `~/Developer/speedy-entry`, never in `~/Documents`.** `~/Documents` syncs to iCloud Drive, which created " 2" duplicate files in the build and broke the installed plugin. After every install, check that the bundles contain no " 2" duplicates.
 
 "Do the thing" means: build, run core_tests, replace the .clap and .vst3, ad-hoc codesign, remove the quarantine flag, and check for duplicates. In this project it ran through a Remote Control session on his Mac (folder `~/Documents`, building in `~/Developer`). That session also keeps a running brief at `~/Documents/speedy-entry-brief.md` and records each install there.
 
+cmake isn't on the PATH there: use `~/Documents/tools/cmake-4.5.1-macos-universal/CMake.app/Contents/bin/cmake`. `gh` isn't installed.
+
 ```sh
 cd ~/Developer/speedy-entry
+git status                                       # commit or ask before the checkout below: it must be clean
 git fetch origin
-git checkout -B claude/project-thread-3935ch origin/claude/project-thread-3935ch
+git checkout -B claude/project-thread-irbo3j origin/claude/project-thread-irbo3j
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
 cmake --build build --config Release --parallel 4 \
       --target core_tests StaffPaper_CLAP StaffPaper_VST3 StaffPaper_Standalone
@@ -195,8 +209,8 @@ Everything below is installed. The newest additions are in Part 0.
 | Full score | Every instance shows all tracks' staves. Clicking a staff (or a track button) edits that track from this window, with its clip strip, clip buttons, Split, colour, sync, tempo, settings, hear buttons, import/export and next/previous clip. Notes typed on another track sound on that track's instrument. |
 | Transport | **All play / All stop** for all instances. The first start anywhere is instant and starts the clock, and later starts wait for the next quantize step. All play starts each track from its playhead. Each track has its own sync (Bitwig's transport and tempo, or its own), settable from any window. Meter follow is separate. Playheads can be dragged, and a click on one starts or stops that track alone. The default quantize is a measure. |
 | Follow track | In the staff name menu, "Follow track (tempo, play and stop)": a track takes a leader track's tempo and starts and stops with it, apart from Bitwig, while its meter stays its own. Leaders can form chains, and the menu prevents circles. |
-| Loop brackets | Any number per clip, side by side (never overlapping, Graham's choice), each with its own on/off, mode and passes. The loop button makes a new one (over the selection, else 4 measures from the insertion bar) or switches the one at the insertion bar; a click on a bracket switches it (off = outline, keeps its place); drag ends to stretch, the middle to move (both snap to the grid, also inside a measure; free grid: anywhere, any size; stops at neighbours); right-click: On, Forwards / Backwards / Ping-pong, Passes ("until switched off" or 2-16), Delete. Ping-pong counts each direction as a pass. All of it is live while playing (a change inside a bracket counts at once; switching one off plays on the clip's way from the playhead). The small arrow button above a bracket cycles Forwards / Backwards / Ping-pong. Colour = track number minus 6. MIDI drag-out writes them out. |
-| Clip direction | The play mode button on the clip's tile cycles Loop, Loop backwards, Loop ping-pong, Once, Next (one button, Graham, Dec 12: no separate direction button); also in the clip menu, and staff name menu > Whole clip plays. A bracket that is on overrides the clip's direction inside it (Graham, Dec 12); past it, or switched off, the clip's way counts. A change while playing goes on from the same place in the music. |
+| Loop brackets | Any number per clip, side by side (they may touch, never overlap). The loop button hides them all (none plays) and shows them again as they were; a clip without any gets one over the selection, else 4 measures from the insertion bar. A drag in the free room beside a bracket draws another. A click on a bracket switches it on or off (off = outline, keeps its place); drag the ends to stretch, the middle to move (snaps to the grid; the free grid goes anywhere). The small x above its end deletes it. The small button above its start cycles Loop, Loop backwards, Loop ping-pong, Once, Next, Custom; a right-click gives the menu. Passes: until switched off, 1 to 10, or Custom… for any number up to 9999. Custom loop: direction, passes and what happens after them, with the passes in parentheses on the button. Ping-pong counts each direction as a pass. All of it is live while playing. Names and keys show in the hint line, and the commands are in the Commands window (keys in Part 0). MIDI drag-out writes them out. |
+| Clip direction | The play mode button on the clip's tile cycles Loop, Loop backwards, Loop ping-pong, Once, Next, Custom (one button, Graham, Dec 12: no separate direction button); also in the clip menu, and staff name menu > Whole clip plays. A bracket that is on overrides the clip's way inside it; past it, or switched off, the clip's way counts. A change while playing goes on from the same place in the music. |
 | Import/Export | MusicXML (.musicxml/.xml/.mxl) and MIDI in; a file with several parts gives one clip per part (into the track shown). MusicXML, .mxl and MIDI out (the clip shown). |
 | Colours | 19 numbered colours per track, settable from any window. The selection colour is the track's number + 12, the playhead's the track's + 12, and the loop bracket's the track's - 6. Light and dark modes. |
 
@@ -232,7 +246,8 @@ Everything below is installed. The newest additions are in Part 0.
 - Any track's clips, colour, sync and settings can be changed from any window.
 - Meter sync: a clip that **has music keeps its own time signature**, and only empty clips take Bitwig's. The hint line says so. Graham was offered "rewrite into the new meter" or "ask each time" as alternatives, and he hasn't asked for either.
 - Follow track syncs timing, not meter.
-- The loop bracket defaults to the colour 6 numbers to the left of the track's colour.
+- The track, playhead and loop bracket colours have pickers at the top of the settings. The loop bracket defaults to the colour 6 numbers to the left of the track's colour.
+- New shortcuts must be free in the plugin, in Finale's defaults and in Bitwig's (see Part 0 for how to check).
 
 ### 2.5 Known limits
 
@@ -246,7 +261,8 @@ Everything below is installed. The newest additions are in Part 0.
 
 ### 2.6 Open work and questions
 
-- **Not yet tried in Bitwig:** the loop bracket play modes and clip direction (d757dcc). The tests pass.
+- **No feedback from Graham yet:** the loop bracket and clip modes, custom loops, passes window, colour pickers, hint line texts and bracket keys. The tests pass, but Claude can't check inside Bitwig.
+- Old bug, seen but not fixed: the stop button keeps the track's colour after the track is deselected.
 - The two pending threads in 1.3: the My tools icon and command palette review, and the grand staff clef question.
 - Unanswered older questions: strip symbols in release builds ("encrypt")? Push or Overwrite as the default for a too-full measure in Dorico mode?
 - Ideas not started: hairpins, picking a single note of a chord, selection filters, deleting the opening clef or signatures, diagonal hatching on other tracks' staves, and whether the 3-ledger-line octave point should be a setting.

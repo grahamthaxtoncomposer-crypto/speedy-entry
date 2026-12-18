@@ -94,20 +94,22 @@ see `resources/fonts/OFL.txt`).
   track follows Bitwig's (the hint line says so); empty clips take Bitwig's.
 - Loop brackets (the loop button, or a staff name's menu, for any track):
   any number per clip, side by side, over that track's staves, in the colour
-  six numbers before the track's. The loop button makes a new one (over the
-  selection, else 4 measures from the insertion bar), or switches the one at
-  the insertion bar on or off. Click a bracket to switch it on or off (one
-  that is off is drawn as an outline and keeps its place); drag either end's
-  handle to stretch it, the middle to move it (it stops at the next bracket).
+  six numbers before the track's. The loop button hides them all (none plays)
+  and shows them again; a clip without any gets one (over the selection, else
+  4 measures from the insertion bar). Drag in the free room beside a bracket
+  to draw another. Click a bracket to switch it on or off (one that is off is
+  drawn as an outline and keeps its place); its small x deletes it; drag
+  either end's handle to stretch it, the middle to move it (it stops at the
+  next bracket).
   Both snap to the grid, also inside a measure; with the free grid they
   go anywhere, with the measure grid to the barlines.
-  Right-click a bracket for its menu: On, how it plays, Passes, Delete. How it
-  plays (also a click on the small arrow button above it, which goes on to the
-  next way): Forwards (back to its start at its end), Backwards (its notes back
-  to front each pass) or Ping-pong (forwards, then backwards, and so on; each
-  way is a pass). Passes are "until switched off" (the default) or 2-16; then
-  playback goes on past it. A small arrow above each bracket shows its mode,
-  with its passes. Everything works while playing: when the playhead gets to
+  Right-click a bracket for its menu. The small button above its start shows
+  how it plays; a click goes on to the next way: Loop, Loop backwards (its
+  notes back to front each pass), Loop ping-pong (forwards, then backwards;
+  each way is a pass), Once, Next or Custom. Passes are "until switched off"
+  (the default), 1 to 10, or Custom... for any number up to 9999. A custom
+  loop has its own direction, passes and what happens after them, and shows
+  its passes in parentheses. Everything works while playing: when the playhead gets to
   a bracket, it does what the bracket is set to then, and changing it while
   the playhead is inside counts at once; switching one off plays on the clip's
   way from where the playhead is. Brackets work
